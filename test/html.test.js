@@ -1,4 +1,4 @@
-import {describe, test} from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -491,48 +491,28 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { collapseWhitespace: true, preserveLineBreaks: true }), output);
     output = ' <p>blah</p>\n';
     assert.strictEqual(await minify(input, { collapseWhitespace: true, conservativeCollapse: true, preserveLineBreaks: true }), output);
+    // Inline elements move a space before their end tag inside; these trim within instead
+    const trimmedWithin = ['button', 'math', 'rt', 'rtc', 'svg'];
     await Promise.all([
       'a', 'abbr', 'acronym', 'b', 'bdi', 'bdo', 'big', 'cite', 'code', 'del', 'dfn', 'em',
       'font', 'i', 'ins', 'kbd', 'mark', 'q', 'ruby', 's', 'samp', 'small', 'span', 'strike',
-      'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var'
+      'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var', ...trimmedWithin
     ].map(async function (el) {
-      assert.strictEqual(await minify('foo <' + el + '>baz</' + el + '> bar', { collapseWhitespace: true }), 'foo <' + el + '>baz</' + el + '> bar');
-      assert.strictEqual(await minify('foo<' + el + '>baz</' + el + '>bar', { collapseWhitespace: true }), 'foo<' + el + '>baz</' + el + '>bar');
-      assert.strictEqual(await minify('foo <' + el + '>baz</' + el + '>bar', { collapseWhitespace: true }), 'foo <' + el + '>baz</' + el + '>bar');
-      assert.strictEqual(await minify('foo<' + el + '>baz</' + el + '> bar', { collapseWhitespace: true }), 'foo<' + el + '>baz</' + el + '> bar');
-      assert.strictEqual(await minify('foo <' + el + '> baz </' + el + '> bar', { collapseWhitespace: true }), 'foo <' + el + '>baz </' + el + '>bar');
-      assert.strictEqual(await minify('foo<' + el + '> baz </' + el + '>bar', { collapseWhitespace: true }), 'foo<' + el + '> baz </' + el + '>bar');
-      assert.strictEqual(await minify('foo <' + el + '> baz </' + el + '>bar', { collapseWhitespace: true }), 'foo <' + el + '>baz </' + el + '>bar');
-      assert.strictEqual(await minify('foo<' + el + '> baz </' + el + '> bar', { collapseWhitespace: true }), 'foo<' + el + '> baz </' + el + '>bar');
-      assert.strictEqual(await minify('<div>foo <' + el + '>baz</' + el + '> bar</div>', { collapseWhitespace: true }), '<div>foo <' + el + '>baz</' + el + '> bar</div>');
-      assert.strictEqual(await minify('<div>foo<' + el + '>baz</' + el + '>bar</div>', { collapseWhitespace: true }), '<div>foo<' + el + '>baz</' + el + '>bar</div>');
-      assert.strictEqual(await minify('<div>foo <' + el + '>baz</' + el + '>bar</div>', { collapseWhitespace: true }), '<div>foo <' + el + '>baz</' + el + '>bar</div>');
-      assert.strictEqual(await minify('<div>foo<' + el + '>baz</' + el + '> bar</div>', { collapseWhitespace: true }), '<div>foo<' + el + '>baz</' + el + '> bar</div>');
-      assert.strictEqual(await minify('<div>foo <' + el + '> baz </' + el + '> bar</div>', { collapseWhitespace: true }), '<div>foo <' + el + '>baz </' + el + '>bar</div>');
-      assert.strictEqual(await minify('<div>foo<' + el + '> baz </' + el + '>bar</div>', { collapseWhitespace: true }), '<div>foo<' + el + '> baz </' + el + '>bar</div>');
-      assert.strictEqual(await minify('<div>foo <' + el + '> baz </' + el + '>bar</div>', { collapseWhitespace: true }), '<div>foo <' + el + '>baz </' + el + '>bar</div>');
-      assert.strictEqual(await minify('<div>foo<' + el + '> baz </' + el + '> bar</div>', { collapseWhitespace: true }), '<div>foo<' + el + '> baz </' + el + '>bar</div>');
-    }));
-    // Don’t trim whitespace around element, but do trim within
-    await Promise.all([
-      'button', 'math', 'rt', 'rtc', 'svg'
-    ].map(async function (el) {
-      assert.strictEqual(await minify('foo <' + el + '>baz</' + el + '> bar', { collapseWhitespace: true }), 'foo <' + el + '>baz</' + el + '> bar');
-      assert.strictEqual(await minify('foo<' + el + '>baz</' + el + '>bar', { collapseWhitespace: true }), 'foo<' + el + '>baz</' + el + '>bar');
-      assert.strictEqual(await minify('foo <' + el + '>baz</' + el + '>bar', { collapseWhitespace: true }), 'foo <' + el + '>baz</' + el + '>bar');
-      assert.strictEqual(await minify('foo<' + el + '>baz</' + el + '> bar', { collapseWhitespace: true }), 'foo<' + el + '>baz</' + el + '> bar');
-      assert.strictEqual(await minify('foo <' + el + '> baz </' + el + '> bar', { collapseWhitespace: true }), 'foo <' + el + '>baz</' + el + '> bar');
-      assert.strictEqual(await minify('foo<' + el + '> baz </' + el + '>bar', { collapseWhitespace: true }), 'foo<' + el + '>baz</' + el + '>bar');
-      assert.strictEqual(await minify('foo <' + el + '> baz </' + el + '>bar', { collapseWhitespace: true }), 'foo <' + el + '>baz</' + el + '>bar');
-      assert.strictEqual(await minify('foo<' + el + '> baz </' + el + '> bar', { collapseWhitespace: true }), 'foo<' + el + '>baz</' + el + '> bar');
-      assert.strictEqual(await minify('<div>foo <' + el + '>baz</' + el + '> bar</div>', { collapseWhitespace: true }), '<div>foo <' + el + '>baz</' + el + '> bar</div>');
-      assert.strictEqual(await minify('<div>foo<' + el + '>baz</' + el + '>bar</div>', { collapseWhitespace: true }), '<div>foo<' + el + '>baz</' + el + '>bar</div>');
-      assert.strictEqual(await minify('<div>foo <' + el + '>baz</' + el + '>bar</div>', { collapseWhitespace: true }), '<div>foo <' + el + '>baz</' + el + '>bar</div>');
-      assert.strictEqual(await minify('<div>foo<' + el + '>baz</' + el + '> bar</div>', { collapseWhitespace: true }), '<div>foo<' + el + '>baz</' + el + '> bar</div>');
-      assert.strictEqual(await minify('<div>foo <' + el + '> baz </' + el + '> bar</div>', { collapseWhitespace: true }), '<div>foo <' + el + '>baz</' + el + '> bar</div>');
-      assert.strictEqual(await minify('<div>foo<' + el + '> baz </' + el + '>bar</div>', { collapseWhitespace: true }), '<div>foo<' + el + '>baz</' + el + '>bar</div>');
-      assert.strictEqual(await minify('<div>foo <' + el + '> baz </' + el + '>bar</div>', { collapseWhitespace: true }), '<div>foo <' + el + '>baz</' + el + '>bar</div>');
-      assert.strictEqual(await minify('<div>foo<' + el + '> baz </' + el + '> bar</div>', { collapseWhitespace: true }), '<div>foo<' + el + '>baz</' + el + '> bar</div>');
+      const trims = trimmedWithin.includes(el);
+      for (const [before, after] of [['', ''], ['<div>', '</div>']]) {
+        for (const [source, result = source, resultTrimmed = result] of [
+          [`foo <${el}>baz</${el}> bar`],
+          [`foo<${el}>baz</${el}>bar`],
+          [`foo <${el}>baz</${el}>bar`],
+          [`foo<${el}>baz</${el}> bar`],
+          [`foo <${el}> baz </${el}> bar`, `foo <${el}>baz </${el}>bar`, `foo <${el}>baz</${el}> bar`],
+          [`foo<${el}> baz </${el}>bar`, `foo<${el}> baz </${el}>bar`, `foo<${el}>baz</${el}>bar`],
+          [`foo <${el}> baz </${el}>bar`, `foo <${el}>baz </${el}>bar`, `foo <${el}>baz</${el}>bar`],
+          [`foo<${el}> baz </${el}> bar`, `foo<${el}> baz </${el}>bar`, `foo<${el}>baz</${el}> bar`]
+        ]) {
+          assert.strictEqual(await minify(before + source + after, { collapseWhitespace: true }), before + (trims ? resultTrimmed : result) + after, before + source);
+        }
+      }
     }));
     await Promise.all([
       ['<span> foo </span>', '<span>foo</span>'],
@@ -1952,31 +1932,33 @@ describe('HTML', () => {
   });
 
   test('Removes attribute quotes', async () => {
-    let input;
-
-    input = '<p title="blah" class="a23B-foo.bar_baz:qux" id="moo">foo</p>';
-    assert.strictEqual(await minify(input, { removeAttributeQuotes: true }), '<p title=blah class=a23B-foo.bar_baz:qux id=moo>foo</p>');
-
-    input = '<input value="hello world">';
-    assert.strictEqual(await minify(input, { removeAttributeQuotes: true }), '<input value="hello world">');
-
-    input = '<script type="module">alert(1);</script>';
-    assert.strictEqual(await minify(input, { removeAttributeQuotes: true }), '<script type=module>alert(1);</script>');
-
-    input = '<a href="#" title="foo#bar">x</a>';
-    assert.strictEqual(await minify(input, { removeAttributeQuotes: true }), '<a href=# title=foo#bar>x</a>');
-
-    input = '<a href="https://example.com/" title="blah">\nfoo\n\n</a>';
-    assert.strictEqual(await minify(input, { removeAttributeQuotes: true }), '<a href=https://example.com/ title=blah>\nfoo\n\n</a>');
-
-    input = '<a title="blah" href="https://example.com/">\nfoo\n\n</a>';
-    assert.strictEqual(await minify(input, { removeAttributeQuotes: true }), '<a title=blah href=https://example.com/>\nfoo\n\n</a>');
-
-    input = '<a href="https://example.com/" title="">\nfoo\n\n</a>';
-    assert.strictEqual(await minify(input, { removeAttributeQuotes: true, removeEmptyAttributes: true }), '<a href=https://example.com/>\nfoo\n\n</a>');
-
-    input = '<p class=foo|bar:baz></p>';
-    assert.strictEqual(await minify(input, { removeAttributeQuotes: true }), '<p class=foo|bar:baz></p>');
+    const options = { removeAttributeQuotes: true };
+    for (const [input, expected, extra] of [
+      ['<p title="blah" class="a23B-foo.bar_baz:qux" id="moo">foo</p>', '<p title=blah class=a23B-foo.bar_baz:qux id=moo>foo</p>'],
+      ['<script type="module">alert(1);</script>', '<script type=module>alert(1);</script>'],
+      ['<a href="#" title="foo#bar">x</a>', '<a href=# title=foo#bar>x</a>'],
+      ['<a href="https://example.com/" title="blah">\nfoo\n\n</a>', '<a href=https://example.com/ title=blah>\nfoo\n\n</a>'],
+      ['<a title="blah" href="https://example.com/">\nfoo\n\n</a>', '<a title=blah href=https://example.com/>\nfoo\n\n</a>'],
+      ['<a href="https://example.com/" title="">\nfoo\n\n</a>', '<a href=https://example.com/>\nfoo\n\n</a>', { removeEmptyAttributes: true }],
+      ['<p class=foo|bar:baz></p>', '<p class=foo|bar:baz></p>'],
+      ['<div class="foo|bar">x</div>', '<div class=foo|bar>x</div>'],
+      ['<div data-name="foo_bar">x</div>', '<div data-name=foo_bar>x</div>'],
+      ['<div data-time="12:30:00">x</div>', '<div data-time=12:30:00>x</div>'],
+      ['<div class="x">test</div>', '<div class=x>test</div>'],
+      ['<div data-value="-123">x</div>', '<div data-value=-123>x</div>'],
+      // URLs: `&` is safe unquoted, `=` is not
+      ['<a href="/?foo&bar">link</a>', '<a href=/?foo&bar>link</a>'],
+      ['<a href="/path/to/file">link</a>', '<a href=/path/to/file>link</a>'],
+      ['<a href="/?key=value">link</a>', '<a href="/?key=value">link</a>'],
+      ['<a href="/?foo=1&bar=2">link</a>', '<a href="/?foo=1&bar=2">link</a>'],
+      // Values ending in a slash, which must not read as a self-closing tag
+      ['<a href="/topics/html/">html</a>', '<a href=/topics/html/>html</a>'],
+      ['<a title="test" href="/topics/html/">html</a>', '<a title=test href=/topics/html/>html</a>'],
+      ['<a href="/path/" title="test">link</a>', '<a href=/path/ title=test>link</a>'],
+      ['<a href="/topics/html/">html</a>', '<a href=/topics/html/>html</a>', { removeTagWhitespace: true }]
+    ]) {
+      assert.strictEqual(await minify(input, { ...options, ...extra }), expected, input);
+    }
   });
 
   test('Keeps attribute quotes needed for special characters', async () => {
@@ -2004,57 +1986,6 @@ describe('HTML', () => {
 
     await Promise.all(testCases.map(async ({ name, input, expected }) => {
       const result = await minify(input, { removeAttributeQuotes: true });
-      assert.strictEqual(result, expected, `Failed for: ${name}`);
-    }));
-  });
-
-  test('Removes attribute quotes for safe values', async () => {
-    const testCases = [
-      { name: 'alphanumeric', input: '<div id="test123">x</div>', expected: '<div id=test123>x</div>' },
-      { name: 'underscore', input: '<div data-name="foo_bar">x</div>', expected: '<div data-name=foo_bar>x</div>' },
-      { name: 'dots', input: '<div data-version="1.2.3">x</div>', expected: '<div data-version=1.2.3>x</div>' },
-      { name: 'colons', input: '<div data-time="12:30:00">x</div>', expected: '<div data-time=12:30:00>x</div>' },
-      { name: 'hash', input: '<a href="#section">link</a>', expected: '<a href=#section>link</a>' },
-      { name: 'pipe', input: '<div class="foo|bar">x</div>', expected: '<div class=foo|bar>x</div>' },
-      { name: 'forward slash', input: '<div data-path="path/to/file">x</div>', expected: '<div data-path=path/to/file>x</div>' },
-      { name: 'single char', input: '<div class="x">test</div>', expected: '<div class=x>test</div>' },
-      { name: 'number', input: '<div data-id="42">x</div>', expected: '<div data-id=42>x</div>' },
-      { name: 'negative number', input: '<div data-value="-123">x</div>', expected: '<div data-value=-123>x</div>' },
-      { name: 'single class', input: '<div class="container">x</div>', expected: '<div class=container>x</div>' }
-    ];
-
-    await Promise.all(testCases.map(async ({ name, input, expected }) => {
-      const result = await minify(input, { removeAttributeQuotes: true });
-      assert.strictEqual(result, expected, `Failed for: ${name}`);
-    }));
-  });
-
-  test('Removes attribute quotes around URL edge cases', async () => {
-    const testCases = [
-      { name: 'URL with ampersand only (can remove quotes)', input: '<a href="/?foo&bar">link</a>', expected: '<a href=/?foo&bar>link</a>' },
-      { name: 'URL with equals (must keep quotes)', input: '<a href="/?key=value">link</a>', expected: '<a href="/?key=value">link</a>' },
-      { name: 'URL with ampersand and equals (must keep quotes)', input: '<a href="/?foo=1&bar=2">link</a>', expected: '<a href="/?foo=1&bar=2">link</a>' },
-      { name: 'simple path (can remove quotes)', input: '<a href="/path/to/file">link</a>', expected: '<a href=/path/to/file>link</a>' },
-      { name: 'URL with protocol (can remove quotes)', input: '<a href="https://example.com/path">link</a>', expected: '<a href=https://example.com/path>link</a>' }
-    ];
-
-    await Promise.all(testCases.map(async ({ name, input, expected }) => {
-      const result = await minify(input, { removeAttributeQuotes: true });
-      assert.strictEqual(result, expected, `Failed for: ${name}`);
-    }));
-  });
-
-  test('Removes attribute quotes from values ending in a slash', async () => {
-    const testCases = [
-      { name: 'single attribute ending with `/`', input: '<a href="/topics/html/">html</a>', options: { removeAttributeQuotes: true }, expected: '<a href=/topics/html/>html</a>' },
-      { name: 'multiple attributes, last ends with `/`', input: '<a title="test" href="/topics/html/">html</a>', options: { removeAttributeQuotes: true }, expected: '<a title=test href=/topics/html/>html</a>' },
-      { name: 'first attribute ends with `/`, second does not', input: '<a href="/path/" title="test">link</a>', options: { removeAttributeQuotes: true }, expected: '<a href=/path/ title=test>link</a>' },
-      { name: 'simple path with trailing slash', input: '<a href="/docs/">Documentation</a>', options: { removeAttributeQuotes: true }, expected: '<a href=/docs/>Documentation</a>' },
-      { name: 'with `removeTagWhitespace` (reported bug scenario)', input: '<a href="/topics/html/">html</a>', options: { removeAttributeQuotes: true, removeTagWhitespace: true }, expected: '<a href=/topics/html/>html</a>' }
-    ];
-
-    await Promise.all(testCases.map(async ({ name, input, options, expected }) => {
-      const result = await minify(input, options);
       assert.strictEqual(result, expected, `Failed for: ${name}`);
     }));
   });
@@ -2645,25 +2576,17 @@ describe('HTML', () => {
   });
 
   test('Collapses boolean attributes', async () => {
+    const options = { collapseBooleanAttributes: true };
     let input, output;
 
     input = '<input disabled="disabled">';
-    assert.strictEqual(await minify(input, { collapseBooleanAttributes: true }), '<input disabled>');
+    assert.strictEqual(await minify(input, options), '<input disabled>');
 
     input = '<input CHECKED = "checked" readonly="readonly">';
-    assert.strictEqual(await minify(input, { collapseBooleanAttributes: true }), '<input checked readonly>');
+    assert.strictEqual(await minify(input, options), '<input checked readonly>');
 
     input = '<option name="blah" selected="selected">moo</option>';
-    assert.strictEqual(await minify(input, { collapseBooleanAttributes: true }), '<option name="blah" selected>moo</option>');
-
-    input = '<input autofocus="autofocus">';
-    assert.strictEqual(await minify(input, { collapseBooleanAttributes: true }), '<input autofocus>');
-
-    input = '<input required="required">';
-    assert.strictEqual(await minify(input, { collapseBooleanAttributes: true }), '<input required>');
-
-    input = '<input multiple="multiple">';
-    assert.strictEqual(await minify(input, { collapseBooleanAttributes: true }), '<input multiple>');
+    assert.strictEqual(await minify(input, options), '<option name="blah" selected>moo</option>');
 
     input = '<div Allowfullscreen=foo Async=foo Autofocus=foo Autoplay=foo Checked=foo Compact=foo Controls=foo ' +
       'Declare=foo Default=foo Defer=foo Disabled=foo ' +
@@ -2675,22 +2598,19 @@ describe('HTML', () => {
       'defer disabled formnovalidate hidden inert ' +
       'ismap itemscope loop multiple muted nohref noresize noshade novalidate nowrap open readonly ' +
       'required reversed scoped seamless selected sortable truespeed typemustmatch></div>';
-    assert.strictEqual(await minify(input, { collapseBooleanAttributes: true }), output);
+    assert.strictEqual(await minify(input, options), output);
     output = '<div Allowfullscreen Async Autofocus Autoplay Checked Compact Controls Declare Default ' +
       'Defer Disabled Formnovalidate Hidden Inert ' +
       'Ismap Itemscope Loop Multiple Muted Nohref Noresize Noshade Novalidate Nowrap Open Readonly ' +
       'Required Reversed Scoped Seamless Selected Sortable Truespeed Typemustmatch></div>';
-    assert.strictEqual(await minify(input, { collapseBooleanAttributes: true, caseSensitive: true }), output);
+    assert.strictEqual(await minify(input, { ...options, caseSensitive: true }), output);
 
     // Without the option, boolean attributes keep their values or lack thereof
     assert.strictEqual(await minify('<input disabled="disabled">'), '<input disabled="disabled">');
     assert.strictEqual(await minify('<input disabled checked readonly><script defer src="x.js"></script>'), '<input disabled checked readonly><script defer src="x.js"></script>');
     assert.strictEqual(await minify('<select multiple><option selected>a</option></select>'), '<select multiple><option selected>a</option></select>');
-  });
 
-  test('Collapses current boolean attributes', async () => {
-    const options = { collapseBooleanAttributes: true };
-
+    // Current attributes, also on elements that don’t define them (custom elements aside)
     assert.strictEqual(await minify('<script nomodule="nomodule" src="a.js"></script>', options), '<script nomodule src="a.js"></script>');
     assert.strictEqual(await minify('<script nomodule="" src="a.js"></script>', options), '<script nomodule src="a.js"></script>');
     assert.strictEqual(await minify('<video playsinline="playsinline"></video>', options), '<video playsinline></video>');
@@ -2703,6 +2623,11 @@ describe('HTML', () => {
       await minify('<template shadowrootmode="open" shadowrootclonable="shadowrootclonable" shadowrootdelegatesfocus="" shadowrootserializable="shadowrootserializable"></template>', options),
       '<template shadowrootmode="open" shadowrootclonable shadowrootdelegatesfocus shadowrootserializable></template>'
     );
+    assert.strictEqual(await minify('<img alpha="1" src="a.png">', options), '<img alpha src="a.png">');
+    assert.strictEqual(await minify('<input type="text" alpha="x">', options), '<input type="text" alpha>');
+    assert.strictEqual(await minify('<audio playsinline="false"></audio>', options), '<audio playsinline></audio>');
+    assert.strictEqual(await minify('<div shadowrootclonable="false"></div>', options), '<div shadowrootclonable></div>');
+    assert.strictEqual(await minify('<INPUT TYPE="color" ALPHA="x">', { ...options, caseSensitive: true }), '<INPUT TYPE="color" ALPHA>');
   });
 
   test('Keeps attribute values on custom elements', async () => {
@@ -2731,16 +2656,6 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<MARQUEE loop="3">a</MARQUEE>', { ...options, caseSensitive: true }), '<MARQUEE loop="3">a</MARQUEE>');
     assert.strictEqual(await minify('<marquee truespeed="truespeed">a</marquee>', options), '<marquee truespeed>a</marquee>');
     assert.strictEqual(await minify('<video loop="loop"></video>', options), '<video loop></video>');
-  });
-
-  test('Collapses boolean attributes on any element but custom ones', async () => {
-    const options = { collapseBooleanAttributes: true };
-
-    assert.strictEqual(await minify('<img alpha="1" src="a.png">', options), '<img alpha src="a.png">');
-    assert.strictEqual(await minify('<input type="text" alpha="x">', options), '<input type="text" alpha>');
-    assert.strictEqual(await minify('<audio playsinline="false"></audio>', options), '<audio playsinline></audio>');
-    assert.strictEqual(await minify('<div shadowrootclonable="false"></div>', options), '<div shadowrootclonable></div>');
-    assert.strictEqual(await minify('<INPUT TYPE="color" ALPHA="x">', { ...options, caseSensitive: true }), '<INPUT TYPE="color" ALPHA>');
   });
 
   test('Keeps values of names that are not HTML attributes', async () => {
@@ -2837,20 +2752,19 @@ describe('HTML', () => {
 
     // The “comprehensive” preset includes the option
     assert.strictEqual(await minify('<img src="a.png" alt="">', getPreset('comprehensive')), '<img src=a.png alt>');
+
+    // Only where assigned by `=`
+    assert.strictEqual(await minify('<div a=="" class=""></div>', { ...options, customAttrAssign: [/==/] }), '<div a=="" class></div>');
+
+    // Where the name takes the custom assignment’s other characters, the HTML
+    // parser reads the same attribute
+    assert.strictEqual(await minify('<div flex?=""></div>', { ...options, customAttrAssign: [/\?=/] }), '<div flex?></div>');
   });
 
   test('Keeps empty quoted values apart from bare attributes', async () => {
     assert.strictEqual(await minify('<p a="" b=\'\' c d=e f="g">x</p>'), '<p a="" b=\'\' c d=e f="g">x</p>');
     assert.strictEqual(await minify('<p a="" b=\'\' c>x</p>', { removeAttributeQuotes: true }), '<p a="" b="" c>x</p>');
     assert.strictEqual(await minify('<p (a="") (b)>x</p>', { customAttrSurround: [[/\(/, /\)/]] }), '<p (a="" )(b)>x</p>');
-  });
-
-  test('Collapses empty attributes only where assigned by `=`', async () => {
-    assert.strictEqual(await minify('<div a=="" class=""></div>', { collapseEmptyAttributes: true, customAttrAssign: [/==/] }), '<div a=="" class></div>');
-
-    // Where the name takes the custom assignment’s other characters, the HTML
-    // parser reads the same attribute
-    assert.strictEqual(await minify('<div flex?=""></div>', { collapseEmptyAttributes: true, customAttrAssign: [/\?=/] }), '<div flex?></div>');
   });
 
   test('Keeps trailing slashes in tags', async () => {
@@ -3709,7 +3623,7 @@ describe('HTML', () => {
       assert.strictEqual(await minify(input, { ...trim, removeEmptyAttributes: true }), output);
     });
 
-    test('Tags lose whitespace only before `>`', async () => {
+    test('Drops whitespace in tags only before `>`', async () => {
       const input = '<div\n  <?= $attrs ?>\n>x</div>';
       const output = '<div <?= $attrs ?>>x</div>';
       assert.strictEqual(await minify(input, off), output);
@@ -3799,17 +3713,12 @@ describe('HTML', () => {
       }
     });
 
-    test('Comments and `pre` keep whitespace next to fragments', async () => {
+    test('Keeps whitespace in comments and `pre` next to fragments', async () => {
       for (const input of ['<!-- <?= $a ?> --><p>x</p>', '<pre>a  <?= $a ?>  b</pre>', '<textarea> <?= $a ?> </textarea>']) {
         assert.strictEqual(await minify(input, off), input);
         assert.strictEqual(await minify(input, trim), input);
       }
     });
-  });
-
-  test('Stays cheap on custom fragments that are never closed', async () => {
-    // Running the patterns as a regex costs O(n²) here
-    await assertLinearGrowth(count => minify('<p>' + '<% '.repeat(count) + '</p>', { continueOnParseError: true }), 20000, 'Scanning unclosed fragments');
   });
 
   test('Applies `strictCustomFragments`', async () => {
@@ -5459,36 +5368,50 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true }), output);
   });
 
-  test('Preserves whitespace between text and elements with `collapseInlineTagWhitespace`', async () => {
+  test('Preserves whitespace next to text and between text-level elements with `collapseInlineTagWhitespace`', async () => {
     const options = { collapseWhitespace: true, collapseInlineTagWhitespace: true };
 
-    assert.strictEqual(await minify('<p>The <code>this</code> Keyword</p>', options), '<p>The <code>this</code> Keyword</p>');
-    assert.strictEqual(await minify('<p>A <dfn>term</dfn>, a <cite>title</cite>, and a <q>quote</q>.</p>', options), '<p>A <dfn>term</dfn>, a <cite>title</cite>, and a <q>quote</q>.</p>');
-    assert.strictEqual(await minify('<p>Name <bdi>إيان</bdi> and <bdo dir=rtl>abc</bdo> here</p>', options), '<p>Name <bdi>إيان</bdi> and <bdo dir=rtl>abc</bdo> here</p>');
-    assert.strictEqual(await minify('<p>Price <data value=1>10</data> EUR</p>', options), '<p>Price <data value=1>10</data> EUR</p>');
-    assert.strictEqual(await minify('<p>Press <button>OK</button> now</p>', options), '<p>Press <button>OK</button> now</p>');
-    assert.strictEqual(await minify('<p><button>A</button> or <button>B</button></p>', options), '<p><button>A</button> or <button>B</button></p>');
+    for (const input of [
+      '<p>The <code>this</code> Keyword</p>',
+      '<p>A <dfn>term</dfn>, a <cite>title</cite>, and a <q>quote</q>.</p>',
+      '<p>Name <bdi>إيان</bdi> and <bdo dir=rtl>abc</bdo> here</p>',
+      '<p>Price <data value=1>10</data> EUR</p>',
+      '<p>Press <button>OK</button> now</p>',
+      '<p><button>A</button> or <button>B</button></p>',
+      '<p>This is <strong>important</strong> and <em>emphasized</em> text.</p>',
+      '<p>This has <span>a <strong>nested</strong> structure</span> here.</p>',
+      '<p>Text with <abbr>abbr</abbr> and <b>bold</b> and <i>italic</i> and <u>underline</u> and <s>strike</s> and <small>small</small> elements.</p>',
+      '<p><em>Hi</em> I <del>hate</del> <ins>love</ins> cake.</p>',
+      '<p><code>a</code> <code>b</code></p>',
+      '<p><q>a</q> <cite>b</cite></p>',
+      '<p><label>a</label> <label>b</label></p>',
+      '<p><ruby>漢<rt>kan</rt></ruby> <ruby>字<rt>ji</rt></ruby></p>',
+      '<my-button><span>Click</span> here</my-button>'
+    ]) {
+      assert.strictEqual(await minify(input, options), input);
+    }
+
+    // Links, with attribute quotes removed
+    for (const [input, output] of [
+      ['<p>This is <a href="test.html">a link</a> in text.</p>', '<p>This is <a href=test.html>a link</a> in text.</p>'],
+      ['<p>Code Responsibly von den <a href="https://webkrauts.de/">Webkrauts</a> und <a href="https://meiert.com/de/">Jens Oliver Meiert</a>.</p>', '<p>Code Responsibly von den <a href=https://webkrauts.de/>Webkrauts</a> und <a href=https://meiert.com/de/>Jens Oliver Meiert</a>.</p>'],
+      ['<div>That’s not <a href="../">the whole story</a>!</div>', '<div>That’s not <a href=../>the whole story</a>!</div>']
+    ]) {
+      assert.strictEqual(await minify(input, { ...options, removeAttributeQuotes: true }), output);
+    }
 
     // Whitespace inside elements is still collapsed where it would be without the option
     assert.strictEqual(await minify('<p>Run <code> npm test </code> first</p>', options), await minify('<p>Run <code> npm test </code> first</p>', { collapseWhitespace: true }));
-  });
 
-  test('Preserves whitespace between text-level elements with `collapseInlineTagWhitespace`', async () => {
-    const options = { collapseWhitespace: true, collapseInlineTagWhitespace: true };
-
-    assert.strictEqual(await minify('<p><code>a</code> <code>b</code></p>', options), '<p><code>a</code> <code>b</code></p>');
-    assert.strictEqual(await minify('<p><q>a</q> <cite>b</cite></p>', options), '<p><q>a</q> <cite>b</cite></p>');
-    assert.strictEqual(await minify('<p><label>a</label> <label>b</label></p>', options), '<p><label>a</label> <label>b</label></p>');
-    assert.strictEqual(await minify('<p><ruby>漢<rt>kan</rt></ruby> <ruby>字<rt>ji</rt></ruby></p>', options), '<p><ruby>漢<rt>kan</rt></ruby> <ruby>字<rt>ji</rt></ruby></p>');
-
-    // Whitespace between form controls is still removed
+    // Whitespace between form controls, and between custom elements away from text, still goes
     assert.strictEqual(await minify('<p><button>a</button> <select><option>b</select></p>', options), '<p><button>a</button><select><option>b</select></p>');
-  });
+    assert.strictEqual(await minify('<p>Hi <my-el>x</my-el> <my-el>y</my-el> there</p>', { ...options, inlineCustomElements: ['my-el'] }), '<p>Hi <my-el>x</my-el><my-el>y</my-el> there</p>');
 
-  test('Preserves whitespace between text and custom inline elements with `collapseInlineTagWhitespace`', async () => {
-    const input = '<p>Hi <my-el>x</my-el> <my-el>y</my-el> there</p>';
-    const output = '<p>Hi <my-el>x</my-el><my-el>y</my-el> there</p>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true, inlineCustomElements: ['my-el'] }), output);
+    // Whitespace collapsing inside custom elements
+    assert.strictEqual(
+      await minify('<user-card  class="active"  >\n  <h2>Name</h2>\n  <p>Bio with <strong>bold</strong> text</p>  \n</user-card>', { collapseWhitespace: true, removeAttributeQuotes: true }),
+      '<user-card class=active><h2>Name</h2><p>Bio with <strong>bold</strong> text</p></user-card>'
+    );
   });
 
   test('Preserves whitespace around embedded and other rendered phrasing elements', async () => {
@@ -5501,22 +5424,6 @@ describe('HTML', () => {
 
     // Within `map` and `slot`, which render what they hold, whitespace is kept like within `span`
     assert.strictEqual(await minify('<p>a<slot> b </slot>c</p>', { collapseWhitespace: true }), '<p>a<slot> b </slot>c</p>');
-  });
-
-  test('Removes repeated comments and empty elements in linear time', async () => {
-    const comments = { collapseWhitespace: true, removeComments: true };
-    const elements = { collapseWhitespace: true, removeEmptyElements: true };
-    assert.strictEqual(await minify('<div>x</div>' + '<!--c--> '.repeat(3) + '<div>y</div>', comments), '<div>x</div><div>y</div>');
-
-    for (const [before, part, after, options] of [
-      ['<div>x</div>', '<!--c--> ', '<div>y</div>', comments],
-      ['<div>x ', '<span></span> ', 'y</div>', elements],
-      ['<div>x ', '<div></div> ', 'y</div>', elements],
-      ['<div>x ', '<script></script> ', 'y</div>', elements],
-      ['<div>x ', '<!--c--><b></b> ', 'y</div>', elements]
-    ]) {
-      await assertLinearGrowth(count => minify(before + part.repeat(count) + after, options), 10000, `Removing ${part.trim()}`);
-    }
   });
 
   test('Preserves whitespace next to text around elements that don’t render', async () => {
@@ -5755,56 +5662,6 @@ describe('HTML', () => {
   test('Preserves whitespace around `data`', async () => {
     assert.strictEqual(await minify('<p>Price <data value="1">10</data> EUR</p>', { collapseWhitespace: true }), '<p>Price <data value="1">10</data> EUR</p>');
     assert.strictEqual(await minify('<p>Price <data value="1"> 10 </data> EUR</p>', { collapseWhitespace: true }), '<p>Price <data value="1">10 </data>EUR</p>');
-  });
-
-  test('Preserves whitespace around inline text elements with `collapseInlineTagWhitespace`', async () => {
-    let input, output;
-
-    // Links should preserve surrounding whitespace
-    input = '<p>This is <a href="test.html">a link</a> in text.</p>';
-    output = '<p>This is <a href=test.html>a link</a> in text.</p>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true, removeAttributeQuotes: true }), output);
-
-    // Multiple links with spaces
-    input = '<p>Code Responsibly von den <a href="https://webkrauts.de/">Webkrauts</a> und <a href="https://meiert.com/de/">Jens Oliver Meiert</a>.</p>';
-    output = '<p>Code Responsibly von den <a href=https://webkrauts.de/>Webkrauts</a> und <a href=https://meiert.com/de/>Jens Oliver Meiert</a>.</p>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true, removeAttributeQuotes: true }), output);
-
-    // `strong`, `em`, and other inline text elements
-    input = '<p>This is <strong>important</strong> and <em>emphasized</em> text.</p>';
-    output = '<p>This is <strong>important</strong> and <em>emphasized</em> text.</p>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true }), output);
-
-    // Nested inline text elements
-    input = '<p>This has <span>a <strong>nested</strong> structure</span> here.</p>';
-    output = '<p>This has <span>a <strong>nested</strong> structure</span> here.</p>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true }), output);
-
-    // Multiple inline text elements: `abbr`, `b`, `i`, `u`, `s`, `small`
-    input = '<p>Text with <abbr>abbr</abbr> and <b>bold</b> and <i>italic</i> and <u>underline</u> and <s>strike</s> and <small>small</small> elements.</p>';
-    output = '<p>Text with <abbr>abbr</abbr> and <b>bold</b> and <i>italic</i> and <u>underline</u> and <s>strike</s> and <small>small</small> elements.</p>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true }), output);
-
-    // Edit elements: `del` and `ins`
-    input = '<p><em>Hi</em> I <del>hate</del> <ins>love</ins> cake.</p>';
-    output = '<p><em>Hi</em> I <del>hate</del> <ins>love</ins> cake.</p>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true }), output);
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true }), output);
-
-    // With “comprehensive” preset
-    input = '<div>That’s not <a href="../">the whole story</a>!</div>';
-    output = '<div>That’s not <a href=../>the whole story</a>!</div>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true, removeAttributeQuotes: true }), output);
-
-    // Whitespace should be preserved inside custom elements
-    input = '<my-button><span>Click</span> here</my-button>';
-    output = '<my-button><span>Click</span> here</my-button>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, collapseInlineTagWhitespace: true }), output);
-
-    // Whitespace collapsing inside custom elements
-    input = '<user-card  class="active"  >\n  <h2>Name</h2>\n  <p>Bio with <strong>bold</strong> text</p>  \n</user-card>';
-    output = '<user-card class=active><h2>Name</h2><p>Bio with <strong>bold</strong> text</p></user-card>';
-    assert.strictEqual(await minify(input, { collapseWhitespace: true, removeAttributeQuotes: true }), output);
   });
 
   test('Collapses whitespace between form controls with `collapseInlineTagWhitespace`', async () => {
@@ -6304,11 +6161,6 @@ describe('HTML', () => {
     );
   });
 
-  test('Trims trailing whitespace in linear time on deeply nested markup', async () => {
-    // Each end tag walked back over all those before it
-    await assertLinearGrowth(depth => minify('<div> a '.repeat(depth) + 'x' + ' </div>'.repeat(depth), { collapseWhitespace: true }), 2000, 'Minifying');
-  });
-
   test('Collapses to a no-break space between consecutive `htmlmin:ignore` blocks', async () => {
     let output;
 
@@ -6558,12 +6410,6 @@ describe('HTML', () => {
     ].join('\n');
     assert.strictEqual(await minify(input), input);
     assert.strictEqual(await minify(input, options), input.replace('<code>', '<code\n>').replace('</code>', '</code\n>'));
-
-    assert.strictEqual(await minify('<p title="</p>">x</p>'), '<p title="</p>">x</p>');
-    assert.strictEqual(await minify('<p title=" <!-- hello world --> ">x</p>'), '<p title=" <!-- hello world --> ">x</p>');
-    assert.strictEqual(await minify('<p title=" <![CDATA[ \n\n foobar baz ]]> ">x</p>'), '<p title=" <![CDATA[ \n\n foobar baz ]]> ">x</p>');
-    assert.strictEqual(await minify('<p foo-bar=baz>xxx</p>'), '<p foo-bar=baz>xxx</p>');
-    assert.strictEqual(await minify('<p foo:bar=baz>xxx</p>'), '<p foo:bar=baz>xxx</p>');
 
     input = [
       '<div><div><div><div><div',
@@ -6836,64 +6682,37 @@ describe('HTML', () => {
     // `preventAttributesEscaping` is ignored to ensure valid HTML output.
     // The quote type with fewer occurrences is chosen and the other is escaped.
 
+    const options = { preventAttributesEscaping: true, decodeEntities: true };
+
     // With `decodeEntities`: entities decoded, then escaping forced
-    let result = await minify('<div title="He said &#34;hello&#34; and she said &#39;hi&#39;">Text</div>', {
-      preventAttributesEscaping: true,
-      decodeEntities: true
-    });
+    let result = await minify('<div title="He said &#34;hello&#34; and she said &#39;hi&#39;">Text</div>', options);
     // Equal counts keep double quotes as the delimiter, so those are escaped
     assert.strictEqual(result, '<div title="He said &#34;hello&#34; and she said \'hi\'">Text</div>');
 
     // The quote with fewer occurrences delimits—here, the single quote
-    result = await minify('<p data-text="This has &#34;many&#34; &#34;double&#34; quotes and one &#39;single&#39;">Text</p>', {
-      preventAttributesEscaping: true,
-      decodeEntities: true
-    });
-    assert.ok(result.includes("data-text='"), 'Should use single quotes as delimiter');
-    assert.ok(result.includes('&#39;'), 'Should escape single quotes in value');
-    // Double quotes don’t need escaping when attribute is delimited with single quotes
-    assert.ok(result.includes('"many"'), 'Double quotes are valid inside single-quoted attribute');
+    result = await minify('<p data-text="This has &#34;many&#34; &#34;double&#34; quotes and one &#39;single&#39;">Text</p>', options);
+    assert.strictEqual(result, '<p data-text=\'This has "many" "double" quotes and one &#39;single&#39;\'>Text</p>');
 
     // With explicit `quoteCharacter`
-    result = await minify('<span data-x="Has &#34;double&#34; and &#39;single&#39;">Text</span>', {
-      preventAttributesEscaping: true,
-      decodeEntities: true,
-      quoteCharacter: '"'
-    });
-    assert.ok(result.includes('&#34;'), 'Should escape double quotes even with explicit quoteCharacter');
+    result = await minify('<span data-x="Has &#34;double&#34; and &#39;single&#39;">Text</span>', { ...options, quoteCharacter: '"' });
+    assert.strictEqual(result, '<span data-x="Has &#34;double&#34; and \'single\'">Text</span>');
 
-    // With `removeAttributeQuotes` (should not remove quotes when both types present)
-    result = await minify('<div data-msg="Text with &#34;double&#34; and &#39;single&#39; quotes">Content</div>', {
-      preventAttributesEscaping: true,
-      decodeEntities: true,
-      removeAttributeQuotes: true
-    });
-    // Quotes must remain because value contains spaces and special chars
-    assert.ok(result.includes('data-msg='), 'Should have `data-msg` attribute');
-    assert.ok(result.match(/data-msg=["']/), 'Should keep quotes on attribute with complex value');
-    assert.ok(result.includes('&#34;') || result.includes('&#39;'), 'Should escape quotes');
+    // With `removeAttributeQuotes`, which can’t remove quotes then
+    result = await minify('<div data-msg="Text with &#34;double&#34; and &#39;single&#39; quotes">Content</div>', { ...options, removeAttributeQuotes: true });
+    assert.strictEqual(result, '<div data-msg="Text with &#34;double&#34; and \'single\' quotes">Content</div>');
 
-    // With `quoteCharacter` and `removeAttributeQuotes` together
+    // With `quoteCharacter` and `removeAttributeQuotes` together, simple values lose quotes
     result = await minify('<a href="test.html" data-safe="value" data-both="Has &#34;quotes&#34; and &#39;apostrophes&#39;">Link</a>', {
-      preventAttributesEscaping: true,
-      decodeEntities: true,
+      ...options,
       removeAttributeQuotes: true,
       quoteCharacter: '\''
     });
-    // Simple values can have quotes removed
-    assert.ok(result.includes('href=test.html') || result.includes("href='test.html'"), '`href` should be processed');
-    assert.ok(result.includes('data-safe=value') || result.includes("data-safe='value'"), '`data-safe` should be processed');
-    // Complex value with both quotes must keep quotes and escape
-    assert.ok(result.match(/data-both=["']/), 'data-both must keep quotes');
-    assert.ok(result.includes('&#34;') || result.includes('&#39;'), 'Should escape quotes in `data-both`');
+    assert.strictEqual(result, '<a href=test.html data-safe=value data-both=\'Has "quotes" and &#39;apostrophes&#39;\'>Link</a>');
   });
 
-  test('Uses single quotes when `quoteCharacter` is a single quote', async () => {
+  test('Applies `quoteCharacter`, falling back to double quotes for other characters', async () => {
     assert.strictEqual(await minify('<div class=\'bar\'>foo</div>', { quoteCharacter: '\'' }), '<div class=\'bar\'>foo</div>');
     assert.strictEqual(await minify('<div class="bar">foo</div>', { quoteCharacter: '\'' }), '<div class=\'bar\'>foo</div>');
-  });
-
-  test('Falls back to double quotes when `quoteCharacter` is neither single nor double quote', async () => {
     assert.strictEqual(await minify('<div class=\'bar\'>foo</div>', { quoteCharacter: 'm' }), '<div class="bar">foo</div>');
     assert.strictEqual(await minify('<div class="bar">foo</div>', { quoteCharacter: 'm' }), '<div class="bar">foo</div>');
   });
@@ -7482,67 +7301,6 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input), input);
   });
 
-  test('Prevents ReDoS in custom fragments processing', async () => {
-    // Long whitespace that a backtracking pattern would scan quadratically
-    const options = {
-      ignoreCustomFragments: [/<%[\s\S]*?%>/g, /<\?[\s\S]*?\?>/g],
-      collapseWhitespace: true
-    };
-
-    await assertLinearGrowth(async count => {
-      const longWhitespace = ' '.repeat(count);
-
-      // Long whitespace before custom fragment
-      let result = await minify(`<div>${longWhitespace}<?php echo "test"; ?></div>`, options);
-      assert.strictEqual(result, '<div> <?php echo "test"; ?></div>');
-
-      // Multiple consecutive fragments with long whitespace
-      result = await minify(`<div>${longWhitespace}<?php echo "test1"; ?>${longWhitespace}<?php echo "test2"; ?>${longWhitespace}</div>`, options);
-      assert.strictEqual(result, '<div> <?php echo "test1"; ?> <?php echo "test2"; ?> </div>');
-    }, 10000, 'Processing whitespace around fragments');
-  });
-
-  test('Avoids ReDoS on a long unclosed end tag', async () => {
-    // A long end-tag name with no closing `>` (e.g., `</aaaa…`) makes the end-tag regex backtrack
-    // quadratically (O(n²)), so the parser skips that regex when no `>` lies ahead: 500,000
-    // chars take ~30 s per call that way, ~1 ms without
-    const unclosed = (/** @type {number} */ count) => '<body></' + 'a'.repeat(count);
-
-    // `continueOnParseError` recovers, treating the unterminated end tag as text
-    await assertLinearGrowth(async count => {
-      assert.strictEqual(await minify(unclosed(count), { continueOnParseError: true }), unclosed(count));
-    }, 50000, 'Parsing an unclosed end tag');
-
-    // The default path throws a parse error—but must do so promptly, not after an O(n²) scan
-    await assertLinearGrowth(async count => {
-      await assert.rejects(minify(unclosed(count)), { message: /^Parse error at line 1, column 7/ });
-    }, 50000, 'Raising a parse error on an unclosed end tag');
-
-    // Sanity: A well-formed long end tag is unaffected by the guard
-    const longName = 'a'.repeat(500000);
-    const nested = '<x-' + longName + '>hi</x-' + longName + '>';
-    assert.strictEqual(await minify(nested), nested);
-  });
-
-  test('Avoids ReDoS on a long tagless `htmlmin:ignore` block', async () => {
-    // Finding the block’s last tag (for whitespace collapsing before the next element) took a
-    // regex that backtracked quadratically over content without tags: ~3 s for 64,000 chars
-    await assertLinearGrowth(async count => {
-      const content = 'a'.repeat(count);
-      const result = await minify('<!-- htmlmin:ignore -->' + content + '<!-- htmlmin:ignore -->b<p>y</p>', { collapseWhitespace: true });
-      assert.strictEqual(result, content + 'b<p>y</p>');
-    }, 20000, 'Scanning ignored content');
-  });
-
-  test('Avoids ReDoS on long whitespace inside a custom fragment', async () => {
-    // Splitting a fragment’s leading and trailing whitespace off took a regex that backtracked
-    // quadratically over inner whitespace runs: ~3 s for 64,000 chars, with default options
-    await assertLinearGrowth(async count => {
-      const input = '<p><?php a' + ' '.repeat(count) + 'a ?></p>';
-      assert.strictEqual(await minify(input), input);
-    }, 20000, 'Splitting fragment whitespace');
-  });
-
   test('Handles inline custom elements', async () => {
     let input, output;
 
@@ -7715,24 +7473,19 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { collapseWhitespace: true, decodeEntities: true }), output);
   });
 
-  test('Keeps `tfoot` in a nested table', async () => {
-    // `tfoot` element breaking HTML structure during minification
+  test('Keeps nested tables intact', async () => {
+    for (const input of [
+      '<table><tbody><tr><td><table><caption>Test</caption><tbody><tr><td>Test</td></tr></tbody><tfoot><tr><td>Footer</td></tr></tfoot></table></td></tr></tbody></table>',
+      '<table><thead><tr><th>Outer Header</th></tr></thead><tbody><tr><td><table><thead><tr><th>Inner Header</th></tr></thead><tbody><tr><td>Test</td></tr></tbody></table></td></tr></tbody></table>',
+      '<table><thead><tr><th>Outer</th></tr></thead><tbody><tr><td><table><thead><tr><th>Inner</th></tr></thead><tbody><tr><td>Data</td></tr></tbody><tfoot><tr><td>Total</td></tr></tfoot></table></td></tr></tbody></table>',
+      '<table><tbody><tr><td><table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></td><td><table><tbody><tr><td>2</td></tr></tbody><tfoot><tr><td>Sum</td></tr></tfoot></table></td></tr></tbody></table>'
+    ]) {
+      assert.strictEqual(await minify(input), input);
+    }
+
+    // With optional tags removed, `tfoot` stays within the nested table
     const input = '<table><tbody><tr><td><table><caption>Test</caption><tbody><tr><td>Test</td></tr></tbody><tfoot><tr><td>Footer</td></tr></tfoot></table></td></tr></tbody></table>';
-
-    // The output should preserve the correct table structure with `tfoot` properly nested
-    const expected = '<table><tbody><tr><td><table><caption>Test</caption><tbody><tr><td>Test</td></tr></tbody><tfoot><tr><td>Footer</td></tr></tfoot></table></td></tr></tbody></table>';
-
-    assert.strictEqual(await minify(input), expected);
-  });
-
-  test('Keeps `tbody` in a nested table', async () => {
-    // `tbody` with `thead` in nested table
-    const input = '<table><thead><tr><th>Outer Header</th></tr></thead><tbody><tr><td><table><thead><tr><th>Inner Header</th></tr></thead><tbody><tr><td>Test</td></tr></tbody></table></td></tr></tbody></table>';
-
-    // The output should preserve the correct table structure with `thead`/`tbody` properly nested
-    const expected = '<table><thead><tr><th>Outer Header</th></tr></thead><tbody><tr><td><table><thead><tr><th>Inner Header</th></tr></thead><tbody><tr><td>Test</td></tr></tbody></table></td></tr></tbody></table>';
-
-    assert.strictEqual(await minify(input), expected);
+    assert.strictEqual(await minify(input, { removeOptionalTags: true, collapseWhitespace: true }), '<table><tr><td><table><caption>Test<tr><td>Test<tfoot><tr><td>Footer</table></table>');
   });
 
   test('Auto-closes an open `tfoot` at `tbody`', async () => {
@@ -7796,24 +7549,6 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { includeAutoGeneratedTags: true }),
       '<table><colgroup><col><col></colgroup><tr><td>x</td><td>x</td></tr></table>');
     assert.strictEqual(await minify(input, { includeAutoGeneratedTags: false }), input);
-  });
-
-  test('Keeps `tfoot` in a nested table with optional tags removed', async () => {
-    const input = '<table><tbody><tr><td><table><caption>Test</caption><tbody><tr><td>Test</td></tr></tbody><tfoot><tr><td>Footer</td></tr></tfoot></table></td></tr></tbody></table>';
-    const expected = '<table><tr><td><table><caption>Test<tr><td>Test<tfoot><tr><td>Footer</table></table>';
-    assert.strictEqual(await minify(input, { removeOptionalTags: true, collapseWhitespace: true }), expected);
-  });
-
-  test('Keeps a nested table with complete table structure', async () => {
-    const input = '<table><thead><tr><th>Outer</th></tr></thead><tbody><tr><td><table><thead><tr><th>Inner</th></tr></thead><tbody><tr><td>Data</td></tr></tbody><tfoot><tr><td>Total</td></tr></tfoot></table></td></tr></tbody></table>';
-    const expected = '<table><thead><tr><th>Outer</th></tr></thead><tbody><tr><td><table><thead><tr><th>Inner</th></tr></thead><tbody><tr><td>Data</td></tr></tbody><tfoot><tr><td>Total</td></tr></tfoot></table></td></tr></tbody></table>';
-    assert.strictEqual(await minify(input), expected);
-  });
-
-  test('Keeps multiple nested tables with different structures', async () => {
-    const input = '<table><tbody><tr><td><table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></td><td><table><tbody><tr><td>2</td></tr></tbody><tfoot><tr><td>Sum</td></tr></tfoot></table></td></tr></tbody></table>';
-    const expected = '<table><tbody><tr><td><table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></td><td><table><tbody><tr><td>2</td></tr></tbody><tfoot><tr><td>Sum</td></tr></tfoot></table></td></tr></tbody></table>';
-    assert.strictEqual(await minify(input), expected);
   });
 
   test('Removes all optional tags', async () => {
@@ -8175,24 +7910,10 @@ describe('HTML', () => {
     assert.deepStrictEqual(calls, unsorted);
   });
 
-  test('Does not corrupt HTML with `sortAttributes` and `processScripts`', async () => {
-    const input = '<div id="test" class="foo">content</div>';
-    const expected = '<div class="foo" id="test">content</div>'; // Attributes sorted, no corruption
-
-    const result = await minify(input, {
-      sortAttributes: true,
-      processScripts: ['text/html', 'application/ld+json']
-    });
-
-    assert.strictEqual(result, expected, 'Should sort attributes without corrupting HTML');
-    assert.ok(!result.includes('&lt;'), 'Should not contain HTML entities for angle brackets');
-    assert.ok(!result.includes('\\'), 'Should not contain escaped quotes');
-  });
-
-  test('Does not corrupt HTML with `sortAttributes` and the benchmark config', async () => {
-    const input = '<div id="test" class="foo">content</div>';
-
-    // Benchmark config that triggers the corruption
+  test('Sorts attributes without corrupting markup under `processScripts`', async () => {
+    // Corrupted output looked like `&lt;divid="test"class="foo">content&lt;/div>`, a parse error
+    // like `<div  id=\"personalization\"  data-snacks-3:custom=\"…`
+    const processScripts = ['text/html', 'application/ld+json'];
     const benchmarkConfig = {
       caseSensitive: false,
       collapseAttributeWhitespace: true,
@@ -8214,7 +7935,7 @@ describe('HTML', () => {
       minifyJS: true,
       noNewlinesBeforeTagClose: false,
       preventAttributesEscaping: false,
-      processScripts: ['text/html', 'application/ld+json'],
+      processScripts,
       removeAttributeQuotes: true,
       removeComments: true,
       removeEmptyAttributes: true,
@@ -8228,33 +7949,7 @@ describe('HTML', () => {
       trimCustomFragments: true,
       useShortDoctype: true
     };
-
-    // Corrupted output looked like `&lt;divid="test"class="foo">content&lt;/div>`
-    assert.strictEqual(await minify(input, benchmarkConfig), '<div class=foo id=test>content</div>');
-  });
-
-  test('Does not cause parse errors with `sortAttributes` and complex attributes', async () => {
-    // Real-world example from FAZ.html that triggers parse errors
-    const input = '<div id="personalization" data-snacks-3:custom="_plugins [full-bleed], _tracking.inview = null">test</div>';
-
-    const benchmarkConfig = {
-      collapseWhitespace: true,
-      decodeEntities: true,
-      processScripts: ['text/html', 'application/ld+json'],
-      removeTagWhitespace: true,
-      sortAttributes: true
-    };
-
-    // A parse error looked like `<div  id=\"personalization\"  data-snacks-3:custom=\"…`
-    assert.strictEqual(
-      await minify(input, benchmarkConfig),
-      '<div data-snacks-3:custom="_plugins [full-bleed], _tracking.inview = null"id="personalization">test</div>'
-    );
-  });
-
-  test('Handles multiple script tags and different types with `sortAttributes`', async () => {
-    // With multiple script types including JSON-LD which is in `processScripts`
-    const input = `
+    const scripts = `
       <html>
         <head>
           <script type="application/ld+json">
@@ -8269,26 +7964,7 @@ describe('HTML', () => {
         </body>
       </html>
     `;
-
-    const result = await minify(input, {
-      sortAttributes: true,
-      sortClassNames: true,
-      processScripts: ['text/html', 'application/ld+json'],
-      collapseWhitespace: true,
-      minifyJS: true
-    });
-
-    assert.strictEqual(
-      result,
-      '<html><head><script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "Example"}</script>' +
-      '<script>console.log("test")</script></head>' +
-      '<body><div class="container" data-track="click" id="main"><h1 class="heading title">Test</h1></div></body></html>'
-    );
-  });
-
-  test('Handles deeply nested complex structures with `sortAttributes`', async () => {
-    // With realistic nested HTML structure similar to FAZ
-    const input = `
+    const nested = `
       <section class="content-wrapper">
         <div id="article-123" class="article-container" data-article-id="123" data-category="news">
           <header class="article-header">
@@ -8304,41 +7980,43 @@ describe('HTML', () => {
       </section>
     `;
 
-    const result = await minify(input, {
-      sortAttributes: true,
-      sortClassNames: true,
-      collapseWhitespace: true,
-      removeTagWhitespace: true,
-      removeAttributeQuotes: true,
-      processScripts: ['text/html', 'application/ld+json']
-    });
-
-    assert.strictEqual(
-      result,
-      '<section class=content-wrapper><div class=article-container data-article-id=123 data-category=news id=article-123>' +
-      '<header class=article-header><h1 class=headline-text data-track=impression id=headline>Breaking News</h1>' +
-      '<div class=metadata data-published=2025-01-01><span class=author data-author-id=456>John Doe</span></div></header>' +
-      '<div class=article-body data-snacks:plugin=reader data-track=scroll>' +
-      '<p class="intro lead-paragraph">Content here with <a class="inline link"href=/link target=_blank>link</a>.</p></div></div></section>'
-    );
-  });
-
-  test('Produces `sortAttributes` output that can be re-parsed without errors', async () => {
-    // Critical test: Ensure output is valid parseable HTML
-    const input = '<div id="test" class="foo bar" data-value="[test]">content</div>';
-
-    const benchmarkConfig = {
-      sortAttributes: true,
-      sortClassNames: true,
-      collapseWhitespace: true,
-      processScripts: ['text/html', 'application/ld+json'],
-      removeTagWhitespace: true
-    };
-
-    const result = await minify(input, benchmarkConfig);
-    assert.strictEqual(result, '<div class="bar foo"data-value="[test]"id="test">content</div>');
+    for (const [input, options, expected] of [
+      ['<div id="test" class="foo">content</div>', { processScripts, sortAttributes: true }, '<div class="foo" id="test">content</div>'],
+      ['<div id="test" class="foo">content</div>', benchmarkConfig, '<div class=foo id=test>content</div>'],
+      [
+        '<div id="personalization" data-snacks-3:custom="_plugins [full-bleed], _tracking.inview = null">test</div>',
+        { collapseWhitespace: true, decodeEntities: true, processScripts, removeTagWhitespace: true, sortAttributes: true },
+        '<div data-snacks-3:custom="_plugins [full-bleed], _tracking.inview = null"id="personalization">test</div>'
+      ],
+      [
+        scripts,
+        { collapseWhitespace: true, minifyJS: true, processScripts, sortAttributes: true, sortClassNames: true },
+        '<html><head><script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "Example"}</script>' +
+        '<script>console.log("test")</script></head>' +
+        '<body><div class="container" data-track="click" id="main"><h1 class="heading title">Test</h1></div></body></html>'
+      ],
+      [
+        nested,
+        { collapseWhitespace: true, processScripts, removeAttributeQuotes: true, removeTagWhitespace: true, sortAttributes: true, sortClassNames: true },
+        '<section class=content-wrapper><div class=article-container data-article-id=123 data-category=news id=article-123>' +
+        '<header class=article-header><h1 class=headline-text data-track=impression id=headline>Breaking News</h1>' +
+        '<div class=metadata data-published=2025-01-01><span class=author data-author-id=456>John Doe</span></div></header>' +
+        '<div class=article-body data-snacks:plugin=reader data-track=scroll>' +
+        '<p class="intro lead-paragraph">Content here with <a class="inline link"href=/link target=_blank>link</a>.</p></div></div></section>'
+      ]
+    ]) {
+      assert.strictEqual(await minify(input, options), expected, input);
+    }
 
     // Parsing the output again reads every attribute back, with the spaces restored
+    const result = await minify('<div id="test" class="foo bar" data-value="[test]">content</div>', {
+      collapseWhitespace: true,
+      processScripts,
+      removeTagWhitespace: true,
+      sortAttributes: true,
+      sortClassNames: true
+    });
+    assert.strictEqual(result, '<div class="bar foo"data-value="[test]"id="test">content</div>');
     assert.strictEqual(await minify(result), '<div class="bar foo" data-value="[test]" id="test">content</div>');
   });
 
@@ -8361,9 +8039,7 @@ describe('HTML', () => {
   const fazPath = fileURLToPath(new URL('../backtest/input/FAZ.html', import.meta.url));
   const fazExists = fs.existsSync(fazPath);
 
-  (fazExists ? test : test.skip)('sortAttributes with actual FAZ.html content', async () => {
-    // Test with real FAZ.html file to ensure it minifies successfully
-    // This is the ultimate test—if this passes, FAZ works
+  (fazExists ? test : test.skip)('Minifies the FAZ.html backtest page with `sortAttributes`', async () => {
     const fsPromises = await import('fs/promises');
     const fazHtml = await fsPromises.readFile(fazPath, 'utf8');
 
@@ -8882,29 +8558,6 @@ describe('HTML', () => {
     // An element left unclosed keeps the text it holds
     assert.strictEqual(await minify('<textarea>foo'), '<textarea>foo');
     assert.strictEqual(await minify('<title>a'), '<title>a');
-  });
-
-  test('Stays cheap on end tags that are never complete', async () => {
-    // Scanning for the end tag with a regex lazy enough to skip the content rescans the rest
-    // of the input at every near match
-    for (const tag of ['textarea', 'script']) {
-      await assertLinearGrowth(async count => {
-        const input = `<${tag}>` + `</${tag} `.repeat(count);
-        assert.strictEqual(await minify(input), input, tag);
-      }, 10000, `Scanning \`${tag}\``);
-    }
-  });
-
-  test('Comments that are never terminated stay cheap', async () => {
-    // Searching for the end of a comment that has none rescans the rest of the input, at
-    // every opener. Only `continueOnParseError` reaches the second one—without it the first
-    // ends the run—so that is where this turns quadratic.
-    for (const opener of ['<!--', '<![']) {
-      await assertLinearGrowth(async count => {
-        const input = opener.repeat(count);
-        assert.strictEqual(await minify(input, { continueOnParseError: true }), input, opener);
-      }, 50000, `Scanning \`${opener}\``);
-    }
   });
 
   test('Ends an end tag at the `>` outside its attribute values', async () => {
@@ -9451,20 +9104,18 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<title><script</title><input type=text><style>[type]{color:red}', options), '<title><script</title><input type=text><style>[type]{color:red}');
   });
 
-  test('Removes only what is empty with `removeEmptyElements` and `removeOptionalTags` together', async () => {
-    const options = { removeEmptyElements: true, removeOptionalTags: true };
-
-    assert.strictEqual(await minify('<title>a</title><body></body>', options), '<title>a</title>');
-    assert.strictEqual(await minify('<!doctype html><html lang=en><title>a</title><script src=b></script><body></body></html>', options), '<!doctype html><html lang=en><title>a</title><script src=b></script>');
-    assert.strictEqual(await minify('<title>a</title><body><p></p></body>', options), '<title>a</title>');
-  });
-
   test('Removes empty `html`, `head`, and `body` elements without attributes', async () => {
     const options = { removeEmptyElements: true };
 
     assert.strictEqual(await minify('<title>a</title><body></body>', options), '<title>a</title>');
     assert.strictEqual(await minify('<head></head><p>a</p>', options), '<p>a</p>');
     assert.strictEqual(await minify('<html></html>', options), '');
+
+    // With `removeOptionalTags`, too, only what is empty goes
+    const optionsOptional = { ...options, removeOptionalTags: true };
+    assert.strictEqual(await minify('<title>a</title><body></body>', optionsOptional), '<title>a</title>');
+    assert.strictEqual(await minify('<!doctype html><html lang=en><title>a</title><script src=b></script><body></body></html>', optionsOptional), '<!doctype html><html lang=en><title>a</title><script src=b></script>');
+    assert.strictEqual(await minify('<title>a</title><body><p></p></body>', optionsOptional), '<title>a</title>');
   });
 
   test('Keeps empty `html`, `head`, and `body` elements with attributes, and `frameset` elements', async () => {

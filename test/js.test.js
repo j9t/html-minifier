@@ -525,7 +525,7 @@ describe('JS', () => {
       ]);
     });
 
-    test('Pieces of JavaScript are exempted individually', async () => {
+    test('Exempts pieces of JavaScript individually', async () => {
       const input = '<script>function keep() { return 1; }</script><script>function skip() { return 2; }</script>';
       const result = await minify(input, {
         minifyJS: true,
@@ -645,7 +645,7 @@ describe('JS', () => {
       assert.strictEqual(await minify(input, { minifyJS: true, mergeScripts: false }), output);
     });
 
-    test('Scripts sharing content resolve independently', async () => {
+    test('Resolves scripts sharing content independently', async () => {
       const input = '<script>var a = 1; console.log(a);</script>' +
         '<p>x</p>' +
         '<script>var a = 1; console.log(a);</script>';

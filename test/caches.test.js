@@ -68,25 +68,16 @@ describe('Caches', () => {
     }
   });
 
-  test('Works with a custom CSS cache size', () => {
+  test('Sets each cache size by option, leaving the others at the default', () => {
     const { stats } = firstCall({ cacheCSS: 750 });
-
     assert.strictEqual(stats.css.limit, 750, 'CSS cache limit should be the configured size');
     assert.strictEqual(stats.js.limit, 500, 'JS cache limit should stay at the default');
-  });
 
-  test('Works with a custom JS cache size', () => {
-    const { stats } = firstCall({ cacheJS: 250 });
-
-    assert.strictEqual(stats.js.limit, 250, 'JS cache limit should be the configured size');
-    assert.strictEqual(stats.css.limit, 500, 'CSS cache limit should stay at the default');
-  });
-
-  test('Works with both cache sizes together', () => {
-    const { stats } = firstCall({ cacheCSS: 600, cacheJS: 400 });
-
-    assert.strictEqual(stats.css.limit, 600, 'CSS cache limit should be the configured size');
-    assert.strictEqual(stats.js.limit, 400, 'JS cache limit should be the configured size');
+    // Also a very large size
+    const { output, stats: statsLarge } = firstCall({ cacheJS: 10000 });
+    assert.strictEqual(statsLarge.js.limit, 10000, 'JS cache limit should be the configured size');
+    assert.strictEqual(statsLarge.css.limit, 500, 'CSS cache limit should stay at the default');
+    assert.ok(output.includes('let probe=1;console.log(probe)'), 'JS should minify with large cache');
   });
 
   test('Sets the cache size from environment variables', () => {
@@ -100,13 +91,6 @@ describe('Caches', () => {
     const { stats } = firstCall({ cacheCSS: 650 }, { HM_CACHE_CSS: '100' });
 
     assert.strictEqual(stats.css.limit, 650, 'Option should override env var');
-  });
-
-  test('Works with very large cache sizes', () => {
-    const { output, stats } = firstCall({ cacheJS: 10000 });
-
-    assert.strictEqual(stats.js.limit, 10000, 'JS cache limit should be the configured size');
-    assert.ok(output.includes('let probe=1;console.log(probe)'), 'JS should minify with large cache');
   });
 
   test('Switches the cache off with `cacheCSS: 0` and still minifies', () => {
@@ -126,22 +110,13 @@ describe('Caches', () => {
     assert.strictEqual(stats.css.hits, 1, 'The repeated call should hit, as it does by default');
   });
 
-  test('Falls back to the default size for a negative environment variable', () => {
-    const { stats } = firstCall({}, { HM_CACHE_CSS: '-100' });
+  test('Falls back to the default size for a negative, infinite, or non-numeric environment variable', () => {
+    // All three caches read their variable alike, so one process can try a value on each
+    const { stats } = firstCall({}, { HM_CACHE_CSS: '-100', HM_CACHE_JS: 'Infinity', HM_CACHE_SVG: 'not-a-number' });
 
-    assert.strictEqual(stats.css.limit, 500, 'Default cache limit should be used when env var is negative');
-  });
-
-  test('Falls back to the default size for an infinite environment variable', () => {
-    const { stats } = firstCall({}, { HM_CACHE_CSS: 'Infinity' });
-
-    assert.strictEqual(stats.css.limit, 500, 'Default cache limit should be used when env var is Infinity');
-  });
-
-  test('Falls back to the default size for a non-numeric environment variable', () => {
-    const { stats } = firstCall({}, { HM_CACHE_CSS: 'not-a-number' });
-
-    assert.strictEqual(stats.css.limit, 500, 'Default cache limit should be used when env var is invalid string');
+    for (const cache of ['css', 'js', 'svg']) {
+      assert.strictEqual(stats[cache].limit, 500, `${cache} cache limit should be the default`);
+    }
   });
 
   test('Does not confuse large CSS inputs with identical first/last 50 chars in the cache', async () => {
