@@ -58,7 +58,7 @@ describe('Benchmark', () => {
   });
 
   describe('`resolvePreset`', () => {
-    test('Options without a preset stay as they are', () => {
+    test('Leaves options without a preset as they are', () => {
       const options = { collapseWhitespace: true };
       assert.strictEqual(resolvePreset(options), options);
     });
@@ -181,12 +181,9 @@ describe('Benchmark', () => {
       assert.deepStrictEqual(values, [4, 1, 3, 2]);
     });
 
-    test('Compares the fastest iteration of each half for `reproducibility`', () => {
+    test('Compares the fastest iteration of each half for `reproducibility`, with none for a single iteration', () => {
       assert.strictEqual(reproducibility([10, 20, 12, 30]), 20);
       assert.strictEqual(reproducibility([0, 5, 0, 5]), 0);
-    });
-
-    test('Reports no `reproducibility` for a single iteration', () => {
       assert.strictEqual(reproducibility([10]), null);
     });
 

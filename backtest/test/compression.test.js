@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
-import { compressedSizes } from '../compression.js';
+import zlib from 'zlib';
+import { GZIP_LEVEL, compressedSizes } from '../compression.js';
 
 describe('Compression', () => {
   const markup = '<ul>' + '<li class="item"><a href="/page">Page</a></li>'.repeat(200) + '</ul>';
@@ -13,13 +14,8 @@ describe('Compression', () => {
     }
   });
 
-  test('Reports the same sizes for the same input, so runs can be compared', () => {
-    assert.deepStrictEqual(compressedSizes(markup), compressedSizes(markup));
-  });
-
-  test('Counts bytes rather than characters', () => {
-    const ascii = compressedSizes('a'.repeat(1000) + 'b');
-    const multibyte = compressedSizes('a'.repeat(1000) + '😀'.repeat(50));
-    assert.ok(multibyte.gzip > ascii.gzip);
+  test('Compresses the UTF-8 bytes of the text', () => {
+    const text = '<p>ä\u00a0€😀</p>'.repeat(20);
+    assert.strictEqual(compressedSizes(text).gzip, zlib.gzipSync(Buffer.from(text, 'utf8'), { level: GZIP_LEVEL }).length);
   });
 });
