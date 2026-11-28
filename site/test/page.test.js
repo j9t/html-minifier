@@ -110,7 +110,7 @@ describe('Web version', () => {
       assert.strictEqual(roundTrip({ input: '<p>Hello' })?.i, '<p>Hello');
     });
 
-    test('Only options that stand apart from their default travel along', () => {
+    test('Carries only options that stand apart from their default', () => {
       const options = [
         { id: 'collapseWhitespace', type: 'checkbox', checked: true },
         { id: 'removeComments', type: 'checkbox', checked: true },

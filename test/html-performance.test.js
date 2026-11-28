@@ -1,0 +1,118 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert';
+import { minify } from '../src/htmlminifier.js';
+import { assertLinearGrowth } from './timing.js';
+
+// Kept apart from html.test.js so that these slower tests run in parallel with it, in their own
+// process (see `assertLinearGrowth`)
+describe('HTML performance', () => {
+  test('Avoids ReDoS on a long unclosed end tag', async () => {
+    // A long end-tag name with no closing `>` (e.g., `</aaaa…`) makes the end-tag regex backtrack
+    // quadratically (O(n²)), so the parser skips that regex when no `>` lies ahead: 500,000
+    // chars take ~30 s per call that way, ~1 ms without
+    const unclosed = (/** @type {number} */ count) => '<body></' + 'a'.repeat(count);
+
+    // `continueOnParseError` recovers, treating the unterminated end tag as text
+    await assertLinearGrowth(async count => {
+      assert.strictEqual(await minify(unclosed(count), { continueOnParseError: true }), unclosed(count));
+    }, 50000, 'Parsing an unclosed end tag');
+
+    // The default path throws a parse error—but must do so promptly, not after an O(n²) scan
+    await assertLinearGrowth(async count => {
+      await assert.rejects(minify(unclosed(count)), { message: /^Parse error at line 1, column 7/ });
+    }, 50000, 'Raising a parse error on an unclosed end tag');
+
+    // Sanity: A well-formed long end tag is unaffected by the guard
+    const longName = 'a'.repeat(500000);
+    const nested = '<x-' + longName + '>hi</x-' + longName + '>';
+    assert.strictEqual(await minify(nested), nested);
+  });
+
+  test('Stays cheap on end tags that are never complete', async () => {
+    // Scanning for the end tag with a regex lazy enough to skip the content rescans the rest
+    // of the input at every near match
+    for (const tag of ['textarea', 'script']) {
+      await assertLinearGrowth(async count => {
+        const input = `<${tag}>` + `</${tag} `.repeat(count);
+        assert.strictEqual(await minify(input), input, tag);
+      }, 10000, `Scanning \`${tag}\``);
+    }
+  });
+
+  test('Stays cheap on comments that are never terminated', async () => {
+    // Searching for the end of a comment that has none rescans the rest of the input, at
+    // every opener. Only `continueOnParseError` reaches the second one—without it the first
+    // ends the run—so that is where this turns quadratic.
+    for (const opener of ['<!--', '<![']) {
+      await assertLinearGrowth(async count => {
+        const input = opener.repeat(count);
+        assert.strictEqual(await minify(input, { continueOnParseError: true }), input, opener);
+      }, 50000, `Scanning \`${opener}\``);
+    }
+  });
+
+  test('Stays cheap on custom fragments that are never closed', async () => {
+    // Running the patterns as a regex costs O(n²) here
+    await assertLinearGrowth(count => minify('<p>' + '<% '.repeat(count) + '</p>', { continueOnParseError: true }), 20000, 'Scanning unclosed fragments');
+  });
+
+  test('Prevents ReDoS in custom fragments processing', async () => {
+    // Long whitespace that a backtracking pattern would scan quadratically
+    const options = {
+      ignoreCustomFragments: [/<%[\s\S]*?%>/g, /<\?[\s\S]*?\?>/g],
+      collapseWhitespace: true
+    };
+
+    await assertLinearGrowth(async count => {
+      const longWhitespace = ' '.repeat(count);
+
+      // Long whitespace before custom fragment
+      let result = await minify(`<div>${longWhitespace}<?php echo "test"; ?></div>`, options);
+      assert.strictEqual(result, '<div> <?php echo "test"; ?></div>');
+
+      // Multiple consecutive fragments with long whitespace
+      result = await minify(`<div>${longWhitespace}<?php echo "test1"; ?>${longWhitespace}<?php echo "test2"; ?>${longWhitespace}</div>`, options);
+      assert.strictEqual(result, '<div> <?php echo "test1"; ?> <?php echo "test2"; ?> </div>');
+    }, 10000, 'Processing whitespace around fragments');
+  });
+
+  test('Avoids ReDoS on long whitespace inside a custom fragment', async () => {
+    // Splitting a fragment’s leading and trailing whitespace off took a regex that backtracked
+    // quadratically over inner whitespace runs: ~3 s for 64,000 chars, with default options
+    await assertLinearGrowth(async count => {
+      const input = '<p><?php a' + ' '.repeat(count) + 'a ?></p>';
+      assert.strictEqual(await minify(input), input);
+    }, 20000, 'Splitting fragment whitespace');
+  });
+
+  test('Avoids ReDoS on a long tagless `htmlmin:ignore` block', async () => {
+    // Finding the block’s last tag (for whitespace collapsing before the next element) took a
+    // regex that backtracked quadratically over content without tags: ~3 s for 64,000 chars
+    await assertLinearGrowth(async count => {
+      const content = 'a'.repeat(count);
+      const result = await minify('<!-- htmlmin:ignore -->' + content + '<!-- htmlmin:ignore -->b<p>y</p>', { collapseWhitespace: true });
+      assert.strictEqual(result, content + 'b<p>y</p>');
+    }, 20000, 'Scanning ignored content');
+  });
+
+  test('Trims trailing whitespace in linear time on deeply nested markup', async () => {
+    // Each end tag walked back over all those before it
+    await assertLinearGrowth(depth => minify('<div> a '.repeat(depth) + 'x' + ' </div>'.repeat(depth), { collapseWhitespace: true }), 2000, 'Minifying');
+  });
+
+  test('Removes repeated comments and empty elements in linear time', async () => {
+    const comments = { collapseWhitespace: true, removeComments: true };
+    const elements = { collapseWhitespace: true, removeEmptyElements: true };
+    assert.strictEqual(await minify('<div>x</div>' + '<!--c--> '.repeat(3) + '<div>y</div>', comments), '<div>x</div><div>y</div>');
+
+    for (const [before, part, after, options] of [
+      ['<div>x</div>', '<!--c--> ', '<div>y</div>', comments],
+      ['<div>x ', '<span></span> ', 'y</div>', elements],
+      ['<div>x ', '<div></div> ', 'y</div>', elements],
+      ['<div>x ', '<script></script> ', 'y</div>', elements],
+      ['<div>x ', '<!--c--><b></b> ', 'y</div>', elements]
+    ]) {
+      await assertLinearGrowth(count => minify(before + part.repeat(count) + after, options), 10000, `Removing ${part.trim()}`);
+    }
+  });
+});

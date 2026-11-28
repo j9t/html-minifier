@@ -6,7 +6,8 @@ import assert from 'node:assert';
  * independent of the machine. Measuring CPU time and the best of several runs, alternating
  * sizes, discount load from parallel tests, and the constant absorbs timer noise where both
  * runs are near-instant. Load that still skews one size gets more attempts, which a quadratic
- * run fails all of.
+ * run fails all of. CPU time counts the whole process, so tests calling this must not run
+ * concurrently within one file.
  *
  * Sizes double up to `count` from far below it, so that a regression fails where it still
  * takes milliseconds, rather than running for minutes at full size.
@@ -25,10 +26,11 @@ export async function assertLinearGrowth(run, count, label) {
   for (let size = Math.ceil(count / 128); ; size = Math.min(size * 2, count)) {
     let small = Infinity;
     let large = Infinity;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Steps below the last only guard against runaway time, so one sample suffices unless it fails
+    for (let attempt = size === count ? 1 : 0; attempt < 4; attempt++) {
       small = Infinity;
       large = Infinity;
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < (attempt ? 5 : 1); i++) {
         small = Math.min(small, await time(size));
         large = Math.min(large, await time(size * 2));
       }
