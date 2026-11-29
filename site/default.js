@@ -1,10 +1,11 @@
 import Alpine from 'alpinejs';
-import HTMLMinifier, { getPreset } from '../src/htmlminifier.js';
+import HTMLMinifier, { countTokens, getPreset } from '../src/htmlminifier.js';
 import { optionDefinitions } from '../src/lib/option-definitions.js';
 import { paramCase } from '../src/lib/utils.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from './lib/filter.js';
 import { getOptions } from './lib/get-options.js';
 import { annotateInvisibles } from './lib/show-invisibles.js';
+import { describeSavings, describeTokens, formatNumber } from './lib/stats.js';
 import { decodeState, encodeState } from './lib/url-state.js';
 import { escapeHtml } from './lib/utils.js';
 import pkg from '../package.json' with { type: 'json' };
@@ -229,8 +230,6 @@ const optionFilterTexts = new Map(defaultOptions.map(option => [option.id, optio
 
 const sillyClone = (o) => JSON.parse(JSON.stringify(o));
 
-const formatNumber = (num) => num.toLocaleString('en-US');
-
 // URL state management
 const MAX_URL_LENGTH = 2000; // Conservative limit for URL hash
 
@@ -282,9 +281,15 @@ const minifierData = () => ({
   editingInput: false,
   _pointerOnInputView: false,
   copied: '',
+  tokenDetails: false,
+  // The vocabulary loads only once token counts are asked for: '', 'loading', 'ready', or 'failed'
+  tokensState: '',
+  // The input of the result shown, which editing the input leaves in place
+  _resultInput: '',
   stats: {
     result: '',
-    text: ''
+    text: '',
+    tokens: ''
   },
   share: '',
   _shareTimeout: null,
@@ -396,9 +401,62 @@ const minifierData = () => ({
     }
   },
 
+  // The result and its token savings toggle through `hidden`, as `x-show` applies a frame after
+  // text changes, which would show (and announce) parts out of step
   bindStats: {
     'data-x-bind:class'() {
       return this.stats.result;
+    },
+    'data-x-bind:hidden'() {
+      return Boolean(this.share || !this.stats.text);
+    }
+  },
+
+  bindTokenSavings: {
+    'data-x-bind:hidden'() {
+      return Boolean(this.share || this.stats.result !== 'success');
+    }
+  },
+
+  bindTokenExplanation: {
+    'data-x-bind:hidden'() {
+      return !this.stats.tokens || !this.tokenDetails;
+    }
+  },
+
+  bindCountTokens: {
+    'data-x-bind:hidden'() {
+      return Boolean(this.stats.tokens);
+    },
+    'data-x-text'() {
+      return { loading: 'calculating…', failed: 'retry' }[this.tokensState] ?? 'calculate';
+    },
+    // As with `bindTokenDetails`, a modified click opens the README; focus then moves on to the
+    // link that replaces this one
+    async 'data-x-on:click'(event) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      if (this.tokensState === 'loading') return;
+      const link = event.currentTarget;
+      await this.addTokenCounts(this._run, this._resultInput, this.output);
+      this.$nextTick(() => {
+        if (this.stats.tokens && [link, document.body].includes(document.activeElement)) this.$refs.tokenDetails.focus();
+      });
+    }
+  },
+
+  bindTokenDetails: {
+    'data-x-bind:hidden'() {
+      return !this.stats.tokens;
+    },
+    'data-x-bind:aria-expanded'() {
+      return String(this.tokenDetails);
+    },
+    // A plain click toggles in place; a modified one opens the README as a link would
+    'data-x-on:click'(event) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      this.tokenDetails = !this.tokenDetails;
     }
   },
 
@@ -498,7 +556,8 @@ const minifierData = () => ({
     this._minified = true;
     this.stats = {
       result: '',
-      text: ''
+      text: '',
+      tokens: ''
     };
     this.share = '';
 
@@ -506,15 +565,18 @@ const minifierData = () => ({
     const run = ++this._run;
 
     try {
-      const data = await HTMLMinifier.minify(this.input, options);
+      const { input } = this;
+      const data = await HTMLMinifier.minify(input, options);
+      if (run !== this._run) return;
+      // Counted before the result shows, so that a screen reader announces it once
+      const tokens = this.tokensState === 'ready' ? await this.countTokens(input, data) : undefined;
       if (run !== this._run) return;
 
-      const diff = this.input.length - data.length;
-      const savings = this.input.length ? (100 * diff / this.input.length).toFixed(2) : 0;
-
       this.output = data;
+      this._resultInput = input;
       this.stats.result = 'success';
-      this.stats.text = `Original size: ${formatNumber(this.input.length)}, minified size: ${formatNumber(data.length)}, savings: ${formatNumber(diff)} (${savings}%)`;
+      this.showStats(input, data, tokens);
+      if (this.tokensState === 'loading') this.addTokenCounts(run, input, data);
     } catch (err) {
       if (run !== this._run) return;
       this.output = '';
@@ -542,6 +604,29 @@ const minifierData = () => ({
       this.stats.text = errorText;
       console.error(err);
     }
+  },
+
+  showStats(input, output, tokens) {
+    this.stats.text = describeSavings(input, output, tokens);
+    this.stats.tokens = tokens ? describeTokens(tokens) : '';
+  },
+
+  // Without counts where the vocabulary fails to load, as offline
+  async countTokens(input, output) {
+    try {
+      const [tokensInput, tokensOutput] = await Promise.all([countTokens(input), countTokens(output)]);
+      return { input: tokensInput, output: tokensOutput };
+    } catch (err) {
+      console.error(err);
+    }
+  },
+
+  // Adds token savings to a result shown, loading the vocabulary if needed
+  async addTokenCounts(run, input, output) {
+    this.tokensState = 'loading';
+    const tokens = await this.countTokens(input, output);
+    this.tokensState = tokens ? 'ready' : 'failed';
+    if (tokens && run === this._run) this.showStats(input, output, tokens);
   },
 
   async shareUrl() {
@@ -714,7 +799,7 @@ const minifierData = () => ({
     clearTimeout(this._shareTimeout);
     clearTimeout(this._copiedTimeout);
     clearTimeout(this._optionsTimeout);
-    Object.assign(this, { _minified: false, copied: '', editingInput: false, input: '', output: '', share: '', stats: { result: '', text: '' } });
+    Object.assign(this, { _minified: false, copied: '', editingInput: false, input: '', output: '', share: '', stats: { result: '', text: '', tokens: '' }, tokenDetails: false, _resultInput: '' });
     if (window.location.hash) window.history.pushState(null, '', window.location.pathname);
     this.$nextTick(() => this.$refs.input.focus());
   },

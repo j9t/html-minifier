@@ -4,6 +4,23 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.5.0] - 2026-11-30
+
+### Fixed
+
+* Fixed the CLI reporting an unchanged input as saving “-0” bytes
+
+### Added
+
+* Added `countTokens()`, which counts the tokens text takes in OpenAI’s `o200k_base` encoding (GPT-4o and later) exactly as tiktoken does, to measure what minification saves in LLM tokens; the vocabulary (about 2 MB) ships with HM and loads on first use
+* Added token counts to the statistics the CLI reports with `--verbose` and `--dry`
+* Added token savings to the web version’s status line, counted on _calculate_, which loads the vocabulary, and from then on with each result
+
+### Changed
+
+* Changed the web version to report sizes in bytes rather than characters
+* Changed the CLI to show percentages without trailing zeros (e.g., “25%” rather than “25.0%”) and to set off the list of files it could not process with a blank line
+
 ## [5.4.2] - 2026-11-28
 
 ### Fixed

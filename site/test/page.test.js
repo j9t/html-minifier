@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { changedOptionIds, matchesFilter, optionFilterText } from '../lib/filter.js';
 import { getOptions } from '../lib/get-options.js';
 import { annotateInvisibles } from '../lib/show-invisibles.js';
+import { describeSavings, describeTokens } from '../lib/stats.js';
 import { decodeState, encodeState } from '../lib/url-state.js';
 
 // The web version takes LZ-String from a script the page loads, which is read the way a page
@@ -315,6 +316,46 @@ describe('Web version', () => {
     });
   });
 
+  describe('`describeSavings`/`describeTokens`', () => {
+    test('`describeSavings` reports sizes in bytes', () => {
+      assert.strictEqual(
+        describeSavings('<p>  test  </p>', '<p>test</p>'),
+        'Original size: 15 bytes, minified size: 11 bytes, savings: 4 bytes (26.67%) and ? tokens'
+      );
+    });
+
+    test('`describeSavings` counts the bytes of non-ASCII text, not its characters', () => {
+      assert.strictEqual(describeSavings('ä  ', 'ä'), 'Original size: 4 bytes, minified size: 2 bytes, savings: 2 bytes (50%) and ? tokens');
+    });
+
+    test('`describeSavings` adds token savings once they are counted', () => {
+      assert.strictEqual(
+        describeSavings('<p>  test  </p>', '<p>test</p>', { input: 8, output: 6 }),
+        'Original size: 15 bytes, minified size: 11 bytes, savings: 4 bytes (26.67%) and 2 tokens (25%)'
+      );
+    });
+
+    test('`describeSavings` reports no savings for empty input rather than dividing by zero', () => {
+      assert.strictEqual(
+        describeSavings('', '', { input: 0, output: 0 }),
+        'Original size: 0 bytes, minified size: 0 bytes, savings: 0 bytes (0%) and 0 tokens (0%)'
+      );
+    });
+
+    test('`describeSavings` rounds percentages to two decimals, drops trailing zeros, and writes “1” in the singular', () => {
+      assert.strictEqual(
+        describeSavings('abcdefghij', 'abcdefg', { input: 3, output: 2 }),
+        'Original size: 10 bytes, minified size: 7 bytes, savings: 3 bytes (30%) and 1 token (33.33%)'
+      );
+      assert.strictEqual(describeSavings('a', 'a'), 'Original size: 1 byte, minified size: 1 byte, savings: 0 bytes (0%) and ? tokens');
+      assert.strictEqual(describeSavings('a', 'ab'), 'Original size: 1 byte, minified size: 2 bytes, savings: -1 byte (-100%) and ? tokens');
+    });
+
+    test('`describeTokens` reports both counts', () => {
+      assert.strictEqual(describeTokens({ input: 12_345, output: 9_876 }), '12,345 → 9,876 tokens');
+    });
+  });
+
   describe('Page', () => {
     const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     const html = read('index.html');
@@ -383,6 +424,10 @@ describe('Web version', () => {
       assert.match(rows[1], /data-x-text="copied"/);
     });
 
+    test('Offers to calculate token savings after the result until they are counted, then explains them, through links to the README that act in place', () => {
+      const [, row = ''] = html.match(/<div class="actions">([\s\S]*?)<\/div>/) ?? [];
+      assert.match(row, /data-x-text="stats\.text"[^>]*><\/span>\s*<small data-x-bind="bindTokenSavings">\(<a href="https:\/\/github\.com\/j9t\/html-minifier\?tab=readme-ov-file#llm-token-counts" data-x-bind="bindCountTokens"><\/a><a href="https:\/\/github\.com\/j9t\/html-minifier\?tab=readme-ov-file#llm-token-counts"[^>]*data-x-bind="bindTokenDetails"[^>]*>details<\/a><span id="token-details" data-x-bind="bindTokenExplanation">: <span data-x-text="stats\.tokens"><\/span>, counted as[^<]*<code>o200k_base<\/code>[^<]*<\/span>\)<\/small>/);
+    });
     test('Announces messages through live regions that stay in place', () => {
       const regions = [...html.matchAll(/<span role="status"[^>]*>/g)].map(([tag]) => tag);
       assert.strictEqual(regions.length, 2);

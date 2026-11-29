@@ -1066,7 +1066,13 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.strictEqual(existsFixture('tmp/verbose-dir/default.html'), true);
   });
 
-  test('Reports sizes in the same format for STDIN, file lists, and directories', async () => {
+  test('Reports an unchanged input as saving nothing, unsigned', async () => {
+    const { stderr } = await spawnCli(['--dry', '--collapse-whitespace'], { input: '<p>test</p>' });
+
+    assert.ok(stderr.toString().includes('  Saved: 0 bytes (0%) · 0 tokens (0%)'), stderr.toString());
+  });
+
+  test('Reports sizes and token counts in the same format for STDIN, file lists, and directories', async () => {
     const input = '<p>  test  </p>';
     const verboseStdin = (await spawnCli(['--verbose', '--collapse-whitespace'], { input })).stderr.toString();
     const dryStdin = (await spawnCli(['--dry', '--collapse-whitespace'], { input })).stderr.toString();
@@ -1077,12 +1083,12 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     const dryList = (await spawnCli(['tmp/list/a.html', 'tmp/list/b.html', '--dry', '--collapse-whitespace'])).stderr.toString();
     const verboseDir = (await spawnCli(['--input-dir=tmp/list', '--output-dir=tmp/list-dir', '--verbose', '--collapse-whitespace'])).stderr.toString();
 
-    assert.ok(verboseStdin.includes('  ✓ STDIN: 15 → 11 bytes (-4, 26.7%)'));
-    assert.ok(dryStdin.includes('[DRY RUN] Would minify: STDIN → STDOUT\n  Original: 15 bytes\n  Minified: 11 bytes\n  Saved: -4 bytes (26.7%)'));
-    assert.ok(verboseList.includes('  ✓ tmp/list/a.html, tmp/list/b.html: 30 → 22 bytes (-8, 26.7%)'));
-    assert.ok(dryList.includes('[DRY RUN] Would minify: tmp/list/a.html, tmp/list/b.html → STDOUT\n  Original: 30 bytes\n  Minified: 22 bytes\n  Saved: -8 bytes (26.7%)'));
-    assert.ok(verboseDir.includes(`  ✓ ${path.join('tmp', 'list', 'a.html')}: 15 → 11 bytes (-4, 26.7%)`));
-    assert.ok(verboseDir.includes('Total: 30 → 22 bytes (-8, 26.7%)'));
+    assert.ok(verboseStdin.includes('  ✓ STDIN: 15 → 11 bytes (-4, 26.7%) · 8 → 6 tokens (-2, 25%)'));
+    assert.ok(dryStdin.includes('[DRY RUN] Would minify: STDIN → STDOUT\n  Original: 15 bytes · 8 tokens\n  Minified: 11 bytes · 6 tokens\n  Saved: -4 bytes (26.7%) · -2 tokens (25%)'));
+    assert.ok(verboseList.includes('  ✓ tmp/list/a.html, tmp/list/b.html: 30 → 22 bytes (-8, 26.7%) · 16 → 12 tokens (-4, 25%)'));
+    assert.ok(dryList.includes('[DRY RUN] Would minify: tmp/list/a.html, tmp/list/b.html → STDOUT\n  Original: 30 bytes · 16 tokens\n  Minified: 22 bytes · 12 tokens\n  Saved: -8 bytes (26.7%) · -4 tokens (25%)'));
+    assert.ok(verboseDir.includes(`  ✓ ${path.join('tmp', 'list', 'a.html')}: 15 → 11 bytes (-4, 26.7%) · 8 → 6 tokens (-2, 25%)`));
+    assert.ok(verboseDir.includes('Total: 30 → 22 bytes (-8, 26.7%) · 16 → 12 LLM tokens (-4, 25%)'));
   });
 
   test('Shows processing info in verbose mode with STDIN', async () => {
@@ -1435,7 +1441,7 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
 
     assert.strictEqual(status, 0);
     assert.ok(stderrStr.includes('Processing 1/3 (33.3%)'));
-    assert.ok(stderrStr.includes('Processing 3/3 (100.0%)'));
+    assert.ok(stderrStr.includes('Processing 3/3 (100%)'));
     assert.ok(stderrStr.includes('Processed 3 files.'));
     // The total is known before the first file is done
     assert.ok(!/Processing \d+ files…/.test(stderrStr));
@@ -2164,6 +2170,20 @@ describe('Parallel multi-file processing', { concurrency: Math.max(1, Math.floor
     assert.deepStrictEqual(parallel, sequential);
   });
 
+  test('Reports the same statistics, token counts included, from workers as in-process', async () => {
+    buildInputDir('par-stats-in', 12);
+
+    // Workers finish in their own order, so lines are compared regardless of it
+    const report = async (/** @type {string} */ workers) => {
+      const { stderr } = await execCliCapture(['--input-dir=./tmp/par-stats-in', '--output-dir=./tmp/par-stats-out', '--dry', `--workers=${workers}`, ...OPTIONS_MINIFY]);
+      return stderr.split('\n').filter(line => line.includes(' tokens ')).sort();
+    };
+    const sequential = await report('1');
+
+    assert.strictEqual(sequential.length, 13, 'Each file and the total report tokens');
+    assert.deepStrictEqual(await report('4'), sequential);
+  });
+
   test('Still produces the same output for a run too small to repay a worker', async () => {
     buildInputDir('par-small-in', 2);
 
@@ -2483,7 +2503,7 @@ describe('Failing files', { concurrency: Math.max(1, Math.floor(os.availablePara
     const { stderr, exitCode } = await execCliWithStderr([`--config-file=${path.join(dirConfig, 'hm.config.mjs')}`, `--input-dir=${dir}`, `--output-dir=${dir}`, '--workers=1']);
 
     assert.strictEqual(exitCode, 1, stderr);
-    assert.strictEqual(stderr, `Minification error on ${path.join(dir, 'bad.html')}\nCould not process 1 file:\n  ${path.join(dir, 'bad.html')}`);
+    assert.strictEqual(stderr, `Minification error on ${path.join(dir, 'bad.html')}\n\nCould not process 1 file:\n  ${path.join(dir, 'bad.html')}`);
   });
 
   test('Marks only the first line of an error in a terminal', async () => {

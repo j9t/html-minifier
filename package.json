@@ -83,6 +83,7 @@
     "build": "tsc && npm run build:schema",
     "build:schema": "node scripts/build-schema.js",
     "build:site": "vite build && node cli.js --input-dir=site/build --output-dir=site/build --preset comprehensive --no-remove-attribute-quotes --no-remove-optional-tags",
+    "build:tokens": "node scripts/build-tokens.js",
     "deploy": "npm run build && npm run build:site",
     "lint": "eslint .",
     "prebuild": "node --input-type=module --eval \"import {rmSync} from 'fs';rmSync('dist',{recursive:true,force:true})\"",
@@ -99,5 +100,5 @@
   },
   "type": "module",
   "types": "dist/types/htmlminifier.d.ts",
-  "version": "5.4.2"
+  "version": "5.5.0"
 }

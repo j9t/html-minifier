@@ -9,7 +9,7 @@
  * This file is not executed—it only needs to type-check successfully.
  */
 
-import { minify, type MinifierOptions, type HTMLAttribute } from '../src/htmlminifier.js';
+import { countTokens, minify, type MinifierOptions, type HTMLAttribute } from '../src/htmlminifier.js';
 
 // Minify function basic usage
 async function testBasicMinify() {
@@ -327,9 +327,20 @@ async function testRealWorldUsage() {
   return result;
 }
 
+// Token counts of original and minified markup
+async function testCountTokens() {
+  const html = '<div>  test  </div>';
+
+  // Should accept a string and return `Promise<number>`
+  const saved: number = await countTokens(html) - await countTokens(await minify(html, { collapseWhitespace: true }));
+
+  return saved;
+}
+
 // Exports (to avoid “unused” warnings)
 export {
   testBasicMinify,
+  testCountTokens,
   testBooleanOptions,
   testMinifyCSSOptions,
   testMinifyJSOptions,

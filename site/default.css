@@ -192,6 +192,11 @@ i {
 	outline: 1px solid var(--color-accent);
 }
 
+small,
+.quiet {
+	font-size: .875rem;
+}
+
 code,
 .badge {
 	font-size: .75rem;
@@ -237,7 +242,6 @@ code {
 
 .quiet {
 	color: var(--color-muted);
-	font-size: .875rem;
 }
 
 .options {
