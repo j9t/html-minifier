@@ -70,7 +70,9 @@ const CLASSES_ASCII = Uint8Array.from({ length: 128 }, (_, code) => {
 const LENGTH_HEAP_MIN = 128;
 
 // Text repeats pieces (tags, attributes, words), so their counts are kept, up to this many
+// and this long, as longer pieces rarely repeat and would hold on to memory
 const PIECES_CACHED_MAX = 200_000;
+const LENGTH_CACHED_MAX = 64;
 
 const encoder = new TextEncoder();
 
@@ -368,6 +370,10 @@ function countTokens(text) {
       pieceCount = ranks.has(bytes) ? 1
         : bytes.length < LENGTH_HEAP_MIN ? mergeShort(bytes, ranks)
         : mergeLong(bytes, ranks);
+      if (piece.length > LENGTH_CACHED_MAX) {
+        count += pieceCount;
+        continue;
+      }
       if (tableFilled >= PIECES_CACHED_MAX) {
         pieces.fill(undefined);
         tableFilled = 0;
