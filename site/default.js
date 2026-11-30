@@ -563,6 +563,8 @@ const minifierData = () => ({
   // Debounced, as text options change with each keystroke
   scheduleMinify() {
     clearTimeout(this._optionsTimeout);
+    // A cleared result is redone with the new options if clearing is undone
+    if (!this.input && this._clearedState?._minified) this._clearedState.pending = true;
     if (!this.input || !this._minified) return;
     this._optionsTimeout = setTimeout(() => this.minify(), 300);
   },
