@@ -5,13 +5,15 @@ const FILE_NOTICES = 'THIRD-PARTY-NOTICES.txt';
 const PREFIX_STUB = '\0virtual:stub:';
 
 // Licenses Vite’s report misses: Alpine’s package lacks its own, it bundles Vue’s reactivity,
-// and LZ-String is a public script rather than a bundled one
+// LZ-String is a public script rather than a bundled one, and HM’s token counter uses
+// tiktoken’s pattern
 /** @type {[string, string][]} */
 const LICENSES_EXTRA = [
   ['alpinejs (license text)', 'site/licenses/alpinejs.txt'],
   ['@vue/reactivity (bundled in alpinejs)', 'node_modules/@vue/reactivity/LICENSE'],
   ['@vue/shared (bundled in alpinejs)', 'node_modules/@vue/shared/LICENSE'],
-  ['lz-string', 'site/licenses/lz-string.txt']
+  ['lz-string', 'site/licenses/lz-string.txt'],
+  ['tiktoken (pattern in html-minifier’s token counter)', 'site/licenses/tiktoken.txt']
 ];
 
 // Node-only dependencies, replaced by modules that throw if called, keeping them out of the bundle

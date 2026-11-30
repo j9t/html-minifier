@@ -29,7 +29,7 @@ import { writeFileAtomic } from './file-write.js';
 // pool on the main thread doesn’t drag it in; only workers ever pay for it.
 if (!isMainThread && parentPort) {
   const port = parentPort;
-  const { minify } = await import('../htmlminifier.js');
+  const { minify, countTokens } = await import('../htmlminifier.js');
   const { options, wantsLog } = workerData;
 
   // The pool hands a worker one file at a time, so the file a diagnostic belongs to is
@@ -51,7 +51,7 @@ if (!isMainThread && parentPort) {
       }
     : options;
 
-  port.on('message', async (/** @type {{id: number, inputFile: string, outputFile: string, dryRun: boolean}} */ task) => {
+  port.on('message', async (/** @type {{id: number, inputFile: string, outputFile: string, dryRun: boolean, withTokens: boolean}} */ task) => {
     // Which step failed decides how the CLI words the failure, and reading and writing
     // name different files
     let stage = 'read';
@@ -64,16 +64,25 @@ if (!isMainThread && parentPort) {
         stage = 'write';
         await writeFileAtomic(task.outputFile, minified);
       }
-      port.postMessage({
-        id: task.id,
+      /** @type {FileStats} */
+      const stats = {
         originalSize: Buffer.byteLength(data, 'utf8'),
         minifiedSize: Buffer.byteLength(minified, 'utf8')
-      });
+      };
+      if (task.withTokens) {
+        stats.originalTokens = await countTokens(data);
+        stats.minifiedTokens = await countTokens(minified);
+      }
+      port.postMessage({ id: task.id, ...stats });
     } catch (err) {
       port.postMessage({ id: task.id, stage, error: err instanceof Error ? err.message : String(err) });
     }
   });
 }
+
+/**
+ * @typedef {{originalSize: number, minifiedSize: number, originalTokens?: number, minifiedTokens?: number}} FileStats
+ */
 
 const urlWorker = new URL(import.meta.url);
 
@@ -103,7 +112,7 @@ export function createFilePool({ options, size, onLog }) {
   const workers = [];
   /** @type {Worker[]} */
   const idle = [];
-  /** @type {Map<number, {resolve: (value: {originalSize: number, minifiedSize: number}) => void, reject: (reason: Error) => void}>} */
+  /** @type {Map<number, {resolve: (value: FileStats) => void, reject: (reason: Error) => void}>} */
   const pending = new Map();
   /** @type {{task: object, resolve: Function, reject: Function}[]} */
   const queue = [];
@@ -127,7 +136,7 @@ export function createFilePool({ options, size, onLog }) {
     // a module worker and would kill it on startup
     const worker = new Worker(urlWorker, { workerData: { options, wantsLog }, execArgv: [] });
     worker.unref();
-    worker.on('message', (/** @type {{id?: number, log?: string, logIsError?: boolean, logFile?: string, error?: string, stage?: string, originalSize?: number, minifiedSize?: number}} */ message) => {
+    worker.on('message', (/** @type {{id?: number, log?: string, logIsError?: boolean, logFile?: string, error?: string, stage?: string} & Partial<FileStats>} */ message) => {
       if (message.log !== undefined) {
         onLog?.(message.log, Boolean(message.logIsError), message.logFile ?? '');
         return;
@@ -145,7 +154,10 @@ export function createFilePool({ options, size, onLog }) {
         if (message.stage) /** @type {any} */ (err).stage = message.stage;
         entry.reject(err);
       } else {
-        entry.resolve({ originalSize: message.originalSize ?? 0, minifiedSize: message.minifiedSize ?? 0 });
+        const { originalSize = 0, minifiedSize = 0, originalTokens, minifiedTokens } = message;
+        entry.resolve(originalTokens === undefined || minifiedTokens === undefined
+          ? { originalSize, minifiedSize }
+          : { originalSize, minifiedSize, originalTokens, minifiedTokens });
       }
     });
     worker.on('error', failAll);
@@ -175,8 +187,9 @@ export function createFilePool({ options, size, onLog }) {
 
   return {
     /**
-     * @param {{inputFile: string, outputFile: string, dryRun: boolean}} task
-     * @returns {Promise<{originalSize: number, minifiedSize: number}>}
+     * @param {{inputFile: string, outputFile: string, dryRun: boolean, withTokens: boolean}} task - With
+     *  `withTokens`, the result counts tokens, too
+     * @returns {Promise<FileStats>}
      */
     run(task) {
       if (failure) return Promise.reject(failure);

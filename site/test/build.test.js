@@ -57,13 +57,24 @@ describe('Build', () => {
     }
   });
 
+  test('Loads the token vocabulary apart from the page’s script, as only token counts need it', () => {
+    const dirAssets = new URL('../build/assets/', import.meta.url);
+    const [, entry] = html.match(/<script[^>]+src="?\/assets\/([^"\s>]+)/) ?? [];
+    assert.ok(entry, 'No page script found');
+    // The vocabulary’s first tokens, as `scripts/build-tokens.js` encodes them
+    const holdsVocabulary = (/** @type {string} */ file) => readFileSync(new URL(file, dirAssets), 'utf8').includes('ASEBIgEjASQB');
+    assert.ok(!holdsVocabulary(entry), 'Vocabulary in the page script');
+    assert.ok(readdirSync(dirAssets).some(file => file.endsWith('.js') && holdsVocabulary(file)), 'Vocabulary missing from assets');
+  });
+
   test('Publishes the license of all bundled third-party software', () => {
     for (const path of [
       'node_modules/@vue/reactivity/LICENSE',
       'node_modules/@vue/shared/LICENSE',
       'node_modules/terser/LICENSE',
       'site/licenses/alpinejs.txt',
-      'site/licenses/lz-string.txt'
+      'site/licenses/lz-string.txt',
+      'site/licenses/tiktoken.txt'
     ]) {
       const license = readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
       assert.ok(notices.includes(license.trim()), `Missing the license of ${path}`);

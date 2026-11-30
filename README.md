@@ -40,7 +40,7 @@ Use `npx html-minifier --help` to check all available options:
 
 | Option | Description | Example |
 | --- | --- | --- |
-| `--zero`, `-z` | Minify all HTML files in the current directory and its subdirectories in place (except node_modules), using comprehensive settings (standalone or with `--dry` to preview—the flag is ignored when combined with other options) | `npx html-minifier --zero` |
+| `--zero`, `-z` | Minify all HTML files in the current directory and its subdirectories in place (except node_modules), using comprehensive settings (standalone, with `--dry` to preview, or with `--tokens`—the flag is ignored when combined with other options) | `npx html-minifier --zero` |
 | `--input-dir <dir>`, `-I <dir>` | Specify an input directory | `--input-dir=src` |
 | `--ignore-dir <patterns>`, `-X <patterns>` | Exclude directories—relative to input directory—from processing (comma-separated, overrides config file setting) | `--ignore-dir=libs`, `--ignore-dir=libs,vendor,node_modules` |
 | `--output-dir <dir>`, `-O <dir>` | Specify an output directory | `--output-dir=dist` |
@@ -50,6 +50,7 @@ Use `npx html-minifier --help` to check all available options:
 | `--file-ext <extensions>`, `-f <extensions>` | Specify file extension(s) to process (comma-separated, overrides config file setting); defaults to `html,htm,shtml,shtm`; use `*` for all files | `--file-ext=html,php`, `--file-ext='*'` |
 | `--preset <name>`, `-p <name>` | Use a preset configuration (conservative or comprehensive) | `--preset=conservative` |
 | `--config-file <file>`, `-c <file>` | Use a configuration file (defaults to html-minifier.config.json in the working directory, if present) | `--config-file=path/to/config.json` |
+| `--tokens`, `-t` | Add [LLM token savings](#llm-token-counts) (as per OpenAI’s `o200k_base`) to the statistics reported | `npx html-minifier --input-dir=src --output-dir=dist --tokens` |
 | `--verbose`, `-v` | Show detailed processing information (active options, worker thread count, file statistics, and minifier warnings) | `npx html-minifier --input-dir=src --output-dir=dist --verbose --collapse-whitespace` |
 | `--dry`, `-d` | Dry run: Process and report statistics without writing output (without input, previews `--zero`) | `npx html-minifier input.html --dry --collapse-whitespace` |
 
@@ -106,8 +107,6 @@ console.log(result); // `<p title=example id=moo>foo`
 ```
 
 (CommonJS consumers can still use dynamic import—`const { minify } = await import('html-minifier')`—as `minify()` is async.)
-
-See [the original blog post](https://perfectionkills.com/experimenting-with-html-minifier/) for details of [how it works](https://perfectionkills.com/experimenting-with-html-minifier/#how_it_works), [descriptions of most options](https://perfectionkills.com/experimenting-with-html-minifier/#options), [testing results](https://perfectionkills.com/experimenting-with-html-minifier/#field_testing), and [conclusions](https://perfectionkills.com/experimenting-with-html-minifier/#cost_and_benefits).
 
 ## Presets
 
@@ -297,7 +296,7 @@ npx html-minifier --preset comprehensive --sort-attributes input.html
 npx html-minifier --preset comprehensive --sort-attributes --no-remove-attribute-quotes --quote-character='"' input.html
 ```
 
-These figures were measured in October 2026 with HTML Minifier Next 8.8.1 on 61 pages of the [backtest corpus](#regression-tests) (retrieved February and September 2026). They are indications, not guarantees, as they depend on the markup and will shift as HM and the minifiers it bundles change. The [benchmark](#working-tree-benchmarks) reports Gzip and Brotli (quality 6) sizes to re-check them.
+(These figures were measured in October 2026 with HTML Minifier Next 8.8.1 on 61 pages of the [backtest corpus](#regression-tests). They are indications as they depend on the markup and will shift as HM and the minifiers it bundles change. The [benchmark](#working-tree-benchmarks) reports Gzip and Brotli sizes to re-check them.)
 
 ### Removing Empty Elements
 
@@ -614,6 +613,24 @@ The CLI’s `--verbose` and `--dry` modes print the same information to STDERR a
 
 Please see [**the Minifier Benchmarks Project**](https://j9t.github.io/minifier-benchmarks/) for details on how HTML Minifier compares to other minifiers. (The benchmarks are currently maintained by the author of HTML Minifier. Contributions, including from other minifier authors, are welcome.)
 
+## LLM Token Counts
+
+To measure what minification saves when pages are served to LLMs—for token optimization and better sustainability—`countTokens()` counts the tokens that input takes in OpenAI’s `o200k_base` encoding (GPT-4o and later). HM splits text into tokens as that tokenizer does, meaning the counts are exact:
+
+```js
+import { countTokens, minify } from 'html-minifier';
+
+const html = '<p title="example" id="moo">  foo  </p>';
+const minified = await minify(html, { collapseWhitespace: true, removeAttributeQuotes: true });
+console.log(await countTokens(html), await countTokens(minified)); // `15 12`
+```
+
+Counts match [tiktoken](https://github.com/openai/tiktoken)’s `encode_ordinary`—text that reads as a special token, like `<|endoftext|>`, counts as plain text. The CLI adds token savings to the statistics it reports with `--tokens`.
+
+Other models’ tokenizers split text differently: For them, HM’s counts are estimates. They counted about as many tokens (GPT-4’s `cl100k_base`, Llama 3.3 and 4), 1.1 to 1.2 times as many (DeepSeek V3, Qwen 3, Mistral Small 3.2, Gemma 3, Claude Sonnet 4.6), or 1.5 times as many (Claude Opus 5.5). The share minification saves stays close, though: Across the corpus, it was within 1.5 percentage points of HM’s figure for every tokenizer, and for most pages, within a few points.
+
+(These figures were measured in November 2026 with HTML Minifier 5.5.0, `comprehensive` preset, on 114 pages of the then-available [backtest corpus](#regression-tests), using each model’s own tokenizer or API. They are indications as they depend on the markup and will shift as tokenizers change.)
+
 ## Examples
 
 ### CLI
@@ -631,6 +648,11 @@ npx html-minifier --input-dir=test --preset comprehensive --output-dir example
 ```shell
 # Process default extensions (html, htm, shtml, shtm)
 npx html-minifier --collapse-whitespace --input-dir=src --output-dir=dist
+# Output: Processed 2 files: -788 bytes (-23.6%) (include LLM token savings with `--tokens`)
+
+# Add LLM token savings
+npx html-minifier --collapse-whitespace --input-dir=src --output-dir=dist --tokens
+# Output: Processed 2 files: -788 bytes (-23.6%) · -150 LLM tokens (-18.5%)
 
 # Process only specific extensions
 npx html-minifier --collapse-whitespace --input-dir=src --output-dir=dist --file-ext=html,php
@@ -661,13 +683,13 @@ npx html-minifier --collapse-whitespace --input-dir=src --output-dir=dist --igno
 # Preview with output file
 npx html-minifier input.html -o output.html --dry --collapse-whitespace
 
-# Preview directory processing with statistics per file and total
-npx html-minifier --input-dir=src --output-dir=dist --dry --collapse-whitespace
+# Preview directory processing with statistics per file and total, LLM token savings included
+npx html-minifier --input-dir=src --output-dir=dist --dry --tokens --collapse-whitespace
 # Output: [DRY RUN] Would process directory: src → dist
-#   index.html: 1,234 → 892 bytes (-342, 27.7%)
-#   about.html: 2,100 → 1,654 bytes (-446, 21.2%)
+#   index.html: 1,234 → 892 bytes (-342, -27.7%) · 312 → 247 tokens (-65, -20.8%)
+#   about.html: 2,100 → 1,654 bytes (-446, -21.2%) · 498 → 413 tokens (-85, -17.1%)
 # ---
-# Total: 3,334 → 2,546 bytes (-788, 23.6%)
+# Total: 3,334 → 2,546 bytes (-788, -23.6%) · 810 → 660 LLM tokens (-150, -18.5%)
 ```
 
 **Verbose mode (show detailed processing information):**
@@ -676,10 +698,10 @@ npx html-minifier --input-dir=src --output-dir=dist --dry --collapse-whitespace
 # Show processing details while minifying
 npx html-minifier --input-dir=src --output-dir=dist --verbose --collapse-whitespace
 # Output: CLI options: collapseWhitespace
-#   ✓ src/index.html: 1,234 → 892 bytes (-342, 27.7%)
-#   ✓ src/about.html: 2,100 → 1,654 bytes (-446, 21.2%)
+#   ✓ src/index.html: 1,234 → 892 bytes (-342, -27.7%)
+#   ✓ src/about.html: 2,100 → 1,654 bytes (-446, -21.2%)
 # ---
-# Total: 3,334 → 2,546 bytes (-788, 23.6%)
+# Total: 3,334 → 2,546 bytes (-788, -23.6%) (include LLM token savings with `--tokens`)
 
 # `--dry` automatically enables verbose output
 npx html-minifier --input-dir=src --output-dir=dist --dry --collapse-whitespace

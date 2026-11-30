@@ -648,6 +648,21 @@ async function getSwc() {
   return swcPromise;
 }
 
+/**
+ * Counts the tokens text takes in OpenAI’s `o200k_base` encoding (GPT-4o and later),
+ * exactly as tiktoken’s `encode_ordinary` counts them; other models’ tokenizers
+ * split text differently.
+ *
+ * The tokenizer and its vocabulary load on the first call.
+ *
+ * @param {string} text
+ * @returns {Promise<number>}
+ */
+async function countTokens(text) {
+  const tokens = await import('./lib/tokens.js');
+  return tokens.countTokens(text);
+}
+
 /** @type {Promise<Function> | undefined} */
 let svgoPromise;
 async function getSvgo() {
@@ -3598,6 +3613,7 @@ export const minify = async function (value, options) {
 };
 
 export {
+  countTokens,
   presets,
   getPreset,
   getPresetNames
@@ -3605,6 +3621,7 @@ export {
 
 export default {
   minify,
+  countTokens,
   presets,
   getPreset,
   getPresetNames,

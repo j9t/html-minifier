@@ -4,6 +4,26 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.5.0] - 2026-11-30
+
+### Fixed
+
+* Fixed the CLI reporting an unchanged input as saving “-0” bytes
+
+### Added
+
+* Added `countTokens()`, which counts the tokens text takes in OpenAI’s `o200k_base` encoding (GPT-4o and later) exactly as tiktoken does, to measure what minification saves in LLM tokens; the vocabulary (about 2 MB) ships with HM and loads on first use
+* Added `--tokens` (`-t`) to the CLI, which adds token savings to the statistics it reports
+* Added the change in bytes to the summary the CLI ends directory runs with, and in tokens with `--tokens` (“Processed 114 files: -5,237,021 bytes (-12.8%) · -1,493,175 LLM tokens (-11.2%)”)
+* Added token savings to the web version’s status line, counted on _calculate_, which loads the vocabulary, and from then on with each result
+
+### Changed
+
+* Changed the web version to report sizes in bytes rather than characters, and the change rather than savings (“Change: -4 bytes (-26.7%)” rather than “savings: 4 bytes (26.67%)”)
+* Changed the CLI to end directory runs with that summary outside terminals, too (e.g., in CI)
+* Changed the CLI to sign percentages like the amounts they belong to, minus for what shrank (“1,234 → 892 bytes (-342, -27.7%)”), and to report a dry run’s result as “Change” rather than “Saved” (“Change: -342 bytes (-27.7%)” rather than “Saved: -342 bytes (27.7%)”)
+* Changed the CLI to show percentages without trailing zeros (e.g., “25%” rather than “25.0%”) and to set off the list of files it could not process with a blank line
+
 ## [5.4.2] - 2026-11-28
 
 ### Fixed

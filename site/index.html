@@ -32,7 +32,8 @@
 					<button type="button" data-x-show="input || output" data-x-bind="bindClear">Clear</button>
 					<span role="status">
 						<span data-x-show="share" data-x-text="share" class="share"></span>
-						<span data-x-show="!share && stats.text" data-x-text="stats.text" data-x-bind="bindStats"></span>
+						<span data-x-text="stats.text" data-x-bind="bindStats"></span>
+						<small data-x-bind="bindTokenSavings">(<a href="https://github.com/j9t/html-minifier?tab=readme-ov-file#llm-token-counts" data-x-bind="bindCountTokens"></a><a href="https://github.com/j9t/html-minifier?tab=readme-ov-file#llm-token-counts" data-x-ref="tokenDetails" aria-controls="token-details" data-x-bind="bindTokenDetails">details</a><span id="token-details" data-x-bind="bindTokenExplanation">: <span data-x-text="stats.tokens"></span>, counted as OpenAI’s <code>o200k_base</code> tokenizer—GPT-4o and later—splits text; other models’ tokenizers count differently, but the percentage saved is similar</span>)</small>
 					</span>
 				</div>
 				<div class="form-group">

@@ -54,6 +54,8 @@ import { paramCase, parseRegExp } from './src/lib/utils.js';
 import { optionDefinitions } from './src/lib/option-definitions.js';
 import { writeFileAtomic } from './src/lib/file-write.js';
 
+/** @typedef {import('./src/lib/file-pool.js').FileStats} FileStats */
+
 const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 
 const EXTENSIONS_DEFAULT = ['html', 'htm', 'shtml', 'shtm'];
@@ -72,10 +74,18 @@ const WORKERS_MAX = 6;
 /** @type {WeakMap<string[], Promise<number[]>>} */
 const fileSizesByList = new WeakMap();
 
+// Dimmed rather than a fixed gray, so it shows on dark and light terminals alike
+const MARK_MUTED = process.stderr.isTTY ? '\x1b[2m' : '';
 const MARK_ERROR = process.stderr.isTTY ? '\x1b[31m' : '';
 const MARK_SUCCESS = process.stderr.isTTY ? '\x1b[32m' : '';
 const MARK_WARNING = process.stderr.isTTY ? '\x1b[33m' : '';
 const MARK_RESET = process.stderr.isTTY ? '\x1b[0m' : '';
+
+// Where token figures would follow byte figures, as counting tokens takes time
+const NOTE_TOKENS = ' (include LLM token savings with `--tokens`)';
+
+// One decimal at most, without trailing zeros (“25%,” not “25.0%”), nor a sign for what rounds to 0
+const formatPercentage = (/** @type {number} */ value) => (Math.round(value * 10) / 10 || 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
 
 const program = new Command();
 program.name(pkg.name);
@@ -223,18 +233,17 @@ Object.entries(optionDefinitions).forEach(function ([key, { description, descrip
 });
 program.option('-i --input <file>', 'Specify input file (alternative to positional argument; pair with `--output` for output)');
 program.option('-o --output <file>', 'Specify output file (reads from `--input` file argument or STDIN; outputs to STDOUT if not specified)');
+program.option('-t --tokens', 'Add LLM token savings (as per OpenAI’s `o200k_base`) to the statistics reported');
 program.option('-v --verbose', 'Show detailed processing information (active options, worker thread count, file statistics, and minifier warnings)');
 program.option('-d --dry', 'Dry run: Process and report statistics without writing output (without input, previews `--zero`)');
 program.addHelpText('after', '\nBoolean options support a `--no-<flag>` form to disable them, overriding a preset or config file (e.g., `--preset=comprehensive --no-collapse-whitespace`).\n\nHTML Minifier documentation: https://meiert.com/hm');
 
 // Lazy import wrapper for HM
-/** @type {Promise<typeof import('./src/htmlminifier.js').minify> | undefined} */
-let minifyFnPromise;
-async function getMinify() {
-  if (!minifyFnPromise) {
-    minifyFnPromise = import('./src/htmlminifier.js').then(m => m.minify);
-  }
-  return minifyFnPromise;
+/** @type {Promise<typeof import('./src/htmlminifier.js')> | undefined} */
+let hmPromise;
+function getHM() {
+  hmPromise ??= import('./src/htmlminifier.js');
+  return hmPromise;
 }
 
 /** @param {string} file */
@@ -351,7 +360,7 @@ function normalizeConfig(config) {
 
 /** @type {Record<string, any>} */
 let config = {};
-program.option('-z, --zero', 'Minify all HTML files in the current directory and its subdirectories in place (except node_modules), using comprehensive settings (standalone or with `--dry` to preview—the flag is ignored when combined with other options)');
+program.option('-z, --zero', 'Minify all HTML files in the current directory and its subdirectories in place (except node_modules), using comprehensive settings (standalone, with `--dry` to preview, or with `--tokens`—the flag is ignored when combined with other options)');
 program.option('-I --input-dir <dir>', 'Specify an input directory');
 program.option('-X --ignore-dir <patterns>', 'Exclude directories—relative to input directory—from processing (comma-separated, overrides config file setting)');
 program.option('-O --output-dir <dir>', 'Specify an output directory');
@@ -395,9 +404,9 @@ program.helpOption('-h, --help', 'Display help for command');
 
   // Handle zero config mode (standalone in-place minification of the current directory),
   // which `--dry` on its own in a terminal previews, as it would otherwise wait for input
-  const isZeroOnly = process.argv.slice(2).every(arg => ['--zero', '-z', '--dry', '-d'].includes(arg));
+  const isZeroOnly = process.argv.slice(2).every(arg => ['--zero', '-z', '--dry', '-d', '--tokens', '-t'].includes(arg));
   if (programOptions.zero && !isZeroOnly) {
-    console.error('Note: `--zero` was ignored—it can only be used on its own (or with `--dry`), to minify the current directory at comprehensive settings.');
+    console.error('Note: `--zero` was ignored—it can only be used on its own (or with `--dry` or `--tokens`), to minify the current directory at comprehensive settings.');
   } else if (isZeroOnly && (programOptions.zero || (programOptions.dry && process.stdin.isTTY))) {
     const isDry = Boolean(programOptions.dry);
     const cwd = process.cwd();
@@ -407,7 +416,7 @@ program.helpOption('-h, --help', 'Display help for command');
       : scriptPath.endsWith('.js')
         ? `${path.basename(execPath)} ${scriptPath}`
         : path.basename(scriptPath);
-    const commandEquivalent = `Equivalent to: ${commandName} --input-dir=. --output-dir=. --ignore-dir=node_modules --preset=comprehensive${isDry ? ' --dry' : ''}`;
+    const commandEquivalent = `Equivalent to: ${commandName} --input-dir=. --output-dir=. --ignore-dir=node_modules --preset=comprehensive${isDry ? ' --dry' : ''}${programOptions.tokens ? ' --tokens' : ''}`;
 
     if (isDry) {
       console.error(commandEquivalent);
@@ -441,12 +450,12 @@ program.helpOption('-h, --help', 'Display help for command');
     }
 
     const inputDirResolved = await fs.promises.realpath(cwd).catch(() => cwd);
-    const { stats, failed } = await processDirectory(cwd, cwd, EXTENSIONS_DEFAULT, isDry, isDry, undefined, Boolean(process.stderr.isTTY) && !isDry, ['node_modules'], inputDirResolved);
+    const { stats, failed } = await processDirectory(cwd, cwd, EXTENSIONS_DEFAULT, isDry, isDry, undefined, Boolean(process.stderr.isTTY) && !isDry, ['node_modules'], inputDirResolved, Boolean(programOptions.tokens));
     if (isDry) {
       reportTotal(stats);
       await printCacheStats();
     } else {
-      reportProcessed(stats.length);
+      reportProcessed(stats);
     }
     reportFailed(failed);
 
@@ -548,49 +557,119 @@ program.helpOption('-h, --help', 'Display help for command');
   }
 
   /**
+   * Sizes, and token counts where `withTokens` asks for them
    * @param {string} original
    * @param {string} minified
+   * @param {boolean} withTokens
+   * @returns {Promise<FileStats>}
    */
-  function calculateStats(original, minified) {
-    return calculateSizeStats(Buffer.byteLength(original, 'utf8'), Buffer.byteLength(minified, 'utf8'));
+  async function calculateStats(original, minified, withTokens) {
+    /** @type {FileStats} */
+    const stats = { originalSize: Buffer.byteLength(original, 'utf8'), minifiedSize: Buffer.byteLength(minified, 'utf8') };
+    if (withTokens) {
+      const { countTokens } = await getHM();
+      stats.originalTokens = await countTokens(original);
+      stats.minifiedTokens = await countTokens(minified);
+    }
+    return stats;
   }
 
   /**
-   * @param {number} originalSize
-   * @param {number} minifiedSize
+   * A change, signed alike in amount and percentage, minus for what shrank
+   * @param {number} original
+   * @param {number} minified
    */
-  function calculateSizeStats(originalSize, minifiedSize) {
-    const saved = originalSize - minifiedSize;
-    const sign = saved >= 0 ? '-' : '+';
-    const percentage = originalSize ? ((Math.abs(saved) / originalSize) * 100).toFixed(1) : '0.0';
-    return { originalSize, minifiedSize, saved, sign, percentage };
+  function calculateChange(original, minified) {
+    const change = minified - original;
+    const sign = (/** @type {string} */ value) => (change > 0 && value !== '0' ? '+' : '') + value;
+    return {
+      amount: sign(change.toLocaleString()),
+      percentage: sign(formatPercentage(original ? (change / original) * 100 : 0)),
+      isOne: Math.abs(change) === 1
+    };
   }
 
-  /** @param {ReturnType<typeof calculateSizeStats>} stats */
-  function formatSizeStats(stats) {
-    return `${stats.originalSize.toLocaleString()} → ${stats.minifiedSize.toLocaleString()} bytes (${stats.sign}${Math.abs(stats.saved).toLocaleString()}, ${stats.percentage}%)`;
+  /**
+   * “1,234 → 892 bytes (-342, -27.7%)”
+   * @param {number} original
+   * @param {number} minified
+   * @param {string} unit
+   */
+  function formatChange(original, minified, unit, note = '') {
+    const { amount, percentage } = calculateChange(original, minified);
+    return `${original.toLocaleString()} → ${minified.toLocaleString()} ${unit} (${amount}, ${percentage}%)${note}`;
+  }
+
+  /**
+   * “-342 bytes (-27.7%)”
+   * @param {number} original
+   * @param {number} minified
+   * @param {string} unit - Singular
+   */
+  function formatDifference(original, minified, unit, note = '') {
+    const { amount, percentage, isOne } = calculateChange(original, minified);
+    return `${amount} ${unit}${isOne ? '' : 's'} (${percentage}%)${note}`;
+  }
+
+  // Token figures trail the byte figures they follow, muted, separator included
+  /** @param {string} text */
+  function muteTokens(text) {
+    return `${MARK_MUTED} · ${text}${MARK_RESET}`;
+  }
+
+  /**
+   * @param {FileStats} stats
+   * @param {string} [unitTokens]
+   * @param {string} [noteTokensMissing] - Follows the byte figures where tokens were not counted
+   */
+  function formatStats(stats, unitTokens = 'tokens', noteTokensMissing = '') {
+    return stats.originalTokens === undefined || stats.minifiedTokens === undefined
+      ? formatChange(stats.originalSize, stats.minifiedSize, 'bytes', noteTokensMissing)
+      : `${formatChange(stats.originalSize, stats.minifiedSize, 'bytes')}${muteTokens(formatChange(stats.originalTokens, stats.minifiedTokens, unitTokens))}`;
   }
 
   /**
    * @param {string} label
-   * @param {ReturnType<typeof calculateSizeStats>} stats
+   * @param {FileStats} stats
    */
   function reportFileStats(label, stats) {
-    console.error(`  ${MARK_SUCCESS}✓${MARK_RESET} ${label}: ${formatSizeStats(stats)}`);
+    console.error(`  ${MARK_SUCCESS}✓${MARK_RESET} ${label}: ${formatStats(stats)}`);
   }
 
-  /** @param {{ originalSize: number, minifiedSize: number }[]} stats */
+  /**
+   * @param {FileStats[]} stats
+   * @returns {FileStats}
+   */
+  function sumStats(stats) {
+    /** @param {(s: FileStats) => number} pick */
+    const sum = pick => stats.reduce((total, s) => total + pick(s), 0);
+    /** @type {FileStats} */
+    const total = { originalSize: sum(s => s.originalSize), minifiedSize: sum(s => s.minifiedSize) };
+    if (stats.every(s => s.originalTokens !== undefined && s.minifiedTokens !== undefined)) {
+      total.originalTokens = sum(s => s.originalTokens ?? 0);
+      total.minifiedTokens = sum(s => s.minifiedTokens ?? 0);
+    }
+    return total;
+  }
+
+  /** @param {FileStats[]} stats */
   function reportTotal(stats) {
     if (!stats.length) return;
-    const totalOriginal = stats.reduce((sum, s) => sum + s.originalSize, 0);
-    const totalMinified = stats.reduce((sum, s) => sum + s.minifiedSize, 0);
     console.error('---');
-    console.error(`Total: ${formatSizeStats(calculateSizeStats(totalOriginal, totalMinified))}`);
+    console.error(`Total: ${formatStats(sumStats(stats), 'LLM tokens', NOTE_TOKENS)}`);
   }
 
-  /** @param {number} count */
-  function reportProcessed(count) {
-    console.error(`${MARK_SUCCESS}Processed ${count.toLocaleString()} file${count === 1 ? '' : 's'}.${MARK_RESET}`);
+  // In short, as runs without `--verbose` keep their output brief
+  /** @param {FileStats[]} stats */
+  function reportProcessed(stats) {
+    const { originalSize, minifiedSize, originalTokens, minifiedTokens } = sumStats(stats);
+    let summary = `Processed ${stats.length.toLocaleString()} file${stats.length === 1 ? '' : 's'}`;
+    if (stats.length) {
+      summary += originalTokens === undefined || minifiedTokens === undefined
+        ? `: ${formatDifference(originalSize, minifiedSize, 'byte', NOTE_TOKENS)}`
+        : `: ${formatDifference(originalSize, minifiedSize, 'byte')} · ${formatDifference(originalTokens, minifiedTokens, 'LLM token')}`;
+    }
+    console.error(`${MARK_SUCCESS}${summary}${MARK_RESET}`);
   }
 
   /**
@@ -601,7 +680,7 @@ program.helpOption('-h, --help', 'Display help for command');
   function reportFailed(files) {
     if (!files.length) return;
     process.exitCode = 1;
-    console.error(`${MARK_ERROR}Could not process ${files.length.toLocaleString()} file${files.length === 1 ? '' : 's'}:${MARK_RESET}`);
+    console.error(`\n${MARK_ERROR}Could not process ${files.length.toLocaleString()} file${files.length === 1 ? '' : 's'}:${MARK_RESET}`);
     files.forEach(file => console.error(`  ${file}`));
   }
 
@@ -613,19 +692,24 @@ program.helpOption('-h, --help', 'Display help for command');
    * @param {string} minified
    */
   async function reportAndWrite(inputSource, original, minified) {
-    const stats = calculateStats(original, minified);
-
     if (programOptions.dry) {
+      const { originalSize, minifiedSize, originalTokens, minifiedTokens } = await calculateStats(original, minified, Boolean(programOptions.tokens));
       console.error(`[DRY RUN] Would minify: ${inputSource} → ${programOptions.output || 'STDOUT'}`);
-      console.error(`  Original: ${stats.originalSize.toLocaleString()} bytes`);
-      console.error(`  Minified: ${stats.minifiedSize.toLocaleString()} bytes`);
-      console.error(`  Saved: ${stats.sign}${Math.abs(stats.saved).toLocaleString()} bytes (${stats.percentage}%)`);
+      if (originalTokens === undefined || minifiedTokens === undefined) {
+        console.error(`  Original: ${originalSize.toLocaleString()} bytes`);
+        console.error(`  Minified: ${minifiedSize.toLocaleString()} bytes`);
+        console.error(`  Change: ${formatDifference(originalSize, minifiedSize, 'byte', NOTE_TOKENS)}`);
+      } else {
+        console.error(`  Original: ${originalSize.toLocaleString()} bytes${muteTokens(`${originalTokens.toLocaleString()} tokens`)}`);
+        console.error(`  Minified: ${minifiedSize.toLocaleString()} bytes${muteTokens(`${minifiedTokens.toLocaleString()} tokens`)}`);
+        console.error(`  Change: ${formatDifference(originalSize, minifiedSize, 'byte')}${muteTokens(formatDifference(originalTokens, minifiedTokens, 'LLM token'))}`);
+      }
       await printCacheStats();
       return;
     }
 
     if (programOptions.verbose) {
-      reportFileStats(inputSource, stats);
+      reportFileStats(inputSource, await calculateStats(original, minified, Boolean(programOptions.tokens)));
       await printCacheStats();
     }
 
@@ -730,7 +814,7 @@ program.helpOption('-h, --help', 'Display help for command');
   }
 
   async function printCacheStats() {
-    const { getCacheStats } = await import('./src/htmlminifier.js');
+    const { getCacheStats } = await getHM();
     const cacheStats = getCacheStats();
     /** @type {Record<string, string>} */
     const labels = { css: 'CSS', js: 'JS', svg: 'SVG' };
@@ -755,15 +839,16 @@ program.helpOption('-h, --help', 'Display help for command');
    * @param {string} outputFile
    * @param {boolean} [isDryRun]
    * @param {boolean} [isVerbose]
+   * @param {boolean} [withTokens]
    */
-  async function processFile(inputFile, outputFile, isDryRun = false, isVerbose = false) {
+  async function processFile(inputFile, outputFile, isDryRun = false, isVerbose = false, withTokens = false) {
     const data = await fs.promises.readFile(inputFile, { encoding: 'utf8' }).catch(err => {
       throw new Error(describeFailure('Cannot read ' + inputFile, err));
     });
 
     let minified;
     try {
-      const minify = await getMinify();
+      const { minify } = await getHM();
       const fileOptions = createOptions();
       if (fileOptions.log) {
         fileOptions.log = createLog(path.relative(process.cwd(), inputFile));
@@ -773,7 +858,7 @@ program.helpOption('-h, --help', 'Display help for command');
       throw new Error(describeFailure('Minification error on ' + inputFile, err), { cause: err });
     }
 
-    const stats = calculateStats(data, minified);
+    const stats = await calculateStats(data, minified, withTokens);
 
     if (isDryRun || isVerbose) {
       reportFileStats(path.relative(process.cwd(), inputFile), stats);
@@ -785,7 +870,7 @@ program.helpOption('-h, --help', 'Display help for command');
       });
     }
 
-    return { originalSize: stats.originalSize, minifiedSize: stats.minifiedSize, saved: stats.saved };
+    return stats;
   }
 
   /**
@@ -855,7 +940,7 @@ program.helpOption('-h, --help', 'Display help for command');
   function updateProgress(current, total) {
     // Clear the line first, then write simple progress
     process.stderr.write(`\r\x1b[K`);
-    const percentage = ((current / total) * 100).toFixed(1);
+    const percentage = formatPercentage((current / total) * 100);
     process.stderr.write(`Processing ${current.toLocaleString()}/${total.toLocaleString()} (${percentage}%)`);
   }
 
@@ -938,9 +1023,10 @@ program.helpOption('-h, --help', 'Display help for command');
    * @param {boolean} showProgress
    * @param {string[]} ignorePatterns
    * @param {string} baseDir
-   * @returns {Promise<{stats: {originalSize: number, minifiedSize: number, saved: number}[], failed: string[]}>}
+   * @param {boolean} withTokens - Whether the stats count tokens, too
+   * @returns {Promise<{stats: FileStats[], failed: string[]}>}
    */
-  async function processDirectory(inputDir, outputDir, extensions, isDryRun, isVerbose, skipRootAbs, showProgress, ignorePatterns, baseDir) {
+  async function processDirectory(inputDir, outputDir, extensions, isDryRun, isVerbose, skipRootAbs, showProgress, ignorePatterns, baseDir, withTokens) {
     // Collect all files first for bounded parallel processing
     const list = await collectFiles(inputDir, extensions, skipRootAbs, ignorePatterns, baseDir);
     const allStats = new Array(list.length);
@@ -982,7 +1068,7 @@ program.helpOption('-h, --help', 'Display help for command');
         // `run()` queues synchronously, so the files reach the pool in exactly this order
         await Promise.all(orderLargestFirst(tasks, fileSizes).map(async ({ inputFile, outFile, idx }) => {
           if (outFile === null) return;
-          const sizes = await pool.run({ inputFile, outputFile: outFile, dryRun: isDryRun })
+          const stats = await pool.run({ inputFile, outputFile: outFile, dryRun: isDryRun, withTokens })
             .catch(err => {
               // Only a pool that lost a worker names no step, which no file is to blame
               // for and which leaves nothing to run the remaining files on
@@ -999,12 +1085,11 @@ program.helpOption('-h, --help', 'Display help for command');
               failFile(inputFile, idx, describeFailure(action, err));
               return null;
             });
-          if (!sizes) return;
-          const stats = calculateSizeStats(sizes.originalSize, sizes.minifiedSize);
+          if (!stats) return;
           if (isDryRun || isVerbose) {
             reportFileStats(path.relative(process.cwd(), inputFile), stats);
           }
-          allStats[idx] = { originalSize: stats.originalSize, minifiedSize: stats.minifiedSize, saved: stats.saved };
+          allStats[idx] = stats;
           advanceProgress();
         }));
       } finally {
@@ -1015,7 +1100,7 @@ program.helpOption('-h, --help', 'Display help for command');
         const outFile = await prepareOutDir(inputFile, idx);
         if (outFile === null) return;
         try {
-          allStats[idx] = await processFile(inputFile, outFile, isDryRun, isVerbose);
+          allStats[idx] = await processFile(inputFile, outFile, isDryRun, isVerbose, withTokens);
           advanceProgress();
         } catch (err) {
           failFile(inputFile, idx, errorMessage(err));
@@ -1036,7 +1121,7 @@ program.helpOption('-h, --help', 'Display help for command');
     let minified;
 
     try {
-      const minify = await getMinify();
+      const { minify } = await getHM();
       minified = await minify(content, minifierOptions);
     } catch (err) {
       fatal(describeFailure('Minification error', err));
@@ -1113,14 +1198,12 @@ program.helpOption('-h, --help', 'Display help for command');
       // Resolve base directory for consistent path comparisons
       const inputDirResolved = inputReal || inputDir;
 
-      const { stats, failed } = await processDirectory(inputDir, outputDir, extList, Boolean(programOptions.dry), Boolean(isVerbose), skipRootAbs, showProgress, ignorePatterns, inputDirResolved);
-
-      if (showProgress) {
-        reportProcessed(stats.length);
-      }
+      const { stats, failed } = await processDirectory(inputDir, outputDir, extList, Boolean(programOptions.dry), Boolean(isVerbose), skipRootAbs, showProgress, ignorePatterns, inputDirResolved, Boolean(programOptions.tokens));
 
       if (isVerbose) {
         reportTotal(stats);
+      } else {
+        reportProcessed(stats);
       }
 
       if (isVerbose) {
@@ -1150,7 +1233,7 @@ program.helpOption('-h, --help', 'Display help for command');
 
     await runWithConcurrency(inputs, CONCURRENCY_IN_PROCESS, async (file, idx) => {
       const data = await fs.promises.readFile(file, 'utf8').catch(err => fatal(describeFailure('Cannot read ' + file, err)));
-      const minify = await getMinify();
+      const { minify } = await getHM();
       let out;
       try {
         out = await minify(data, minifierOptions);
