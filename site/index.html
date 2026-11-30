@@ -29,7 +29,9 @@
 				<div class="actions">
 					<button type="button" data-x-bind="bindMinify">Minify</button>
 					<button type="button" data-x-bind="bindShare">Share</button>
+					<button type="button" data-x-show="!input" data-x-bind="bindExample">Example</button>
 					<button type="button" data-x-show="input || output" data-x-bind="bindClear">Clear</button>
+					<button type="button" data-x-show="_clearedState" data-x-bind="bindUndoClear">Undo clear</button>
 					<span role="status">
 						<span data-x-show="share" data-x-text="share" class="share"></span>
 						<span data-x-text="stats.text" data-x-bind="bindStats"></span>
@@ -37,8 +39,8 @@
 					</span>
 				</div>
 				<div class="form-group">
-					<input type="checkbox" id="show-invisibles" data-x-model="showInvisibles">
-					<label for="show-invisibles">Show <i>invisibles</i></label>
+					<input type="checkbox" id="invisibles" data-x-model="showInvisibles">
+					<label for="invisibles">Show <i>invisibles</i></label>
 					<span class="quiet">Mark characters that don’t show or look like plain spaces<span>: runs of spaces (“·”) and tabs within a line (not indentation), no-break and other special spaces, and zero-width characters such as soft hyphens and direction marks</span></span>
 				</div>
 				<textarea rows="10" cols="40" id="output" readonly data-x-model="output" data-x-show="!showInvisibles" aria-label="Minified markup"></textarea>

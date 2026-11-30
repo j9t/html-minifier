@@ -1,11 +1,14 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
+import HTMLMinifier from '../../src/htmlminifier.js';
+import { defaultOptions as siteDefaultOptions } from '../lib/option-defaults.js';
+import { example } from '../lib/example.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from '../lib/filter.js';
-import { getOptions } from '../lib/get-options.js';
-import { annotateInvisibles } from '../lib/show-invisibles.js';
+import { getOptions } from '../lib/options.js';
+import { annotateInvisibles } from '../lib/invisibles.js';
 import { describeResult, describeTokens } from '../lib/stats.js';
-import { decodeState, encodeState } from '../lib/url-state.js';
+import { decodeState, encodeState } from '../lib/state.js';
 
 // The web version takes LZ-String from a script the page loads, which is read the way a page
 // would read it: as a script that hands itself to whatever holds it
@@ -443,6 +446,19 @@ describe('Web version', () => {
       assert.match(js, /'data-x-on:click'\(\) \{\s+this\.clear\(\);/);
     });
 
+    test('Offers the example only while there is no input, filling it in and minifying it', () => {
+      assert.match(html, /<button type="button" data-x-show="!input" data-x-bind="bindExample">Example<\/button>/);
+      assert.match(js, /loadExample\(\) \{[^}]*this\.input = example;\s+this\.minify\(\);/);
+    });
+
+    test('Offers to undo clearing until there is new input, re-running what clearing stopped', () => {
+      assert.match(html, /<button type="button" data-x-show="_clearedState" data-x-bind="bindUndoClear">Undo clear<\/button>/);
+      assert.match(js, /clear\(\) \{[^]*?this\._clearedState = \{[^}]*input: this\.input,[^}]*pending:/);
+      assert.match(js, /this\.\$watch\('input', \(input\) => \{ if \(input\) this\._clearedState = null; \}\)/);
+      assert.match(js, /scheduleMinify\(\) \{[^}]*this\._clearedState\.pending = true;/);
+      assert.match(js, /undoClear\(\) \{[^]*?Object\.assign\(this, state, \{ _clearedState: null \}\);\s+if \(pending && this\.input\) this\.minify\(\);/);
+    });
+
     test('Keeps input and output in view beside the options, until the layout stacks', () => {
       assert.match(css, /@media screen and \(min-width: 601px\) \{\s*\.workspace \{[^}]*position: sticky;/);
     });
@@ -476,6 +492,13 @@ describe('Web version', () => {
           .filter(Boolean);
         assert.deepStrictEqual(properties, properties.toSorted(), `Unsorted block: ${block.trim()}`);
       }
+    });
+  });
+
+  describe('`example`', () => {
+    test('Shrinks by more than 45% with the web version’s default options', async () => {
+      const output = await HTMLMinifier.minify(example, getOptions(siteDefaultOptions));
+      assert.ok(output.length < example.length * .55, `${output.length} of ${example.length} characters`);
     });
   });
 });
