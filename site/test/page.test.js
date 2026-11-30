@@ -7,7 +7,7 @@ import { example } from '../lib/example.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from '../lib/filter.js';
 import { getOptions } from '../lib/options.js';
 import { annotateInvisibles } from '../lib/invisibles.js';
-import { describeResult, describeTokens } from '../lib/stats.js';
+import { describeResult, describeTokens, prefersTokens, rememberTokens } from '../lib/stats.js';
 import { decodeState, encodeState } from '../lib/state.js';
 
 // The web version takes LZ-String from a script the page loads, which is read the way a page
@@ -363,6 +363,39 @@ describe('Web version', () => {
     });
   });
 
+  describe('`prefersTokens`/`rememberTokens`', () => {
+    const createStorage = () => {
+      const items = new Map();
+      return {
+        getItem: (key) => items.get(key) ?? null,
+        setItem: (key, value) => items.set(key, String(value))
+      };
+    };
+    const storageBlocked = {
+      getItem() { throw new Error('Blocked'); },
+      setItem() { throw new Error('Blocked'); }
+    };
+
+    test('`prefersTokens` is false until token counts were asked for', () => {
+      const storage = createStorage();
+      assert.strictEqual(prefersTokens(() => storage), false);
+    });
+
+    test('`prefersTokens` is true once `rememberTokens` ran', () => {
+      const storage = createStorage();
+      rememberTokens(() => storage);
+      assert.strictEqual(prefersTokens(() => storage), true);
+    });
+
+    test('`prefersTokens` and `rememberTokens` fall back where storage is blocked, missing, or fails to be gotten', () => {
+      const getters = [() => storageBlocked, () => undefined, () => { throw new Error('Blocked'); }];
+      for (const getStorage of getters) {
+        assert.doesNotThrow(() => rememberTokens(getStorage));
+        assert.strictEqual(prefersTokens(getStorage), false);
+      }
+    });
+  });
+
   describe('Page', () => {
     const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     const html = read('index.html');
@@ -435,6 +468,12 @@ describe('Web version', () => {
       const [, row = ''] = html.match(/<div class="actions">([\s\S]*?)<\/div>/) ?? [];
       assert.match(row, /data-x-text="stats\.text"[^>]*><\/span>\s*<small data-x-bind="bindTokenSavings">\(<a href="https:\/\/github\.com\/j9t\/html-minifier\?tab=readme-ov-file#llm-token-counts" data-x-bind="bindCountTokens"><\/a><a href="https:\/\/github\.com\/j9t\/html-minifier\?tab=readme-ov-file#llm-token-counts"[^>]*data-x-bind="bindTokenDetails"[^>]*>details<\/a><span id="token-details" data-x-bind="bindTokenExplanation">: <span data-x-text="stats\.tokens"><\/span>, counted as[^<]*<code>o200k_base<\/code>[^<]*<\/span>\)<\/small>/);
     });
+
+    test('Counts tokens with each result once they were asked for, in an earlier visit, too', () => {
+      assert.match(js, /tokensState: prefersTokens\(\) \? 'loading' : ''/);
+      assert.match(js, /addTokenCounts\(run, input, output\) \{[^}]*if \(tokens\) rememberTokens\(\);/);
+    });
+
     test('Announces messages through live regions that stay in place', () => {
       const regions = [...html.matchAll(/<span role="status"[^>]*>/g)].map(([tag]) => tag);
       assert.strictEqual(regions.length, 2);
