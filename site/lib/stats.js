@@ -1,7 +1,11 @@
 // The result’s status line: sizes in bytes, as they are served, and the change in tokens, too,
-// once counted; signed alike in amount and percentage, minus for what shrank, as in the CLI
+// once counted; signed alike in amount and percentage, minus for what shrank, as in the CLI.
+// Whether tokens are counted is kept across visits, as their vocabulary costs a download
+// only the first time.
 
 /** @typedef {{input: number, output: number}} Tokens */
+
+const KEY_TOKENS = 'html-minifier:tokens';
 
 const encoder = new TextEncoder();
 
@@ -41,3 +45,22 @@ export const describeResult = (input, output, tokens) => {
 
 /** @param {Tokens} tokens */
 export const describeTokens = (tokens) => `${formatNumber(tokens.input)} → ${formatCount(tokens.output, 'token')}`;
+
+// Getting the storage throws, too, where site data is blocked
+const getLocalStorage = () => globalThis.localStorage;
+
+export const prefersTokens = (getStorage = getLocalStorage) => {
+  try {
+    return getStorage()?.getItem(KEY_TOKENS) === '1';
+  } catch {
+    return false;
+  }
+};
+
+export const rememberTokens = (getStorage = getLocalStorage) => {
+  try {
+    getStorage()?.setItem(KEY_TOKENS, '1');
+  } catch {
+    // Counts are then asked for anew with each visit
+  }
+};

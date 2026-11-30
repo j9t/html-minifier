@@ -5,7 +5,7 @@ import { example } from './lib/example.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from './lib/filter.js';
 import { getOptions } from './lib/options.js';
 import { annotateInvisibles } from './lib/invisibles.js';
-import { describeResult, describeTokens, formatNumber } from './lib/stats.js';
+import { describeResult, describeTokens, formatNumber, prefersTokens, rememberTokens } from './lib/stats.js';
 import { decodeState, encodeState } from './lib/state.js';
 import pkg from '../package.json' with { type: 'json' };
 
@@ -65,8 +65,9 @@ const minifierData = () => ({
   _pointerOnInputView: false,
   copied: '',
   tokenDetails: false,
-  // The vocabulary loads only once token counts are asked for: '', 'loading', 'ready', or 'failed'
-  tokensState: '',
+  // The vocabulary loads only once token counts are asked for, now or in an earlier visit,
+  // then with the next result: '', 'loading', 'ready', or 'failed'
+  tokensState: prefersTokens() ? 'loading' : '',
   // The input of the result shown, which editing the input leaves in place
   _resultInput: '',
   // What clearing removed, until undone or until there is new input
@@ -428,6 +429,7 @@ const minifierData = () => ({
     this.tokensState = 'loading';
     const tokens = await this.countTokens(input, output);
     this.tokensState = tokens ? 'ready' : 'failed';
+    if (tokens) rememberTokens();
     if (tokens && run === this._run) this.showStats(input, output, tokens);
   },
 
