@@ -2,13 +2,13 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
 import HTMLMinifier from '../../src/htmlminifier.js';
-import { defaultOptions as siteDefaultOptions } from '../lib/default-options.js';
+import { defaultOptions as siteDefaultOptions } from '../lib/option-defaults.js';
 import { example } from '../lib/example.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from '../lib/filter.js';
-import { getOptions } from '../lib/get-options.js';
-import { annotateInvisibles } from '../lib/show-invisibles.js';
+import { getOptions } from '../lib/options.js';
+import { annotateInvisibles } from '../lib/invisibles.js';
 import { describeResult, describeTokens } from '../lib/stats.js';
-import { decodeState, encodeState } from '../lib/url-state.js';
+import { decodeState, encodeState } from '../lib/state.js';
 
 // The web version takes LZ-String from a script the page loads, which is read the way a page
 // would read it: as a script that hands itself to whatever holds it

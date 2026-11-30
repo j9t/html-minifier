@@ -1,12 +1,12 @@
 import Alpine from 'alpinejs';
 import HTMLMinifier, { countTokens, getPreset } from '../src/htmlminifier.js';
-import { defaultOptions } from './lib/default-options.js';
+import { defaultOptions } from './lib/option-defaults.js';
 import { example } from './lib/example.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from './lib/filter.js';
-import { getOptions } from './lib/get-options.js';
-import { annotateInvisibles } from './lib/show-invisibles.js';
+import { getOptions } from './lib/options.js';
+import { annotateInvisibles } from './lib/invisibles.js';
 import { describeResult, describeTokens, formatNumber } from './lib/stats.js';
-import { decodeState, encodeState } from './lib/url-state.js';
+import { decodeState, encodeState } from './lib/state.js';
 import pkg from '../package.json' with { type: 'json' };
 
 const optionFilterTexts = new Map(defaultOptions.map(option => [option.id, optionFilterText(option)]));
