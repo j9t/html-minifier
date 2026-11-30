@@ -565,7 +565,7 @@ const minifierData = () => ({
     clearTimeout(this._optionsTimeout);
     this._optionsTimeout = null;
     // A cleared result is redone with the new options if clearing is undone
-    if (!this.input && this._clearedState?._minified) this._clearedState.pending = true;
+    if (!this.input && this._clearedState?._minified && this._clearedState.input) this._clearedState.pending = true;
     if (!this.input || !this._minified) return;
     this._optionsTimeout = setTimeout(() => this.minify(), 300);
   },
@@ -850,7 +850,7 @@ const minifierData = () => ({
     this._run++;
     this.editingInput = true;
     Object.assign(this, state, { _clearedState: null });
-    if (pending) this.minify();
+    if (pending && this.input) this.minify();
     if (hash !== window.location.hash) window.history.pushState(null, '', hash || window.location.pathname);
     this.$nextTick(() => this.$refs.input.focus());
   },
