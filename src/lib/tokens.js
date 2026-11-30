@@ -379,7 +379,8 @@ function countTokens(text) {
         tableFilled = 0;
         slot = hash & (TABLE_SIZE - 1);
       }
-      pieces[slot] = piece;
+      // Copied (by code unit, lone surrogates included), as a slice would keep the whole text
+      pieces[slot] = piece.split('').join('');
       counts[slot] = pieceCount;
       tableFilled++;
     }

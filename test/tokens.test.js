@@ -1,5 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import HTMLMinifier, { countTokens } from '../src/htmlminifier.js';
 import { PATTERN_PIECE, pieceEnd } from '../src/lib/tokens.js';
 import { assertLinearGrowth } from './timing.js';
@@ -91,6 +93,20 @@ describe('Tokens', () => {
 
     test('Grows linearly with a long run of CJK text', async () => {
       await assertLinearGrowth(count => countTokens('日本語の'.repeat(count)), 25_000, 'Counting CJK text');
+    });
+
+    test('Keeps none of the texts counted for the pieces it caches', async () => {
+      v8.setFlagsFromString('--expose-gc');
+      const gc = vm.runInNewContext('gc');
+      const heapUsed = () => (gc(), process.memoryUsage().heapUsed);
+      await countTokens('é');
+      const before = heapUsed();
+      // Each text carries a piece of its own, non-ASCII, so as not to be looked up as is
+      for (let i = 0; i < 20; i++) {
+        await countTokens(` é${String.fromCharCode(0x61 + i).repeat(20)}${' b'.repeat(2_000_000)}`);
+      }
+      const retained = heapUsed() - before;
+      assert.ok(retained < 20e6, `Kept ${Math.round(retained / 1e6)} MB after counting 20 texts of 4 MB`);
     });
   });
 });
