@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
 import HTMLMinifier from '../../src/htmlminifier.js';
+import { defaultOptions as siteDefaultOptions } from '../lib/default-options.js';
 import { example } from '../lib/example.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from '../lib/filter.js';
 import { getOptions } from '../lib/get-options.js';
@@ -445,6 +446,19 @@ describe('Web version', () => {
       assert.match(js, /'data-x-on:click'\(\) \{\s+this\.clear\(\);/);
     });
 
+    test('Offers the example only while there is no input, filling it in and minifying it', () => {
+      assert.match(html, /<button type="button" data-x-show="!input" data-x-bind="bindExample">Example<\/button>/);
+      assert.match(js, /loadExample\(\) \{[^}]*this\.input = example;\s+this\.minify\(\);/);
+    });
+
+    test('Offers to undo clearing until there is new input, re-running what clearing stopped', () => {
+      assert.match(html, /<button type="button" data-x-show="_clearedState" data-x-bind="bindUndoClear">Undo clear<\/button>/);
+      assert.match(js, /clear\(\) \{[^]*?this\._clearedState = \{[^}]*input: this\.input,[^}]*pending:/);
+      assert.match(js, /this\.\$watch\('input', \(input\) => \{ if \(input\) this\._clearedState = null; \}\)/);
+      assert.match(js, /scheduleMinify\(\) \{[^}]*this\._clearedState\.pending = true;/);
+      assert.match(js, /undoClear\(\) \{[^]*?Object\.assign\(this, state, \{ _clearedState: null \}\);\s+if \(pending && this\.input\) this\.minify\(\);/);
+    });
+
     test('Keeps input and output in view beside the options, until the layout stacks', () => {
       assert.match(css, /@media screen and \(min-width: 601px\) \{\s*\.workspace \{[^}]*position: sticky;/);
     });
@@ -482,17 +496,8 @@ describe('Web version', () => {
   });
 
   describe('`example`', () => {
-    test('Shrinks by more than 45% with options the web version turns on by default', async () => {
-      const output = await HTMLMinifier.minify(example, {
-        collapseBooleanAttributes: true,
-        collapseWhitespace: true,
-        minifyJS: true,
-        removeComments: true,
-        removeDefaultTypeAttributes: true,
-        removeEmptyAttributes: true,
-        removeOptionalTags: true,
-        removeRedundantAttributes: true
-      });
+    test('Shrinks by more than 45% with the web version’s default options', async () => {
+      const output = await HTMLMinifier.minify(example, getOptions(siteDefaultOptions));
       assert.ok(output.length < example.length * .55, `${output.length} of ${example.length} characters`);
     });
   });
