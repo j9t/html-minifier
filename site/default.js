@@ -2,6 +2,7 @@ import Alpine from 'alpinejs';
 import HTMLMinifier, { countTokens, getPreset } from '../src/htmlminifier.js';
 import { optionDefinitions } from '../src/lib/option-definitions.js';
 import { paramCase } from '../src/lib/utils.js';
+import { example } from './lib/example.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from './lib/filter.js';
 import { getOptions } from './lib/get-options.js';
 import { annotateInvisibles } from './lib/show-invisibles.js';
@@ -310,6 +311,12 @@ const minifierData = () => ({
   bindCopy: {
     'data-x-on:click'() {
       this.copyOutput();
+    }
+  },
+
+  bindExample: {
+    'data-x-on:click'() {
+      this.loadExample();
     }
   },
 
@@ -791,6 +798,15 @@ const minifierData = () => ({
       clearTimeout(this._shareTimeout);
       this._shareTimeout = null;
     }
+  },
+
+  // Fill in the example and minify it, focusing the input in place of the button, which hides
+  loadExample() {
+    // Keeps the textarea, which can take focus, in place of the marked view
+    this.editingInput = true;
+    this.input = example;
+    this.minify();
+    this.$nextTick(() => this.$refs.input.focus());
   },
 
   // Empty input and output, and the URL that would bring them back, but keep the options

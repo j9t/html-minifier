@@ -1,6 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
+import HTMLMinifier from '../../src/htmlminifier.js';
+import { example } from '../lib/example.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from '../lib/filter.js';
 import { getOptions } from '../lib/get-options.js';
 import { annotateInvisibles } from '../lib/show-invisibles.js';
@@ -476,6 +478,22 @@ describe('Web version', () => {
           .filter(Boolean);
         assert.deepStrictEqual(properties, properties.toSorted(), `Unsorted block: ${block.trim()}`);
       }
+    });
+  });
+
+  describe('`example`', () => {
+    test('Shrinks by more than 45% with options the web version turns on by default', async () => {
+      const output = await HTMLMinifier.minify(example, {
+        collapseBooleanAttributes: true,
+        collapseWhitespace: true,
+        minifyJS: true,
+        removeComments: true,
+        removeDefaultTypeAttributes: true,
+        removeEmptyAttributes: true,
+        removeOptionalTags: true,
+        removeRedundantAttributes: true
+      });
+      assert.ok(output.length < example.length * .55, `${output.length} of ${example.length} characters`);
     });
   });
 });
