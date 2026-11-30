@@ -31,6 +31,7 @@
 					<button type="button" data-x-bind="bindShare">Share</button>
 					<button type="button" data-x-show="!input" data-x-bind="bindExample">Example</button>
 					<button type="button" data-x-show="input || output" data-x-bind="bindClear">Clear</button>
+					<button type="button" data-x-show="_clearedState" data-x-bind="bindUndoClear">Undo clear</button>
 					<span role="status">
 						<span data-x-show="share" data-x-text="share" class="share"></span>
 						<span data-x-text="stats.text" data-x-bind="bindStats"></span>

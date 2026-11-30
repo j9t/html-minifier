@@ -287,6 +287,8 @@ const minifierData = () => ({
   tokensState: '',
   // The input of the result shown, which editing the input leaves in place
   _resultInput: '',
+  // What clearing removed, until undone or until there is new input
+  _clearedState: null,
   stats: {
     result: '',
     text: '',
@@ -311,6 +313,12 @@ const minifierData = () => ({
   bindCopy: {
     'data-x-on:click'() {
       this.copyOutput();
+    }
+  },
+
+  bindUndoClear: {
+    'data-x-on:click'() {
+      this.undoClear();
     }
   },
 
@@ -548,6 +556,7 @@ const minifierData = () => ({
     }
 
     this.$watch('options', () => this.scheduleMinify());
+    this.$watch('input', (input) => { if (input) this._clearedState = null; });
     this.$watch('optionFilter', () => { this.presetNote = ''; });
   },
 
@@ -815,8 +824,27 @@ const minifierData = () => ({
     clearTimeout(this._shareTimeout);
     clearTimeout(this._copiedTimeout);
     clearTimeout(this._optionsTimeout);
+    this._clearedState = {
+      _minified: this._minified,
+      hash: window.location.hash,
+      input: this.input,
+      output: this.output,
+      stats: { ...this.stats },
+      tokenDetails: this.tokenDetails,
+      _resultInput: this._resultInput
+    };
     Object.assign(this, { _minified: false, copied: '', editingInput: false, input: '', output: '', share: '', stats: { result: '', text: '', tokens: '' }, tokenDetails: false, _resultInput: '' });
     if (window.location.hash) window.history.pushState(null, '', window.location.pathname);
+    this.$nextTick(() => this.$refs.input.focus());
+  },
+
+  // Bring back what clearing removed, focusing the input in place of the button, which hides
+  undoClear() {
+    const { hash, ...state } = this._clearedState;
+    this._run++;
+    this.editingInput = true;
+    Object.assign(this, state, { _clearedState: null });
+    if (hash) window.history.pushState(null, '', hash);
     this.$nextTick(() => this.$refs.input.focus());
   },
 
