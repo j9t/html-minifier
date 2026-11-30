@@ -932,6 +932,14 @@ node --cpu-prof benchmark.js
 
 This writes a .cpuprofile file to the working directory. Load it with `npx speedscope *.cpuprofile` for a flamegraph, or drag it into Chrome DevTools: _Sources_ → _JavaScript Profiler_. Compare self-time per function against a clean baseline run on `main`. Pay attention to unexpectedly heavy callbacks in hot paths—V8 de-optimization from variable object shapes or unnecessary method calls can show up there.
 
+### Token Vocabulary
+
+```shell
+npm run build:tokens
+```
+
+This regenerates the vocabulary [`countTokens()`](#llm-token-counts) uses (src/lib/tokens-o200k-base.js) from OpenAI’s published `o200k_base` encoding, checked against the SHA-256 hash in scripts/build-tokens.js. As OpenAI publishes new tokenizers under new names rather than changing existing ones, an update means switching encodings—changing the source URL, hash, and output file in scripts/build-tokens.js, the vocabulary import in src/lib/tokens.js, and the mentions of `o200k_base` across code, docs, and tests, whose expected counts change, too. If the new encoding splits text with a different pattern (tiktoken_ext/openai_public.py), it needs porting to src/lib/tokens.js, including the ASCII fast path that follows it. New encodings appear in [tiktoken’s releases](https://github.com/openai/tiktoken/releases). The web version loads the vocabulary as a chunk named after its content, so a new one reaches visitors without stale caches.
+
 ## Acknowledgements
 
 With many thanks to the previous authors of and contributors to HTML Minifier and HTML Minifier Next, especially [Juriy “kangax” Zaytsev](https://github.com/kangax), and to everyone who helped make this new edition better, particularly [Daniel Ruf](https://github.com/DanielRuf), [Jonas Geiler](https://github.com/jonasgeiler), [Chris Morgan](https://github.com/chris-morgan), and [Andreas Borutta](https://github.com/fermiongithub)!
