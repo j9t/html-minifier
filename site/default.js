@@ -5,7 +5,7 @@ import { paramCase } from '../src/lib/utils.js';
 import { changedOptionIds, matchesFilter, optionFilterText } from './lib/filter.js';
 import { getOptions } from './lib/get-options.js';
 import { annotateInvisibles } from './lib/show-invisibles.js';
-import { describeSavings, describeTokens, formatNumber } from './lib/stats.js';
+import { describeResult, describeTokens, formatNumber } from './lib/stats.js';
 import { decodeState, encodeState } from './lib/url-state.js';
 import { escapeHtml } from './lib/utils.js';
 import pkg from '../package.json' with { type: 'json' };
@@ -607,7 +607,7 @@ const minifierData = () => ({
   },
 
   showStats(input, output, tokens) {
-    this.stats.text = describeSavings(input, output, tokens);
+    this.stats.text = describeResult(input, output, tokens);
     this.stats.tokens = tokens ? describeTokens(tokens) : '';
   },
 

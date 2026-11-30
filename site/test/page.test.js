@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { changedOptionIds, matchesFilter, optionFilterText } from '../lib/filter.js';
 import { getOptions } from '../lib/get-options.js';
 import { annotateInvisibles } from '../lib/show-invisibles.js';
-import { describeSavings, describeTokens } from '../lib/stats.js';
+import { describeResult, describeTokens } from '../lib/stats.js';
 import { decodeState, encodeState } from '../lib/url-state.js';
 
 // The web version takes LZ-String from a script the page loads, which is read the way a page
@@ -316,39 +316,43 @@ describe('Web version', () => {
     });
   });
 
-  describe('`describeSavings`/`describeTokens`', () => {
-    test('`describeSavings` reports sizes in bytes', () => {
+  describe('`describeResult`/`describeTokens`', () => {
+    test('`describeResult` reports sizes in bytes, and the change with minus for what shrank', () => {
       assert.strictEqual(
-        describeSavings('<p>  test  </p>', '<p>test</p>'),
-        'Original size: 15 bytes, minified size: 11 bytes, savings: 4 bytes (26.67%) and ? tokens'
+        describeResult('<p>  test  </p>', '<p>test</p>'),
+        'Original size: 15 bytes, minified size: 11 bytes, change: -4 bytes (-26.7%) and ? LLM tokens'
       );
     });
 
-    test('`describeSavings` counts the bytes of non-ASCII text, not its characters', () => {
-      assert.strictEqual(describeSavings('ä  ', 'ä'), 'Original size: 4 bytes, minified size: 2 bytes, savings: 2 bytes (50%) and ? tokens');
+    test('`describeResult` counts the bytes of non-ASCII text, not its characters', () => {
+      assert.strictEqual(describeResult('ä  ', 'ä'), 'Original size: 4 bytes, minified size: 2 bytes, change: -2 bytes (-50%) and ? LLM tokens');
     });
 
-    test('`describeSavings` adds token savings once they are counted', () => {
+    test('`describeResult` adds the change in tokens once they are counted', () => {
       assert.strictEqual(
-        describeSavings('<p>  test  </p>', '<p>test</p>', { input: 8, output: 6 }),
-        'Original size: 15 bytes, minified size: 11 bytes, savings: 4 bytes (26.67%) and 2 tokens (25%)'
+        describeResult('<p>  test  </p>', '<p>test</p>', { input: 8, output: 6 }),
+        'Original size: 15 bytes, minified size: 11 bytes, change: -4 bytes (-26.7%) and -2 LLM tokens (-25%)'
       );
     });
 
-    test('`describeSavings` reports no savings for empty input rather than dividing by zero', () => {
+    test('`describeResult` reports no change for empty input rather than dividing by zero', () => {
       assert.strictEqual(
-        describeSavings('', '', { input: 0, output: 0 }),
-        'Original size: 0 bytes, minified size: 0 bytes, savings: 0 bytes (0%) and 0 tokens (0%)'
+        describeResult('', '', { input: 0, output: 0 }),
+        'Original size: 0 bytes, minified size: 0 bytes, change: 0 bytes (0%) and 0 LLM tokens (0%)'
       );
     });
 
-    test('`describeSavings` rounds percentages to two decimals, drops trailing zeros, and writes “1” in the singular', () => {
+    test('`describeResult` signs what grew with plus, alike in amount and percentage', () => {
+      assert.strictEqual(describeResult('a', 'ab'), 'Original size: 1 byte, minified size: 2 bytes, change: +1 byte (+100%) and ? LLM tokens');
+    });
+
+    test('`describeResult` rounds percentages to one decimal, drops trailing zeros and the sign of what rounds to 0, and writes “1” in the singular', () => {
       assert.strictEqual(
-        describeSavings('abcdefghij', 'abcdefg', { input: 3, output: 2 }),
-        'Original size: 10 bytes, minified size: 7 bytes, savings: 3 bytes (30%) and 1 token (33.33%)'
+        describeResult('abcdefghij', 'abcdefg', { input: 3, output: 2 }),
+        'Original size: 10 bytes, minified size: 7 bytes, change: -3 bytes (-30%) and -1 LLM token (-33.3%)'
       );
-      assert.strictEqual(describeSavings('a', 'a'), 'Original size: 1 byte, minified size: 1 byte, savings: 0 bytes (0%) and ? tokens');
-      assert.strictEqual(describeSavings('a', 'ab'), 'Original size: 1 byte, minified size: 2 bytes, savings: -1 byte (-100%) and ? tokens');
+      assert.strictEqual(describeResult('a', 'a'), 'Original size: 1 byte, minified size: 1 byte, change: 0 bytes (0%) and ? LLM tokens');
+      assert.strictEqual(describeResult('a'.repeat(10_000), 'a'.repeat(9_999)), 'Original size: 10,000 bytes, minified size: 9,999 bytes, change: -1 byte (0%) and ? LLM tokens');
     });
 
     test('`describeTokens` reports both counts', () => {

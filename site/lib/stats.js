@@ -1,4 +1,5 @@
-// The result’s status line: sizes in bytes, as they are served, and token savings once counted
+// The result’s status line: sizes in bytes, as they are served, and the change in tokens, too,
+// once counted; signed alike in amount and percentage, minus for what shrank, as in the CLI
 
 /** @typedef {{input: number, output: number}} Tokens */
 
@@ -19,9 +20,11 @@ const formatCount = (num, unit) => `${formatNumber(num)} ${unit}${Math.abs(num) 
  * @param {string} unit - Singular
  */
 const describeChange = (original, minified, unit) => {
-  const saved = original - minified;
-  const percentage = (original ? 100 * saved / original : 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
-  return `${formatCount(saved, unit)} (${percentage}%)`;
+  const change = minified - original;
+  // One decimal at most, without trailing zeros, nor a sign for what rounds to 0
+  const percentage = formatNumber(Math.round(original ? 1000 * change / original : 0) / 10 || 0);
+  const sign = (/** @type {string} */ value) => (change > 0 && value !== '0' ? '+' : '') + value;
+  return `${sign(formatCount(change, unit))} (${sign(percentage)}%)`;
 };
 
 /**
@@ -29,11 +32,11 @@ const describeChange = (original, minified, unit) => {
  * @param {string} output
  * @param {Tokens} [tokens]
  */
-export const describeSavings = (input, output, tokens) => {
+export const describeResult = (input, output, tokens) => {
   const sizeInput = encoder.encode(input).length;
   const sizeOutput = encoder.encode(output).length;
-  const sizes = `Original size: ${formatCount(sizeInput, 'byte')}, minified size: ${formatCount(sizeOutput, 'byte')}, savings: ${describeChange(sizeInput, sizeOutput, 'byte')}`;
-  return `${sizes} and ${tokens ? describeChange(tokens.input, tokens.output, 'token') : '? tokens'}`;
+  const sizes = `Original size: ${formatCount(sizeInput, 'byte')}, minified size: ${formatCount(sizeOutput, 'byte')}, change: ${describeChange(sizeInput, sizeOutput, 'byte')}`;
+  return `${sizes} and ${tokens ? describeChange(tokens.input, tokens.output, 'LLM token') : '? LLM tokens'}`;
 };
 
 /** @param {Tokens} tokens */

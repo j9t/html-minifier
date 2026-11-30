@@ -78,9 +78,10 @@ const spawnAsync = (command, args, { cwd = dirSandbox(), input } = {}) => new Pr
  */
 const spawnCli = (args, options) => spawnAsync('node', [pathCli, ...args], options);
 
+// Fails on anything in STDERR but the summary directory runs end with
 const execCli = async (args = []) => {
   const { stdout, stderr } = await spawnCli(args);
-  const error = stderr.toString().trim();
+  const error = stderr.toString().replace(/^Processed \d[\d,]* files?: .+$/m, '').trim();
 
   if (error) {
     throw new Error(error);
@@ -799,7 +800,7 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.ok(result.stderr.includes('Would minify:'));
     assert.ok(result.stderr.includes('Original:'));
     assert.ok(result.stderr.includes('Minified:'));
-    assert.ok(result.stderr.includes('Saved:'));
+    assert.ok(result.stderr.includes('Change:'));
     assert.ok(result.stderr.includes('bytes'));
     assert.strictEqual(result.stdout, '');
     assert.strictEqual(result.exitCode, 0);
@@ -851,7 +852,7 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.ok(stderrStr.includes('STDIN → STDOUT'));
     assert.ok(stderrStr.includes('Original:'));
     assert.ok(stderrStr.includes('Minified:'));
-    assert.ok(stderrStr.includes('Saved:'));
+    assert.ok(stderrStr.includes('Change:'));
     assert.strictEqual(stdout.toString().trim(), '');
   });
 
@@ -1066,29 +1067,55 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.strictEqual(existsFixture('tmp/verbose-dir/default.html'), true);
   });
 
-  test('Reports an unchanged input as saving nothing, unsigned', async () => {
-    const { stderr } = await spawnCli(['--dry', '--collapse-whitespace'], { input: '<p>test</p>' });
+  test('Reports an unchanged input as no change, unsigned', async () => {
+    const { stderr } = await spawnCli(['--dry', '--tokens', '--collapse-whitespace'], { input: '<p>test</p>' });
 
-    assert.ok(stderr.toString().includes('  Saved: 0 bytes (0%) · 0 tokens (0%)'), stderr.toString());
+    assert.ok(stderr.toString().includes('  Change: 0 bytes (0%) · 0 LLM tokens (0%)'), stderr.toString());
   });
 
-  test('Reports sizes and token counts in the same format for STDIN, file lists, and directories', async () => {
+  test('Reports sizes and, with `--tokens`, token counts in the same format for STDIN, file lists, and directories', async () => {
     const input = '<p>  test  </p>';
-    const verboseStdin = (await spawnCli(['--verbose', '--collapse-whitespace'], { input })).stderr.toString();
-    const dryStdin = (await spawnCli(['--dry', '--collapse-whitespace'], { input })).stderr.toString();
+    const verboseStdin = (await spawnCli(['--verbose', '--tokens', '--collapse-whitespace'], { input })).stderr.toString();
+    const dryStdin = (await spawnCli(['--dry', '--tokens', '--collapse-whitespace'], { input })).stderr.toString();
     await fs.promises.mkdir(path.resolve(dirSandbox(), 'tmp/list'), { recursive: true });
     await fs.promises.writeFile(path.resolve(dirSandbox(), 'tmp/list/a.html'), input);
     await fs.promises.writeFile(path.resolve(dirSandbox(), 'tmp/list/b.html'), input);
-    const verboseList = (await spawnCli(['tmp/list/a.html', 'tmp/list/b.html', '--verbose', '--collapse-whitespace', '-o', 'tmp/list-out.html'])).stderr.toString();
-    const dryList = (await spawnCli(['tmp/list/a.html', 'tmp/list/b.html', '--dry', '--collapse-whitespace'])).stderr.toString();
-    const verboseDir = (await spawnCli(['--input-dir=tmp/list', '--output-dir=tmp/list-dir', '--verbose', '--collapse-whitespace'])).stderr.toString();
+    const verboseList = (await spawnCli(['tmp/list/a.html', 'tmp/list/b.html', '--verbose', '--tokens', '--collapse-whitespace', '-o', 'tmp/list-out.html'])).stderr.toString();
+    const dryList = (await spawnCli(['tmp/list/a.html', 'tmp/list/b.html', '--dry', '-t', '--collapse-whitespace'])).stderr.toString();
+    const verboseDir = (await spawnCli(['--input-dir=tmp/list', '--output-dir=tmp/list-dir', '--verbose', '--tokens', '--collapse-whitespace'])).stderr.toString();
 
-    assert.ok(verboseStdin.includes('  ✓ STDIN: 15 → 11 bytes (-4, 26.7%) · 8 → 6 tokens (-2, 25%)'));
-    assert.ok(dryStdin.includes('[DRY RUN] Would minify: STDIN → STDOUT\n  Original: 15 bytes · 8 tokens\n  Minified: 11 bytes · 6 tokens\n  Saved: -4 bytes (26.7%) · -2 tokens (25%)'));
-    assert.ok(verboseList.includes('  ✓ tmp/list/a.html, tmp/list/b.html: 30 → 22 bytes (-8, 26.7%) · 16 → 12 tokens (-4, 25%)'));
-    assert.ok(dryList.includes('[DRY RUN] Would minify: tmp/list/a.html, tmp/list/b.html → STDOUT\n  Original: 30 bytes · 16 tokens\n  Minified: 22 bytes · 12 tokens\n  Saved: -8 bytes (26.7%) · -4 tokens (25%)'));
-    assert.ok(verboseDir.includes(`  ✓ ${path.join('tmp', 'list', 'a.html')}: 15 → 11 bytes (-4, 26.7%) · 8 → 6 tokens (-2, 25%)`));
-    assert.ok(verboseDir.includes('Total: 30 → 22 bytes (-8, 26.7%) · 16 → 12 LLM tokens (-4, 25%)'));
+    assert.ok(verboseStdin.includes('  ✓ STDIN: 15 → 11 bytes (-4, -26.7%) · 8 → 6 tokens (-2, -25%)'));
+    assert.ok(dryStdin.includes('[DRY RUN] Would minify: STDIN → STDOUT\n  Original: 15 bytes · 8 tokens\n  Minified: 11 bytes · 6 tokens\n  Change: -4 bytes (-26.7%) · -2 LLM tokens (-25%)'));
+    assert.ok(verboseList.includes('  ✓ tmp/list/a.html, tmp/list/b.html: 30 → 22 bytes (-8, -26.7%) · 16 → 12 tokens (-4, -25%)'));
+    assert.ok(dryList.includes('[DRY RUN] Would minify: tmp/list/a.html, tmp/list/b.html → STDOUT\n  Original: 30 bytes · 16 tokens\n  Minified: 22 bytes · 12 tokens\n  Change: -8 bytes (-26.7%) · -4 LLM tokens (-25%)'));
+    assert.ok(verboseDir.includes(`  ✓ ${path.join('tmp', 'list', 'a.html')}: 15 → 11 bytes (-4, -26.7%) · 8 → 6 tokens (-2, -25%)`));
+    assert.ok(verboseDir.includes('Total: 30 → 22 bytes (-8, -26.7%) · 16 → 12 LLM tokens (-4, -25%)'));
+  });
+
+  test('Signs what grew alike in amounts and percentages', async () => {
+    await fs.promises.mkdir(path.resolve(dirSandbox(), 'tmp/grow'), { recursive: true });
+    await fs.promises.writeFile(path.resolve(dirSandbox(), 'tmp/grow/hm.config.mjs'), 'export default { minifyJS: (text) => text + \';\'.repeat(20) };');
+    const args = ['--config-file=tmp/grow/hm.config.mjs', '--tokens'];
+    const input = '<script>a</script>';
+    const verbose = (await spawnCli([...args, '--verbose'], { input })).stderr.toString();
+    const dry = (await spawnCli([...args, '--dry'], { input })).stderr.toString();
+
+    assert.match(verbose, /: 18 → 38 bytes \(\+20, \+111\.1%\) · \d+ → \d+ tokens \(\+\d+, \+[\d.]+%\)/, verbose);
+    assert.match(dry, /Change: \+20 bytes \(\+111\.1%\) · \+\d+ LLM tokens? \(\+[\d.]+%\)/, dry);
+  });
+
+  test('Counts no tokens without `--tokens`, pointing to it where savings are summed up', async () => {
+    const input = '<p>  test  </p>';
+    const verboseStdin = (await spawnCli(['--verbose', '--collapse-whitespace'], { input })).stderr.toString();
+    const dryStdin = (await spawnCli(['--dry', '--collapse-whitespace'], { input })).stderr.toString();
+    await fs.promises.mkdir(path.resolve(dirSandbox(), 'tmp/no-tokens'), { recursive: true });
+    await fs.promises.writeFile(path.resolve(dirSandbox(), 'tmp/no-tokens/a.html'), input);
+    const verboseDir = (await spawnCli(['--input-dir=tmp/no-tokens', '--output-dir=tmp/no-tokens-out', '--verbose', '--collapse-whitespace'])).stderr.toString();
+
+    assert.ok(verboseStdin.includes('  ✓ STDIN: 15 → 11 bytes (-4, -26.7%)\n'), verboseStdin);
+    assert.ok(dryStdin.includes('  Original: 15 bytes\n  Minified: 11 bytes\n  Change: -4 bytes (-26.7%) (include LLM token savings with `--tokens`)'), dryStdin);
+    assert.ok(verboseDir.includes(`  ✓ ${path.join('tmp', 'no-tokens', 'a.html')}: 15 → 11 bytes (-4, -26.7%)\n`), verboseDir);
+    assert.ok(verboseDir.includes('Total: 15 → 11 bytes (-4, -26.7%) (include LLM token savings with `--tokens`)'), verboseDir);
   });
 
   test('Shows processing info in verbose mode with STDIN', async () => {
@@ -1361,7 +1388,7 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.deepStrictEqual(bin, { 'html-minifier': 'cli.js', hm: 'cli.js' });
   });
 
-  test('Does not show the progress indicator in a non-TTY environment', async () => {
+  test('Shows only the summary, no progress indicator, in a non-TTY environment', async () => {
     await fs.promises.mkdir(path.resolve(dirSandbox(), 'tmp'), { recursive: true });
     await fs.promises.writeFile(path.resolve(dirSandbox(), 'tmp/test1.html'), '<html><body><h1>Test</h1></body></html>');
     await fs.promises.writeFile(path.resolve(dirSandbox(), 'tmp/test2.html'), '<html><body><h1>Test</h1></body></html>');
@@ -1372,9 +1399,8 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
       '--collapse-whitespace'
     ]);
 
-    // In non-TTY (CI/piped), no progress should appear in STDERR
     assert.strictEqual(result.exitCode, 0);
-    assert.strictEqual(result.stderr, '');
+    assert.strictEqual(result.stderr, 'Processed 2 files: 0 bytes (0%) (include LLM token savings with `--tokens`)');
     assert.strictEqual(result.stdout, '');
   });
 
@@ -1442,9 +1468,25 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.strictEqual(status, 0);
     assert.ok(stderrStr.includes('Processing 1/3 (33.3%)'));
     assert.ok(stderrStr.includes('Processing 3/3 (100%)'));
-    assert.ok(stderrStr.includes('Processed 3 files.'));
+    assert.ok(stderrStr.includes('Processed 3 files: 0 bytes (0%) (include LLM token savings with `--tokens`)'));
     // The total is known before the first file is done
     assert.ok(!/Processing \d+ files…/.test(stderrStr));
+  });
+
+  test('Sums up the change after processing a directory, in a TTY or not, with tokens for `--tokens`', async () => {
+    await fs.promises.mkdir(path.resolve(dirSandbox(), 'tmp/sum'), { recursive: true });
+    await fs.promises.writeFile(path.resolve(dirSandbox(), 'tmp/sum/a.html'), '<p>  test  </p>');
+    await fs.promises.writeFile(path.resolve(dirSandbox(), 'tmp/sum/b.html'), '<p>  test  </p>');
+    const run = async (/** @type {string[]} */ argsNode, /** @type {string[]} */ argsCli = []) => {
+      const { stderr, status } = await spawnAsync('node', [...argsNode, pathCli, '--input-dir=tmp/sum', '--output-dir=tmp/sum-out', '--collapse-whitespace', ...argsCli]);
+      assert.strictEqual(status, 0);
+      return stderr.toString();
+    };
+    const asTTY = ['--import', 'data:text/javascript,process.stderr.isTTY=true'];
+
+    assert.ok((await run(asTTY)).includes('Processed 2 files: -8 bytes (-26.7%) (include LLM token savings with `--tokens`)'));
+    assert.ok((await run(asTTY, ['--tokens'])).includes('Processed 2 files: -8 bytes (-26.7%) · -4 LLM tokens (-25%)'));
+    assert.strictEqual(await run([]), 'Processed 2 files: -8 bytes (-26.7%) (include LLM token savings with `--tokens`)\n');
   });
 
   test('Processes multiple subdirectories for progress counting', async () => {
@@ -1961,6 +2003,19 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.ok(minified.length < original.length);
   });
 
+  test('Counts tokens for `--zero` with `--tokens`', async () => {
+    const dirTemp = path.resolve(dirSandbox(), 'tmp/zero-tokens');
+    await fs.promises.mkdir(dirTemp, { recursive: true });
+    await fs.promises.writeFile(path.resolve(dirTemp, 'a.html'), '<p>  test  </p>');
+
+    const { stderr, status } = await spawnCli(['--zero', '--tokens'], { cwd: dirTemp, input: 'y\n' });
+
+    assert.strictEqual(status, 0);
+    assert.ok(!stderr.toString().includes('`--zero` was ignored'));
+    assert.ok(stderr.toString().includes('--preset=comprehensive --tokens'), 'The equivalent command keeps the option');
+    assert.match(stderr.toString(), /Processed 1 file: -\d+ bytes \(-[\d.]+%\) · -\d+ LLM tokens \(-[\d.]+%\)$/m);
+  });
+
   test('Processes subdirectories when `--zero` is confirmed', async () => {
     const dirTemp = path.resolve(dirSandbox(), 'tmp/zero-subdirectories');
     const dirSub = path.resolve(dirTemp, 'sub');
@@ -2175,7 +2230,7 @@ describe('Parallel multi-file processing', { concurrency: Math.max(1, Math.floor
 
     // Workers finish in their own order, so lines are compared regardless of it
     const report = async (/** @type {string} */ workers) => {
-      const { stderr } = await execCliCapture(['--input-dir=./tmp/par-stats-in', '--output-dir=./tmp/par-stats-out', '--dry', `--workers=${workers}`, ...OPTIONS_MINIFY]);
+      const { stderr } = await execCliCapture(['--input-dir=./tmp/par-stats-in', '--output-dir=./tmp/par-stats-out', '--dry', '--tokens', `--workers=${workers}`, ...OPTIONS_MINIFY]);
       return stderr.split('\n').filter(line => line.includes(' tokens ')).sort();
     };
     const sequential = await report('1');
@@ -2214,7 +2269,7 @@ describe('Parallel multi-file processing', { concurrency: Math.max(1, Math.floor
 
     assert.strictEqual(status, 0, stderrStr);
     assert.ok(stderrStr.includes('[worker started]'), 'Without the pool this would test the in-process path again');
-    assert.ok(stderrStr.includes('Processed 128 files.'));
+    assert.ok(stderrStr.includes('Processed 128 files: -'), stderrStr);
     for (const file of fs.readdirSync(dir)) {
       assert.ok(!fs.readFileSync(path.join(dir, file), 'utf8').includes('  '), `${file} should be minified`);
     }
@@ -2503,7 +2558,7 @@ describe('Failing files', { concurrency: Math.max(1, Math.floor(os.availablePara
     const { stderr, exitCode } = await execCliWithStderr([`--config-file=${path.join(dirConfig, 'hm.config.mjs')}`, `--input-dir=${dir}`, `--output-dir=${dir}`, '--workers=1']);
 
     assert.strictEqual(exitCode, 1, stderr);
-    assert.strictEqual(stderr, `Minification error on ${path.join(dir, 'bad.html')}\n\nCould not process 1 file:\n  ${path.join(dir, 'bad.html')}`);
+    assert.strictEqual(stderr, `Minification error on ${path.join(dir, 'bad.html')}\nProcessed 1 file: -4 bytes (-16%) (include LLM token savings with \`--tokens\`)\n\nCould not process 1 file:\n  ${path.join(dir, 'bad.html')}`);
   });
 
   test('Marks only the first line of an error in a terminal', async () => {
