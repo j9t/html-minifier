@@ -830,13 +830,13 @@ const minifierData = () => ({
       hash: window.location.hash,
       input: this.input,
       output: this.output,
-      // A run under way, or one that changed options await
+      // A run under way, or one waiting on changed options
       pending: Boolean(this._optionsTimeout) || (this._minified && !this.stats.result),
       stats: { ...this.stats },
       tokenDetails: this.tokenDetails,
       _resultInput: this._resultInput
     };
-    Object.assign(this, { _minified: false, copied: '', editingInput: false, input: '', output: '', share: '', stats: { result: '', text: '', tokens: '' }, tokenDetails: false, _resultInput: '' });
+    Object.assign(this, { _minified: false, _optionsTimeout: null, copied: '', editingInput: false, input: '', output: '', share: '', stats: { result: '', text: '', tokens: '' }, tokenDetails: false, _resultInput: '' });
     if (window.location.hash) window.history.pushState(null, '', window.location.pathname);
     this.$nextTick(() => this.$refs.input.focus());
   },
