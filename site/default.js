@@ -569,6 +569,7 @@ const minifierData = () => ({
 
   async minify() {
     clearTimeout(this._optionsTimeout);
+    this._optionsTimeout = null;
     this._minified = true;
     this.stats = {
       result: '',
@@ -829,6 +830,8 @@ const minifierData = () => ({
       hash: window.location.hash,
       input: this.input,
       output: this.output,
+      // A run under way, or one that changed options await
+      pending: Boolean(this._optionsTimeout) || (this._minified && !this.stats.result),
       stats: { ...this.stats },
       tokenDetails: this.tokenDetails,
       _resultInput: this._resultInput
@@ -840,11 +843,12 @@ const minifierData = () => ({
 
   // Bring back what clearing removed, focusing the input in place of the button, which hides
   undoClear() {
-    const { hash, ...state } = this._clearedState;
+    const { hash, pending, ...state } = this._clearedState;
     this._run++;
     this.editingInput = true;
     Object.assign(this, state, { _clearedState: null });
-    if (hash) window.history.pushState(null, '', hash);
+    if (pending) this.minify();
+    if (hash !== window.location.hash) window.history.pushState(null, '', hash || window.location.pathname);
     this.$nextTick(() => this.$refs.input.focus());
   },
 
