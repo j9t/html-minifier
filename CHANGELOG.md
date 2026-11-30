@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
-* Changed the web version to report sizes in bytes rather than characters, and the change rather than savings (“change: -4 bytes (-26.7%)” rather than “savings: 4 bytes (26.67%)”)
+* Changed the web version to report sizes in bytes rather than characters, and the change rather than savings (“Change: -4 bytes (-26.7%)” rather than “savings: 4 bytes (26.67%)”)
 * Changed the CLI to end directory runs with that summary outside terminals, too (e.g., in CI)
 * Changed the CLI to sign percentages like the amounts they belong to, minus for what shrank (“1,234 → 892 bytes (-342, -27.7%)”), and to report a dry run’s result as “Change” rather than “Saved” (“Change: -342 bytes (-27.7%)” rather than “Saved: -342 bytes (27.7%)”)
 * Changed the CLI to show percentages without trailing zeros (e.g., “25%” rather than “25.0%”) and to set off the list of files it could not process with a blank line

@@ -320,39 +320,39 @@ describe('Web version', () => {
     test('`describeResult` reports sizes in bytes, and the change with minus for what shrank', () => {
       assert.strictEqual(
         describeResult('<p>  test  </p>', '<p>test</p>'),
-        'Original size: 15 bytes, minified size: 11 bytes, change: -4 bytes (-26.7%) and ? LLM tokens'
+        'Original size: 15 bytes, minified size: 11 bytes · Change: -4 bytes (-26.7%) and ? LLM tokens'
       );
     });
 
     test('`describeResult` counts the bytes of non-ASCII text, not its characters', () => {
-      assert.strictEqual(describeResult('ä  ', 'ä'), 'Original size: 4 bytes, minified size: 2 bytes, change: -2 bytes (-50%) and ? LLM tokens');
+      assert.strictEqual(describeResult('ä  ', 'ä'), 'Original size: 4 bytes, minified size: 2 bytes · Change: -2 bytes (-50%) and ? LLM tokens');
     });
 
     test('`describeResult` adds the change in tokens once they are counted', () => {
       assert.strictEqual(
         describeResult('<p>  test  </p>', '<p>test</p>', { input: 8, output: 6 }),
-        'Original size: 15 bytes, minified size: 11 bytes, change: -4 bytes (-26.7%) and -2 LLM tokens (-25%)'
+        'Original size: 15 bytes, minified size: 11 bytes · Change: -4 bytes (-26.7%) and -2 LLM tokens (-25%)'
       );
     });
 
     test('`describeResult` reports no change for empty input rather than dividing by zero', () => {
       assert.strictEqual(
         describeResult('', '', { input: 0, output: 0 }),
-        'Original size: 0 bytes, minified size: 0 bytes, change: 0 bytes (0%) and 0 LLM tokens (0%)'
+        'Original size: 0 bytes, minified size: 0 bytes · Change: 0 bytes (0%) and 0 LLM tokens (0%)'
       );
     });
 
     test('`describeResult` signs what grew with plus, alike in amount and percentage', () => {
-      assert.strictEqual(describeResult('a', 'ab'), 'Original size: 1 byte, minified size: 2 bytes, change: +1 byte (+100%) and ? LLM tokens');
+      assert.strictEqual(describeResult('a', 'ab'), 'Original size: 1 byte, minified size: 2 bytes · Change: +1 byte (+100%) and ? LLM tokens');
     });
 
     test('`describeResult` rounds percentages to one decimal, drops trailing zeros and the sign of what rounds to 0, and writes “1” in the singular', () => {
       assert.strictEqual(
         describeResult('abcdefghij', 'abcdefg', { input: 3, output: 2 }),
-        'Original size: 10 bytes, minified size: 7 bytes, change: -3 bytes (-30%) and -1 LLM token (-33.3%)'
+        'Original size: 10 bytes, minified size: 7 bytes · Change: -3 bytes (-30%) and -1 LLM token (-33.3%)'
       );
-      assert.strictEqual(describeResult('a', 'a'), 'Original size: 1 byte, minified size: 1 byte, change: 0 bytes (0%) and ? LLM tokens');
-      assert.strictEqual(describeResult('a'.repeat(10_000), 'a'.repeat(9_999)), 'Original size: 10,000 bytes, minified size: 9,999 bytes, change: -1 byte (0%) and ? LLM tokens');
+      assert.strictEqual(describeResult('a', 'a'), 'Original size: 1 byte, minified size: 1 byte · Change: 0 bytes (0%) and ? LLM tokens');
+      assert.strictEqual(describeResult('a'.repeat(10_000), 'a'.repeat(9_999)), 'Original size: 10,000 bytes, minified size: 9,999 bytes · Change: -1 byte (0%) and ? LLM tokens');
     });
 
     test('`describeTokens` reports both counts', () => {

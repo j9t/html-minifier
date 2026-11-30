@@ -35,7 +35,7 @@ const describeChange = (original, minified, unit) => {
 export const describeResult = (input, output, tokens) => {
   const sizeInput = encoder.encode(input).length;
   const sizeOutput = encoder.encode(output).length;
-  const sizes = `Original size: ${formatCount(sizeInput, 'byte')}, minified size: ${formatCount(sizeOutput, 'byte')}, change: ${describeChange(sizeInput, sizeOutput, 'byte')}`;
+  const sizes = `Original size: ${formatCount(sizeInput, 'byte')}, minified size: ${formatCount(sizeOutput, 'byte')} · Change: ${describeChange(sizeInput, sizeOutput, 'byte')}`;
   return `${sizes} and ${tokens ? describeChange(tokens.input, tokens.output, 'LLM token') : '? LLM tokens'}`;
 };
 

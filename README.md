@@ -50,7 +50,7 @@ Use `npx html-minifier --help` to check all available options:
 | `--file-ext <extensions>`, `-f <extensions>` | Specify file extension(s) to process (comma-separated, overrides config file setting); defaults to `html,htm,shtml,shtm`; use `*` for all files | `--file-ext=html,php`, `--file-ext='*'` |
 | `--preset <name>`, `-p <name>` | Use a preset configuration (conservative or comprehensive) | `--preset=conservative` |
 | `--config-file <file>`, `-c <file>` | Use a configuration file (defaults to html-minifier.config.json in the working directory, if present) | `--config-file=path/to/config.json` |
-| `--tokens`, `-t` | Add [LLM token savings](#llm-token-counts) (as per OpenAI’s o200k_base) to the statistics reported | `npx html-minifier --input-dir=src --output-dir=dist --tokens` |
+| `--tokens`, `-t` | Add [LLM token savings](#llm-token-counts) (as per OpenAI’s `o200k_base`) to the statistics reported | `npx html-minifier --input-dir=src --output-dir=dist --tokens` |
 | `--verbose`, `-v` | Show detailed processing information (active options, worker thread count, file statistics, and minifier warnings) | `npx html-minifier --input-dir=src --output-dir=dist --verbose --collapse-whitespace` |
 | `--dry`, `-d` | Dry run: Process and report statistics without writing output (without input, previews `--zero`) | `npx html-minifier input.html --dry --collapse-whitespace` |
 

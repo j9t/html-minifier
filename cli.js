@@ -233,7 +233,7 @@ Object.entries(optionDefinitions).forEach(function ([key, { description, descrip
 });
 program.option('-i --input <file>', 'Specify input file (alternative to positional argument; pair with `--output` for output)');
 program.option('-o --output <file>', 'Specify output file (reads from `--input` file argument or STDIN; outputs to STDOUT if not specified)');
-program.option('-t --tokens', 'Add LLM token savings (as per OpenAI’s o200k_base) to the statistics reported');
+program.option('-t --tokens', 'Add LLM token savings (as per OpenAI’s `o200k_base`) to the statistics reported');
 program.option('-v --verbose', 'Show detailed processing information (active options, worker thread count, file statistics, and minifier warnings)');
 program.option('-d --dry', 'Dry run: Process and report statistics without writing output (without input, previews `--zero`)');
 program.addHelpText('after', '\nBoolean options support a `--no-<flag>` form to disable them, overriding a preset or config file (e.g., `--preset=comprehensive --no-collapse-whitespace`).\n\nHTML Minifier documentation: https://meiert.com/hm');
