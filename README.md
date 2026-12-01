@@ -1,6 +1,6 @@
 # HTML Minifier
 
-[![npm version](https://img.shields.io/npm/v/html-minifier.svg)](https://www.npmjs.com/package/html-minifier) [![Build status](https://github.com/j9t/html-minifier/workflows/Tests/badge.svg)](https://github.com/j9t/html-minifier/actions) [![Socket](https://badge.socket.dev/npm/package/html-minifier)](https://socket.dev/npm/package/html-minifier) [![GitHub Sponsors](https://badgen.net/static/Support/Open%20Source/cyan)](https://github.com/sponsors/j9t)
+[![npm version](https://img.shields.io/npm/v/html-minifier.svg)](https://www.npmjs.com/package/html-minifier) [![Test status](https://github.com/j9t/html-minifier/workflows/Tests/badge.svg)](https://github.com/j9t/html-minifier/actions) [![Socket](https://badge.socket.dev/npm/package/html-minifier)](https://socket.dev/npm/package/html-minifier) <!-- [![GitHub Sponsors](https://badgen.net/static/Support/Open%20Source/cyan)](https://github.com/sponsors/j9t) --> [![Releases limited in December—consider supporting the maintainer](https://badgen.net/static/Releases%20limited%20in%20December/Maintainer%20is%20underfunded/red)](https://github.com/sponsors/j9t)
 
 Your web page optimization precision tool: HTML Minifier (HM) is a **highly effective, super-configurable, well-tested HTML minifier**, written in JavaScript, that also handles in-document CSS, JavaScript, and SVG minification. Your result: leaner, faster, more sustainable pages (and fewer LLM tokens).
 
