@@ -4,6 +4,12 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.5.1] - 2026-12-01
+
+### Fixed
+
+* Fixed `minifyCSS` writing CSS escapes it decoded into markup that ends or leaves `style` elements, which allowed cross-site scripting where pages put untrusted values into CSS-escaped strings ([GHSA-82cr-xv6r-xmmx](https://github.com/j9t/html-minifier/security/advisories/GHSA-82cr-xv6r-xmmx)—thanks [@chrisdpurcell](https://github.com/chrisdpurcell))
+
 ## [5.5.0] - 2026-11-30
 
 ### Fixed
@@ -203,9 +209,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
-* Fixed two regular expression denial-of-service (ReDoS) issues ([GHSA-9wmg-23wv-h297](https://github.com/j9t/html-minifier-next/security/advisories/GHSA-9wmg-23wv-h297)—thanks [@aweiaaaaa](https://github.com/aweiaaaaa)), each causing quadratic (O(n²)) backtracking on the `minify()` path, now replaced by linear-time scans:
-  - A long `htmlmin:ignore` block without tags, with `collapseWhitespace` enabled
-  - A long whitespace run inside an `ignoreCustomFragments` match, with default options
+* Fixed two regular expression denial-of-service (ReDoS) issues ([GHSA-9wmg-23wv-h297](https://github.com/j9t/html-minifier-next/security/advisories/GHSA-9wmg-23wv-h297)—thanks [@aweiaaaaa](https://github.com/aweiaaaaa)), each causing quadratic (O(n²)) backtracking on the `minify()` path, now replaced by linear-time scans
 
 ## [5.0.0] - 2026-11-03
 

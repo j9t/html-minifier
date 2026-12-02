@@ -11,6 +11,7 @@ import {
   RE_LINE_BREAK_CR,
   RE_ESCAPE_LT,
   RE_ESCAPE_LT_RAW_TEXT,
+  RE_STYLE_END,
   RE_HTML_ENCODING,
   RE_WS_START,
   RE_WS_END,
@@ -1006,6 +1007,14 @@ function matchPlainEndTag(str) {
   return str.slice(2, end - 1);
 }
 
+// Minified CSS may hold what its escapes spelled, which must not end the `style` element;
+// `\3c ` reads as `<` in strings and URLs, where alone it can be (custom minifiers may return
+// other than strings)
+/** @param {string} css */
+function escapeStyleEnd(css) {
+  return typeof css === 'string' ? css.replace(RE_STYLE_END, '\\3c ') : css;
+}
+
 // At either end of partial markup, collapsed whitespace may separate the fragment from what
 // surrounds it, and so stays where text in its place would keep it
 /** @param {ProcessedOptions} options */
@@ -1559,7 +1568,7 @@ async function minifyHTML(value, options, partialMarkup) {
           pending.push((async () => {
             const css = await options.minifyCSS(parts[0] ?? '', undefined, options.cssContext);
             for (let i = first.content + 1; i < first.end; i++) bufferSet(i, '');
-            bufferSet(first.content, css);
+            bufferSet(first.content, escapeStyleEnd(css));
           })());
         }
         continue;
@@ -1603,14 +1612,14 @@ async function minifyHTML(value, options, partialMarkup) {
           const minified = await options.minifyCSS(css, undefined, options.cssContext);
           // Where the whole is left as is, CSS left to it may still be minified on its own
           if (minified !== css || !merged.some(record => record.deferred)) {
-            bufferSet(first.content, minified);
+            bufferSet(first.content, escapeStyleEnd(minified));
             return;
           }
         }
         const minified = await Promise.all(merged.map((record, i) => record.deferred
           ? options.minifyCSS(parts[i] ?? '', undefined, options.cssContext)
           : parts[i] ?? ''));
-        bufferSet(first.content, joinStyleSheets(minified));
+        bufferSet(first.content, escapeStyleEnd(joinStyleSheets(minified)));
       })());
     }
     await Promise.all(pending);
@@ -3156,6 +3165,7 @@ async function minifyHTML(value, options, partialMarkup) {
             mergeRecord.deferred = true;
           } else {
             text = await options.minifyCSS(text, undefined, options.cssContext);
+            if (!foreign) text = escapeStyleEnd(text);
           }
         }
         charsFinalize(text);
