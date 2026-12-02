@@ -143,6 +143,29 @@ describe('CSS', () => {
     assert.ok(result.includes('screen'), 'Media type should be preserved');
   });
 
+  test('Keeps CSS-escaped `</style` from ending `style` elements', async () => {
+    const cases = [
+      ['a::before{content:"\\3c /style>\\3c script>x()\\3c /script>"}', 'a:before{content:"\\3c /style><script>x()</script>"}'],
+      [':root{--x:"\\3c /StYlE >"}', ':root{--x:"\\3c /StYlE >"}'],
+      ['a{background:url("\\3c /style>")}', 'a{background:url(\\3c /style>)}'],
+      // Only an end tag ends the element
+      ['a::before{content:"\\3c /styles"}', 'a:before{content:"</styles"}']
+    ];
+    for (const [css, minified] of cases) {
+      assert.strictEqual(await minify(`<style>${css}</style><p>x`, { minifyCSS: true }), `<style>${minified}</style><p>x`, css);
+    }
+
+    // Style sheets that may be merged, merged or not
+    assert.strictEqual(
+      await minify('<style>a::before{content:"\\3c /style>"}</style>', { mergeStyles: true, minifyCSS: true }),
+      '<style>a:before{content:"\\3c /style>"}</style>'
+    );
+    assert.strictEqual(
+      await minify('<style>a{color:red}</style><style>b::before{content:"\\3c /style>"}</style>', { mergeStyles: true, minifyCSS: true }),
+      '<style>a{color:red}b:before{content:"\\3c /style>"}</style>'
+    );
+  });
+
   test('Keeps invalid media queries, which an empty value would turn into matching everything', async () => {
     for (const query of ['only screen and 8px)', '(', '(max-width: 8px), )']) {
       assert.strictEqual(await minify(`<link rel="stylesheet" media="${query}" href="a">`, { minifyCSS: true }), `<link rel="stylesheet" media="${query}" href="a">`);
