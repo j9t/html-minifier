@@ -137,15 +137,44 @@ function deduplicateAttributes(attrs, caseSensitive) {
     return attrs;
   }
 
-  // Most tags hold a few attributes, which are faster compared with each other than in a set
-  const keys = attrs.map(attr => caseSensitive ? attr.name : attr.name.toLowerCase());
+  // Duplicates are rare, so the check allocates nothing. Most tags hold a few attributes,
+  // which are faster compared with each other than in a set
   let hasDuplicates = false;
-  if (keys.length <= 8) {
-    for (let i = 1; i < keys.length && !hasDuplicates; i++) {
-      hasDuplicates = keys.lastIndexOf(/** @type {string} */ (keys[i]), i - 1) !== -1;
+  if (attrs.length <= 8) {
+    // `İ` (U+0130) is the only character whose lowercase is longer than itself; if no
+    // name holds one, names of different lengths can never match in lowercase, and the
+    // check below can rule them out without lowercasing
+    let lengthRulesOut = !caseSensitive;
+    if (lengthRulesOut) {
+      for (const attr of attrs) {
+        if (attr.name.includes('İ')) {
+          lengthRulesOut = false;
+          break;
+        }
+      }
+    }
+    for (let i = 1; i < attrs.length && !hasDuplicates; i++) {
+      const name = /** @type {HTMLAttribute} */ (attrs[i]).name;
+      for (let j = 0; j < i; j++) {
+        const other = /** @type {HTMLAttribute} */ (attrs[j]).name;
+        if (name === other || (!caseSensitive &&
+            !(lengthRulesOut && name.length !== other.length) &&
+            name.toLowerCase() === other.toLowerCase())) {
+          hasDuplicates = true;
+          break;
+        }
+      }
     }
   } else {
-    hasDuplicates = new Set(keys).size !== keys.length;
+    const seen = new Set();
+    for (const attr of attrs) {
+      const key = caseSensitive ? attr.name : attr.name.toLowerCase();
+      if (seen.has(key)) {
+        hasDuplicates = true;
+        break;
+      }
+      seen.add(key);
+    }
   }
   if (!hasDuplicates) {
     return attrs;
@@ -155,11 +184,12 @@ function deduplicateAttributes(attrs, caseSensitive) {
   let writeIndex = 0;
 
   for (let i = 0; i < attrs.length; i++) {
-    const key = keys[i];
+    const attr = /** @type {HTMLAttribute} */ (attrs[i]);
+    const key = caseSensitive ? attr.name : attr.name.toLowerCase();
 
     if (!seen.has(key)) {
       seen.add(key);
-      attrs[writeIndex++] = /** @type {HTMLAttribute} */ (attrs[i]);
+      attrs[writeIndex++] = attr;
     }
   }
 

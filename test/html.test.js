@@ -408,6 +408,31 @@ describe('HTML', () => {
     assert.ok(result.includes('data:image/png;base64,'), 'Data URL must be preserved');
   });
 
+  test('Parses attributes that cross the edge of the 20 KB attribute window', async () => {
+    // The window opens at the first attribute (after `<div`); each probe slides across its edge
+    const edge = '<div'.length + 20000;
+    const tail = '<p>' + 'z'.repeat(25000) + '</p>';
+    const value = 'q'.repeat(100);
+    const cases = [
+      { probe: `b="${value}" `, output: `b="${value}" `, options: {} },
+      { probe: `b='${value}' `, output: `b='${value}' `, options: { continueOnParseError: true } },
+      // Spacing before `=` past the look-ahead for it
+      { probe: `b${' '.repeat(60)}="${value}" `, output: `b="${value}" `, options: {} },
+      { probe: `{{#if c}}b="${value}"{{/if}} `, output: `{{#if c}}b="${value}" {{/if}}`, options: { customAttrSurround: [[/\{\{#if\s+\w+\}\}/, /\{\{\/if\}\}/]] } }
+    ];
+    for (const { probe, output, options } of cases) {
+      for (let start = edge - probe.length - 5; start <= edge + 5; start++) {
+        // `<div a="…" ` puts the probe at `start`
+        const filler = 'x'.repeat(start - '<div a="" '.length);
+        assert.strictEqual(
+          await minify(`<div a="${filler}" ${probe}e="1">t</div>${tail}`, options),
+          `<div a="${filler}" ${output}e="1">t</div>${tail}`,
+          `${probe.slice(0, 12)}… at ${start - edge} from the edge`
+        );
+      }
+    }
+  });
+
   test('Leaves markup unchanged without options', async () => {
     const input = '<p>blah<span>blah 2<span>blah 3</span></span></p>';
     assert.strictEqual(await minify(input), input);
@@ -469,6 +494,9 @@ describe('HTML', () => {
 
     // Case-insensitive deduplication in HTML mode
     assert.strictEqual(await minify('<div Class="a" CLASS="b" class="c"></div>'), '<div class="a"></div>');
+
+    // `İ` lowercases to two characters, so names of different lengths can still match
+    assert.strictEqual(await minify('<p İd="a" i̇d="b"></p>'), '<p i̇d="a"></p>');
 
     // Many attributes
     const attrsMany = Array.from({ length: 10 }, (_, i) => `data-a${i}="${i}"`).join(' ');
