@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Changed
 
 * Made minification faster by detecting duplicate attributes without building a key array, and by looking up entries in the CSS, JavaScript, and SVG minification caches with one map probe instead of two
+* Made parsing documents larger than 20 KB faster by matching attributes in one window of input shared across attributes rather than in a new one for each (except with `customAttrAssign` or `customAttrSurround`)
 
 ## [5.5.1] - 2026-12-01
 

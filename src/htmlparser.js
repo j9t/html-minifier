@@ -402,6 +402,13 @@ export class HTMLParser {
     let cachedNextStartTag = null;
     let cachedNextEndTag = null;
 
+    // An attribute window shared by attributes, re-sliced only when parsing leaves it;
+    // custom patterns rule it out, as where its edge cuts one off, an alternative can match
+    const sharesAttrWindow = isEmptyOption(handler.customAttrAssign) && isEmptyOption(handler.customAttrSurround);
+    let attrWindowStart = -1;
+    let attrWindowEnd = -1;
+    let attrWindow = '';
+
     // Index-based parsing
     let pos = 0;
     let lastPos;
@@ -888,6 +895,11 @@ export class HTMLParser {
       parseEndTag('', '');
     }
 
+    // Whether `=` follows a bare attribute name ending at `posAfterName`
+    function isAssignAfter(/** @type {number} */ posAfterName) {
+      return /^\s*=/.test(fullHtml.slice(posAfterName, posAfterName + 50));
+    }
+
     // A quoted attribute read from the full input, where the attribute pattern’s window cuts it off
     function readLongQuotedAttr(/** @type {number} */ attrPos, /** @type {string} */ searchStr) {
       const nameMatch = searchStr.match(RE_ATTR_NAME_ASSIGN);
@@ -1014,41 +1026,54 @@ export class HTMLParser {
           attributeY.lastIndex = currentPos;
           attr = attributeY.exec(fullHtml);
         } else {
-          const extractEndPos = currentPos + MAX_ATTR_PARSE_LENGTH;
+          attr = null;
+          if (sharesAttrWindow) {
+            if (currentPos < attrWindowStart || currentPos >= attrWindowEnd) {
+              attrWindowStart = currentPos;
+              attrWindow = fullHtml.substring(currentPos, currentPos + MAX_ATTR_PARSE_LENGTH);
+              attrWindowEnd = currentPos + MAX_ATTR_PARSE_LENGTH;
+            }
+            attributeY.lastIndex = currentPos - attrWindowStart;
+            const attrCandidate = attributeY.exec(attrWindow);
+            // A match well before the edge is the one an own window would give, unless it is
+            // a bare name that `=` follows, whose value the edge may have cut off
+            if (attrCandidate && currentPos - attrWindowStart + attrCandidate[0].length <= attrWindow.length - 100 &&
+                (attrCandidate[baseIndex + 1] !== undefined || !isAssignAfter(currentPos + attrCandidate[0].length))) {
+              attr = attrCandidate;
+            }
+          }
+          if (!attr) {
+            // Create a temporary substring only for attribute parsing (limited for safety)
+            const searchStr = fullHtml.substring(currentPos, currentPos + MAX_ATTR_PARSE_LENGTH);
+            attr = searchStr.match(attribute);
 
-          // Create a temporary substring only for attribute parsing (limited for safety)
-          const searchStr = fullHtml.substring(currentPos, extractEndPos);
-          attr = searchStr.match(attribute);
-
-          // If input was limited and there’s a match, check if the value might be truncated
-          if (attr) {
-            const attrEnd = attr[0].length;
-            const unquotedValue = attr[baseIndex + 4];
-            if (unquotedValue !== undefined && attrEnd === searchStr.length) {
-              // An unquoted value running into the window’s end is read on past it
-              const unquotedRest = handler.continueOnParseError ? RE_UNQUOTED_VALUE_REST_LENIENT : RE_UNQUOTED_VALUE_REST;
-              unquotedRest.lastIndex = currentPos + attrEnd;
-              const rest = unquotedRest.exec(fullHtml)?.[0] ?? '';
-              attr[0] += rest;
-              attr[baseIndex + 4] = unquotedValue + rest;
-            } else if (attrEnd > MAX_ATTR_PARSE_LENGTH - 100) {
-              // If the match ends near the limit, a quoted value might be truncated,
-              // so extract the attribute manually
-              attr = readLongQuotedAttr(currentPos, searchStr) ?? attr;
-            } else if (attr[baseIndex + 1] === undefined) {
-              // If attr has no value assign but `=` follows in `fullHtml`,
-              // the value would be cut off—reset to trigger manual extraction below
-              const posAfterName = currentPos + attrEnd;
-              if (/^\s*=/.test(fullHtml.slice(posAfterName, posAfterName + 50))) {
+            // If input was limited and there’s a match, check if the value might be truncated
+            if (attr) {
+              const attrEnd = attr[0].length;
+              const unquotedValue = attr[baseIndex + 4];
+              if (unquotedValue !== undefined && attrEnd === searchStr.length) {
+                // An unquoted value running into the window’s end is read on past it
+                const unquotedRest = handler.continueOnParseError ? RE_UNQUOTED_VALUE_REST_LENIENT : RE_UNQUOTED_VALUE_REST;
+                unquotedRest.lastIndex = currentPos + attrEnd;
+                const rest = unquotedRest.exec(fullHtml)?.[0] ?? '';
+                attr[0] += rest;
+                attr[baseIndex + 4] = unquotedValue + rest;
+              } else if (attrEnd > MAX_ATTR_PARSE_LENGTH - 100) {
+                // If the match ends near the limit, a quoted value might be truncated,
+                // so extract the attribute manually
+                attr = readLongQuotedAttr(currentPos, searchStr) ?? attr;
+              } else if (attr[baseIndex + 1] === undefined && isAssignAfter(currentPos + attrEnd)) {
+                // If attr has no value assign but `=` follows in `fullHtml`,
+                // the value would be cut off—reset to trigger manual extraction below
                 attr = null;
               }
             }
-          }
 
-          if (!attr) {
-            // If input was limited and there’s no match, a quoted value may exceed
-            // `MAX_ATTR_PARSE_LENGTH`, so try manual extraction
-            attr = readLongQuotedAttr(currentPos, searchStr);
+            if (!attr) {
+              // If input was limited and there’s no match, a quoted value may exceed
+              // `MAX_ATTR_PARSE_LENGTH`, so try manual extraction
+              attr = readLongQuotedAttr(currentPos, searchStr);
+            }
           }
         }
 
