@@ -55,9 +55,10 @@ class LRU {
   /** @param {string} key */
   get(key) {
     this.gets++;
-    if (this.map.has(key)) {
+    // Entries are never `undefined`, so one lookup suffices
+    const v = this.map.get(key);
+    if (v !== undefined) {
       this.hits++;
-      const v = this.map.get(key);
       this.map.delete(key);
       this.map.set(key, v);
       return v;

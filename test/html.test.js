@@ -470,6 +470,9 @@ describe('HTML', () => {
     // Case-insensitive deduplication in HTML mode
     assert.strictEqual(await minify('<div Class="a" CLASS="b" class="c"></div>'), '<div class="a"></div>');
 
+    // `İ` lowercases to two characters, so names of different lengths can still match
+    assert.strictEqual(await minify('<p İd="a" i̇d="b"></p>'), '<p i̇d="a"></p>');
+
     // Many attributes
     const attrsMany = Array.from({ length: 10 }, (_, i) => `data-a${i}="${i}"`).join(' ');
     assert.strictEqual(await minify(`<div ${attrsMany} DATA-A3="x"></div>`), `<div ${attrsMany}></div>`);
