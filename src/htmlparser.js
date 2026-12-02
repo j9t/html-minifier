@@ -900,6 +900,12 @@ export class HTMLParser {
       return /^\s*=/.test(fullHtml.slice(posAfterName, posAfterName + 50));
     }
 
+    // Whether something other than `=` follows a bare attribute name ending at `posAfterName`,
+    // within the same look-ahead, so that no value can belong to it
+    function isBareNameEnded(/** @type {number} */ posAfterName) {
+      return /^\s*[^\s=]/.test(fullHtml.slice(posAfterName, posAfterName + 50));
+    }
+
     // A quoted attribute read from the full input, where the attribute pattern’s window cuts it off
     function readLongQuotedAttr(/** @type {number} */ attrPos, /** @type {string} */ searchStr) {
       const nameMatch = searchStr.match(RE_ATTR_NAME_ASSIGN);
@@ -1035,10 +1041,10 @@ export class HTMLParser {
             }
             attributeY.lastIndex = currentPos - attrWindowStart;
             const attrCandidate = attributeY.exec(attrWindow);
-            // A match well before the edge is the one an own window would give, unless it is
-            // a bare name that `=` follows, whose value the edge may have cut off
+            // A match well before the edge is the one an own window would give, unless it is a
+            // bare name that only `=` or whitespace follows, whose value the edge may have cut off
             if (attrCandidate && currentPos - attrWindowStart + attrCandidate[0].length <= attrWindow.length - 100 &&
-                (attrCandidate[baseIndex + 1] !== undefined || !isAssignAfter(currentPos + attrCandidate[0].length))) {
+                (attrCandidate[baseIndex + 1] !== undefined || isBareNameEnded(currentPos + attrCandidate[0].length))) {
               attr = attrCandidate;
             }
           }

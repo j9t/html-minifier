@@ -416,6 +416,8 @@ describe('HTML', () => {
     const cases = [
       { probe: `b="${value}" `, output: `b="${value}" `, options: {} },
       { probe: `b='${value}' `, output: `b='${value}' `, options: { continueOnParseError: true } },
+      // Spacing before `=` past the look-ahead for it
+      { probe: `b${' '.repeat(60)}="${value}" `, output: `b="${value}" `, options: {} },
       { probe: `{{#if c}}b="${value}"{{/if}} `, output: `{{#if c}}b="${value}" {{/if}}`, options: { customAttrSurround: [[/\{\{#if\s+\w+\}\}/, /\{\{\/if\}\}/]] } }
     ];
     for (const { probe, output, options } of cases) {
