@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
-* Fixed `collapseWhitespace` removing line breaks at the end of elements inside `pre` that had more content after them—thanks [@anthonyeleven](https://github.com/anthonyeleven))
+* Fixed `collapseWhitespace` removing line breaks at the end of elements inside `pre` that had more content after them (thanks [@anthonyeleven](https://github.com/anthonyeleven))
 
 ### Changed
 
