@@ -8816,6 +8816,24 @@ describe('HTML', () => {
     output = '<pre><code>foo</code></pre>';
     assert.strictEqual(await minify(input, { collapseWhitespace: true }), output);
 
+    // Line breaks ending elements with more content after them are preserved
+    input = '<pre><code><span class="line">a\n</span><span class="line">b\n</span></code></pre>';
+    output = '<pre><code><span class=line>a\n</span><span class=line>b</span></code></pre>';
+    assert.strictEqual(await minify(input, { collapseWhitespace: true, removeAttributeQuotes: true }), output);
+    input = '<pre><code>a\n</code>b</pre>';
+    assert.strictEqual(await minify(input, { collapseWhitespace: true }), input);
+    input = '<pre><span>a\n</span><!-- c --></pre>';
+    assert.strictEqual(await minify(input, { collapseWhitespace: true }), input);
+    input = '<pre><span>a\n</span>\n</pre>';
+    assert.strictEqual(await minify(input, { collapseWhitespace: true }), input);
+    // As directly in `pre`, a carriage return reference counts as a line break
+    input = '<pre>a&#13;</pre><pre><code><span>b&#13;</span></code></pre><pre><code><span>c&#13;</span>d</code></pre>';
+    output = '<pre>a</pre><pre><code><span>b</span></code></pre><pre><code><span>c&#13;</span>d</code></pre>';
+    assert.strictEqual(await minify(input, { collapseWhitespace: true, decodeEntities: true }), output);
+    input = '<pre><code><span>a\n</span><b></b></code></pre>';
+    output = '<pre><code><span>a</span></code></pre>';
+    assert.strictEqual(await minify(input, { collapseWhitespace: true, removeEmptyElements: true }), output);
+
     // Multiple leading newlines are preserved (intentional formatting)
     input = '<pre>\n\n\ntest</pre>';
     assert.strictEqual(await minify(input, { collapseWhitespace: true }), input);

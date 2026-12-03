@@ -4,7 +4,11 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [5.5.2] - 2026-12-03
+
+### Fixed
+
+* Fixed `collapseWhitespace` removing line breaks at the end of elements inside `pre` that had more content after them—thanks [@anthonyeleven](https://github.com/anthonyeleven))
 
 ### Changed
 
