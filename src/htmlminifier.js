@@ -1118,6 +1118,10 @@ async function minifyHTML(value, options, partialMarkup) {
   /** @type {string[]} */
   const stackNoCollapseWhitespace = [];
   let preDepth = 0; // Count of `pre` entries in `stackNoTrimWhitespace`
+  // Text in `buffer` ending in a line break before an end tag inside `pre`,
+  // which goes if only end tags follow up to `</pre>`
+  let preLineEndIndex = -1;
+  let textEndsPreLine = false;
   // Where the last element whose whitespace may not be trimmed ended in `buffer`;
   // what lies up to there stays as written, also where `canTrimWhitespace` decides
   // by attributes the trim walk lacks
@@ -1408,6 +1412,7 @@ async function minifyHTML(value, options, partialMarkup) {
     buffer.splice(index, 1);
     bufferTags?.splice(index, 1);
     if (index <= trimSettledIndex) trimSettledIndex = -1;
+    if (index <= preLineEndIndex) preLineEndIndex = index === preLineEndIndex ? -1 : preLineEndIndex - 1;
     // Past an empty entry removed from the run, the run is one shorter
     for (const run of runsSkipped) {
       if (index <= run.top) run.top = index > run.bottom ? run.top - 1 : -1;
@@ -1440,6 +1445,7 @@ async function minifyHTML(value, options, partialMarkup) {
     }
     if (bufferTags) bufferTags.length = buffer.length;
     if (transparentGapIndex >= buffer.length) transparentGapIndex = -1;
+    if (preLineEndIndex >= buffer.length) preLineEndIndex = -1;
     if (noTrimEndIndex >= buffer.length) noTrimEndIndex = -1;
     if (noCollapseEndIndex >= buffer.length) noCollapseEndIndex = -1;
     if (mergeRecords) {
@@ -2075,6 +2081,7 @@ async function minifyHTML(value, options, partialMarkup) {
   // Whitespace collapsing phase (sync)
   function charsCollapse(/** @type {string} */ text) {
     const textIn = text;
+    textEndsPreLine = false;
     // Trim a single trailing newline inside `pre`, often a template engine artifact (several are
     // likely intentional formatting); in `textarea`, it is part of the value
     if (options.collapseWhitespace && stackNoTrimWhitespace.length) {
@@ -2082,7 +2089,11 @@ async function minifyHTML(value, options, partialMarkup) {
       if (preDepth > 0 && topTag?.toLowerCase() !== 'textarea') {
         // Treat CRLF (`\r\n`), CR (`\r`), and LF (`\n`) as single line-ending units
         if (textNextTag && textNextTag === '/' + topTag && /[^\r\n](?:\r\n|\r|\n)[ \t]*$/.test(text)) {
-          text = text.replace(RE_LINE_BREAK_BLANKS_END, '');
+          if (topTag?.toLowerCase() === 'pre') {
+            text = text.replace(RE_LINE_BREAK_BLANKS_END, '');
+          } else {
+            textEndsPreLine = true;
+          }
         }
       }
     }
@@ -2308,6 +2319,7 @@ async function minifyHTML(value, options, partialMarkup) {
     }
     bufferPush(text, false);
     textTrimmedEndIndex = textTrimmedEnd ? buffer.length - 1 : -1;
+    if (textEndsPreLine && text) preLineEndIndex = buffer.length - 1;
     if (followsRemoval) {
       removeWhitespaceLine(buffer.length - 1);
     }
@@ -2904,7 +2916,14 @@ async function minifyHTML(value, options, partialMarkup) {
       if (stackNoTrimWhitespace.length) {
         if (removeClosedTag(stackNoTrimWhitespace, tag, lowerTag, closesBelowTop)) {
           const tagLower = lowerTag || tag;
-          if (tagLower === 'pre') preDepth--;
+          if (tagLower === 'pre') {
+            preDepth--;
+            if (preLineEndIndex !== -1 && buffer.slice(preLineEndIndex + 1).every(entry => !entry || entry.startsWith('</'))) {
+              // With `decodeEntities`, a carriage return is a character reference by now
+              bufferSet(preLineEndIndex, (buffer[preLineEndIndex] ?? '').replace(/(?:\r\n?|\n|&#13;\n?)[ \t\f]*$/, ''));
+            }
+            preLineEndIndex = -1;
+          }
           closesNoTrim = !stackNoTrimWhitespace.length;
         }
       } else if (options.collapseWhitespace) {

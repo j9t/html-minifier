@@ -517,6 +517,16 @@ function trimDocumentEnd(/** @type {any} */ body) {
   }
 }
 
+// A last line break in `pre` renders nothing, also in elements it ends with
+function trimPreEnds(/** @type {any} */ document) {
+  walk(document, node => {
+    if (node.tagName !== 'pre') return;
+    let last = node.childNodes.at(-1);
+    while (last?.tagName && !ELEMENTS_PREFORMATTED.has(last.tagName) && last.tagName !== 'template') last = last.childNodes.at(-1);
+    if (last?.nodeName === '#text') last.value = last.value.replace(/(?:\r\n?|\n)[ \t]*$/, '');
+  });
+}
+
 function withShortDoctype(/** @type {string} */ html) {
   const doctype = parse(html, { sourceCodeLocationInfo: true }).childNodes.find(child => child.nodeName === '#documentType');
   const location = doctype?.sourceCodeLocation;
@@ -573,6 +583,7 @@ function canonicalize(source, options, scripting) {
   if (options.removeRedundantAttributes) canonicalizeMeta(document);
   const body = document.childNodes.find(child => child.nodeName === 'html')?.childNodes.find((/** @type {any} */ child) => child.tagName === 'body');
   if (body) trimDocumentEnd(body);
+  trimPreEnds(document);
 
   // `inert` is whether `node` sits in a `template` or `noscript` element (or is one)
   function visit(/** @type {any} */ node, /** @type {string} */ path, /** @type {boolean} */ preformatted, /** @type {boolean} */ inert) {
@@ -615,8 +626,7 @@ function canonicalize(source, options, scripting) {
     } else if (parent === 'html' || parent === 'head') {
       if (!isWsOnly(value)) lines.push(`${path}#text:${value.replace(RE_WS_RUN, '')}`);
     } else if (preformatted) {
-      // A last line break in `pre` renders nothing
-      lines.push(`${path}#text:${parent === 'pre' ? value.replace(/[\r\n][ \t]*$/, '') : value}`);
+      lines.push(`${path}#text:${value}`);
     } else if (collapse || options.removeEmptyElements || options.removeOptionalTags) {
       const content = value.replace(RE_WS_RUN, '');
       if (content) lines.push(`${path}#text:${content}`);
@@ -698,7 +708,7 @@ function renderedText(root, options) {
         if (tag === 'textarea') parts.push(REPLACED);
         else flush();
         const content = serializePreformatted(child);
-        blocks.push(`${pathChild}${SEPARATOR}preformatted:${tag === 'pre' ? content.replace(/[\r\n][ \t]*$/, '') : content}`);
+        blocks.push(`${pathChild}${SEPARATOR}preformatted:${content}`);
       } else if (tag === 'br') {
         flush();
         blocks.push(path + SEPARATOR + '<br>');

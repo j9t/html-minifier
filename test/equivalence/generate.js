@@ -163,7 +163,7 @@ export function generateMarkup(seed) {
     const tag = pick(choice < 0.75 ? ELEMENTS_INLINE : choice < 0.93 ? ELEMENTS_BLOCK : ELEMENTS_ODD);
     if (/^(?:area|br|hr|img|input|source|wbr)$/.test(tag)) return `<${tag}${attributes()}>`;
     if (/^(?:listing|noembed|noframes|plaintext|pre|textarea|xmp)$/.test(tag)) {
-      return `<${tag}${attributes()}>${pick(['', '\n', '\nx', '\n\nx', ' a  b\n', '<b>x</b>', 'a&amp;b', '\r\nz'])}</${tag}>`;
+      return `<${tag}${attributes()}>${pick(['', '\n', '\nx', '\n\nx', ' a  b\n', '<b>x</b>', '<b>x\n</b>y\n', 'a&amp;b', '\r\nz'])}</${tag}>`;
     }
     return `<${tag}${attributes()}>${children(depth - 1)}${random() < 0.92 ? `</${tag}>` : ''}`;
   }
