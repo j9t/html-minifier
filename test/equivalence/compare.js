@@ -523,7 +523,7 @@ function trimPreEnds(/** @type {any} */ document) {
     if (node.tagName !== 'pre') return;
     let last = node.childNodes.at(-1);
     while (last?.tagName && !ELEMENTS_PREFORMATTED.has(last.tagName) && last.tagName !== 'template') last = last.childNodes.at(-1);
-    if (last?.nodeName === '#text') last.value = last.value.replace(/[\r\n][ \t]*$/, '');
+    if (last?.nodeName === '#text') last.value = last.value.replace(/(?:\r\n?|\n)[ \t]*$/, '');
   });
 }
 
