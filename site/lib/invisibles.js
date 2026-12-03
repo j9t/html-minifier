@@ -1,9 +1,9 @@
 import { escapeHtml } from './utils.js';
 
 // Mark characters that carry meaning but show nothing—or no more than a gap—so that
-// the web version shows what options like `decodeEntities` and whitespace collapsing do to them,
-// kept apart from the page so that it can be read without one. These are Unicode’s
-// whitespace and default-ignorable characters, plus control characters.
+// the web version shows what options like `decodeEntities` and whitespace collapsing
+// do to them, kept apart from the page so that it can be read without one. These are
+// Unicode’s whitespace and default-ignorable characters, plus control characters.
 //
 // Ordinary spaces and tabs are marked only within a line, and spaces only where they run,
 // where one cannot tell how many there are; elsewhere they would mark every gap in the
