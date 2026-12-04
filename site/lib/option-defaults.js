@@ -51,7 +51,7 @@ const siteConfig = {
   customAttrAssign: {
     label: 'Custom attribute assign',
     inputType: 'text',
-    helpText: 'Array of regexes that allow to support custom attribute assign expressions (e.g., <code>\\?=</code> for <code>flex?="{{mode}}"</code>)'
+    helpText: 'Array of regexes that allow supporting custom attribute assign expressions (e.g., <code>\\?=</code> for <code>flex?="{{mode}}"</code>)'
   },
   customAttrCollapse: {
     label: 'Custom attribute collapse',
@@ -64,7 +64,7 @@ const siteConfig = {
   ignoreCustomComments: {
     label: 'Ignore custom comments',
     inputType: 'text',
-    helpText: 'Array of regexes that allow to ignore matching comments (e.g., <code>^\\s*ko</code> for Knockout.js; defaults: <code>^!</code> and <code>^\\s*#</code>)'
+    helpText: 'Array of regexes that allow ignoring matching comments (e.g., <code>^\\s*ko</code> for Knockout.js; defaults: <code>^!</code> and <code>^\\s*#</code>)'
   },
   ignoreCustomFragments: {
     label: 'Ignore custom fragments',

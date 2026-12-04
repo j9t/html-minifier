@@ -92,7 +92,7 @@
       "type": "boolean"
     },
     "customAttrAssign": {
-      "description": "Array of regexes that allow to support custom attribute assign expressions (e.g., `<div flex?=\"{{mode != cover}}\"></div>`)",
+      "description": "Array of regexes that allow supporting custom attribute assign expressions (e.g., `<div flex?=\"{{mode != cover}}\"></div>`)",
       "type": [
         "string",
         "array"
@@ -106,7 +106,7 @@
       "type": "string"
     },
     "customAttrSurround": {
-      "description": "Array of regexes that allow to support custom attribute surround expressions (e.g., `<input {{#if value}}checked=\"checked\"{{/if}}>`)",
+      "description": "Array of regexes that allow supporting custom attribute surround expressions (e.g., `<input {{#if value}}checked=\"checked\"{{/if}}>`)",
       "type": [
         "string",
         "array"
@@ -116,7 +116,7 @@
       }
     },
     "customEventAttributes": {
-      "description": "Array of regexes that allow to support custom event attributes (e.g., `ng-click`)—use with `--minify-js`",
+      "description": "Array of regexes that allow supporting custom event attributes (e.g., `ng-click`)—use with `--minify-js`",
       "type": [
         "string",
         "array"
@@ -130,7 +130,7 @@
       "type": "boolean"
     },
     "ignoreCustomComments": {
-      "description": "Array of regexes that allow to ignore matching comments",
+      "description": "Array of regexes that allow ignoring matching comments",
       "type": [
         "string",
         "array"
@@ -140,7 +140,7 @@
       }
     },
     "ignoreCustomFragments": {
-      "description": "Array of regexes that allow to ignore certain fragments, when matched (e.g., `<?php … ?>`, `{{ … }}`, etc.)",
+      "description": "Array of regexes that allow ignoring certain fragments, when matched (e.g., `<?php … ?>`, `{{ … }}`, etc.)",
       "type": [
         "string",
         "array"
