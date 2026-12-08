@@ -511,7 +511,7 @@ const result = await minify(html, {
 });
 ```
 
-To exempt individual `svg` elements, pass `canMinifySVG` a synchronous function. It receives each outermost `svg` element, including any `svg` elements nested in it, as the HTML pass wrote it (e.g., without comments under `removeComments`), and one for which it returns `false` skips SVGO. To keep an `svg` element exactly as written, [wrap it in `<!-- htmlmin:ignore -->`](#ignoring-chunks-of-markup) instead. An `svg` element that holds `<!-- htmlmin:ignore -->` markup skips SVGO, as SVGO would drop it.
+To exempt individual `svg` elements, pass `canMinifySVG` a synchronous function. It receives each outermost `svg` element, including any `svg` elements nested in it, as the HTML pass wrote it (e.g., without comments under `removeComments`), and one for which it returns `false` skips SVGO. To keep an `svg` element exactly as written, [wrap it in `<!-- htmlmin:ignore -->`](#ignoring-chunks-of-markup) instead. An `svg` element that holds `<!-- htmlmin:ignore -->` markup skips SVGO, as SVGO would drop it. (So does one that holds a `style` element whose `type` is not CSS—e.g., a padded one, like `type=" text/css "`—or a `script` element whose `type` is only whitespace or a padded keyword—e.g., `type=" module "`.)
 
 ```js
 const result = await minify(html, {
@@ -523,6 +523,7 @@ const result = await minify(html, {
 **Important:**
 
 * SVG minification only applies within `<svg>` elements
+  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, or certain `style` and `script` types as described above); plugins you configured (e.g., `removeScripts`) then don’t run on them and can’t be relied on to sanitize all SVG
 * Case sensitivity and self-closing slashes are automatically preserved in SVG (regardless of global settings); where SVGO reads, names are written the way HTML reads them (e.g., `viewbox` as `viewBox`), and attributes without a value get an empty one (e.g., Vue’s `data-v-…` markers), which `collapseEmptyAttributes` removes again after SVGO
 * SVG that uses `xlink:` attributes without declaring the XLink namespace, which HTML needs not, gets the declaration for SVGO, which reads XML, and loses it again after
 * For maximum compression, use `minifySVG` together with `collapseWhitespace` and other options

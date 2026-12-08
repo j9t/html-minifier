@@ -52,6 +52,7 @@ import { optionDefinitions, optionDefaults } from './option-definitions.js';
  *   cssContext?: CSSContext,
  *   baseState?: {hasBase: boolean | undefined, selectedAttrs?: Set<string>, source: string},
  *   parallelJS?: boolean,
+ *   usesSVGO?: boolean,
  *   nameParent?: ((name: string) => string) | undefined,
  *   namesAsWritten?: boolean,
  *   keepClosingSlashHTML?: boolean | undefined,
@@ -723,6 +724,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         cont: !!options.continueOnMinifyError
       });
 
+      options.usesSVGO = true;
       options.minifySVG = async function (/** @type {string} */ svgContent) {
         if (!svgContent || !svgContent.trim()) {
           return svgContent;

@@ -1843,6 +1843,56 @@ describe('SVG and MathML', () => {
       assert.ok(logs.some(message => message.includes('canMinifySVG') && message.includes('minifySVG')));
     });
 
+    test('Skips SVGO for an `svg` element holding a `style` or `script` type SVGO would change', async () => {
+      const logs = [];
+      const options = { minifySVG: true, log: message => logs.push(String(message)) };
+
+      // Trimmed, these would make the style sheets apply and the scripts run
+      for (const markup of [
+        '<svg><style type=" text/css ">a { color: red }</style><style>b { color: red }</style><g id="a"></g></svg>',
+        '<svg><style type=" ">a { color: red }</style><g id="a"></g></svg>',
+        '<svg><style type="text/plain">a { color: red }</style><g id="a"></g></svg>',
+        '<svg><script type=" ">a( 1 )</script><g id="a"></g></svg>',
+        '<svg><svg><script type=" module ">a( 1 )</script></svg><g id="a"></g></svg>'
+      ]) {
+        logs.length = 0;
+        assert.strictEqual(await minify(markup, options), markup);
+        assert.ok(logs.some(message => message.includes('Skipping SVGO')));
+      }
+
+      // SVGO reads character references, and takes out other whitespace than browsers do
+      for (const [markup, output] of [
+        ['<svg><script type="\u00A0">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="\u00A0module">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="mod\n\nule">a( 1 )</script><g id="a"></g></svg>', '<svg><script type="mod&#10;&#10;ule">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="&#32;">a( 1 )</script><g id="a"></g></svg>', '<svg><script type=" ">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="&#x20;module">a( 1 )</script><g id="a"></g></svg>', '<svg><script type=" module">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="&nbsp;">a( 1 )</script><g id="a"></g></svg>', '<svg><script type="\u00A0">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><style type="&#32;">a { color: red }</style><g id="a"></g></svg>', '<svg><style type=" ">a { color: red }</style><g id="a"></g></svg>']
+      ]) {
+        for (const decodeEntities of [false, true]) {
+          logs.length = 0;
+          assert.strictEqual(await minify(markup, { ...options, decodeEntities }), output ?? markup);
+          assert.ok(logs.some(message => message.includes('Skipping SVGO')));
+        }
+      }
+
+      // Other `svg` elements are still optimized, as are those with types SVGO leaves alone
+      logs.length = 0;
+      assert.strictEqual(
+        await minify('<svg><style type=" ">a{}</style></svg><svg><g id="a"></g></svg>', options),
+        '<svg><style type=" ">a{}</style></svg><svg/>'
+      );
+      assert.strictEqual(
+        await minify('<svg><style type="TEXT/CSS">a { color: red }</style><script type="text/javascript">a( 1 )</script><g id="a"></g></svg>', options),
+        '<svg><style type="TEXT/CSS">a{color:red}</style><script type="text/javascript">a( 1 )</script></svg>'
+      );
+      assert.strictEqual(logs.filter(message => message.includes('Skipping SVGO')).length, 1);
+
+      // A function of one’s own decides for itself
+      assert.strictEqual(await minify('<svg><script type=" ">a( 1 )</script></svg>', { minifySVG: () => '<svg/>' }), '<svg/>');
+    });
+
     test('Skips SVGO when the hook throws, or rejects without `continueOnMinifyError`', async () => {
       const canMinifySVG = () => { throw new Error('Hook failure'); };
       const logs = [];

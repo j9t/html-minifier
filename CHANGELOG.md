@@ -4,6 +4,17 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.5.3] - 2026-12-08
+
+### Fixed
+
+* Fixed `script` elements with a `type` of only whitespace being treated as JavaScript, when browsers take them as data blocks (thanks [@tonycoder-hub](https://github.com/tonycoder-hub))
+* Fixed `script` elements with a padded `module`, `importmap`, or `speculationrules` type (e.g., `type=" module "`) having the type trimmed, which made these data blocks run, and being minified by `minifyJS`
+* Fixed `style` elements with a padded or whitespace-only `type` (e.g., `type=" text/css "`) being treated as CSS, when browsers don’t apply them
+* Fixed `script` elements without a `type` being treated as JavaScript regardless of their `language`, when browsers take those with another language (e.g., `language="vbscript"`, or a padded `language=" javascript "`) as data blocks
+* Fixed `removeDefaultTypeAttributes` removing the `type` of scripts whose `language` would then make them data blocks (e.g., `<script type="text/javascript" language="vbscript">`)
+* Fixed `minifySVG` making such style sheets apply and such scripts run within `svg` elements, where SVGO trims `type` values, merges and minifies the style sheets
+
 ## [5.5.2] - 2026-12-03
 
 ### Fixed

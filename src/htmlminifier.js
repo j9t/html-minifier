@@ -63,6 +63,8 @@ import {
   isIgnoredComment,
   isExecutableScript,
   isStyleElement,
+  isStyleLinkTypeAttribute,
+  isScriptTypeChangedBySVGO,
   isMetaWithoutEffect,
   normalizeAttr,
   buildAttr,
@@ -2563,10 +2565,13 @@ async function minifyHTML(value, options, partialMarkup) {
   }
 
   // SVG subtree capture: When SVGO is active, record buffer positions for post-processing
-  /** @type {Array<{start: number, end: number}>} */
+  /** @type {Array<{start: number, end: number, keepsTypes: boolean}>} */
   const svgBlocks = [];
   let svgBufferStartIndex = -1;
   let svgDepth = 0;
+  // Whether the block holds a `style` or `script` type that only as written keeps
+  // the style sheet from applying or the script from running, which SVGO would change
+  let svgKeepsTypes = false;
   // HTML raw text in an SVG block, which XML cannot read as HTML does,
   // passes SVGO as a placeholder—a comment, as SVGO minifies `style` elements
   // wherever they are
@@ -2777,6 +2782,10 @@ async function minifyHTML(value, options, partialMarkup) {
           svgBufferStartIndex = buffer.length; // Record position before <svg> is pushed
         }
         svgDepth++;
+      }
+      if (svgDepth > 0 && !svgKeepsTypes && (lowerTag === 'style' || lowerTag === 'script')) {
+        const type = attrs.find(attr => attr.name.toLowerCase() === 'type');
+        svgKeepsTypes = type !== undefined && (lowerTag === 'style' ? !isStyleLinkTypeAttribute(type.value) : isScriptTypeChangedBySVGO(type.value));
       }
 
       const openTag = '<' + tagOut;
@@ -3114,8 +3123,9 @@ async function minifyHTML(value, options, partialMarkup) {
       if (lowerTag === 'svg' && options.minifySVG && svgDepth > 0) {
         svgDepth--;
         if (svgDepth === 0 && svgBufferStartIndex >= 0) {
-          svgBlocks.push({ start: svgBufferStartIndex, end: buffer.length });
+          svgBlocks.push({ start: svgBufferStartIndex, end: buffer.length, keepsTypes: svgKeepsTypes });
           svgBufferStartIndex = -1;
+          svgKeepsTypes = false;
         }
       }
     },
@@ -3249,7 +3259,7 @@ async function minifyHTML(value, options, partialMarkup) {
     const ignoreTokens = uidIgnore
       ? svgRawTexts.flatMap((text, index) => text.includes(uidIgnore) ? ['/*!' + uidSVGRawText + index + '*/'] : [])
       : [];
-    const optimized = await Promise.all(svgBlocks.map(({ start, end }) => {
+    const optimized = await Promise.all(svgBlocks.map(({ start, end, keepsTypes }) => {
       const source = buffer.slice(start, end).join('');
       // `htmlmin:ignore` placeholders are comments, which SVGO drops with what they stand for.
       // (Keeping them, or lifting the markup out and dropping it back in, wouldn’t be safe,
@@ -3263,6 +3273,11 @@ async function minifyHTML(value, options, partialMarkup) {
           const entry = buffer[i] ?? '';
           if (entry.includes(escaped)) bufferSet(i, entry.replaceAll(escaped, '<!--' + uidIgnore));
         }
+        return null;
+      }
+      // @@ Keep configured SVGO plugins running (e.g., `removeScripts`)?
+      if (keepsTypes && options.usesSVGO) {
+        options.log('Skipping SVGO for an `svg` element holding a `style` or `script` type that SVGO would change');
         return null;
       }
       return minifySVG(source);

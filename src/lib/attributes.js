@@ -381,12 +381,14 @@ function isAttributeRedundant(tag, attrName, attrValue, attrs, options) {
     return false;
   }
 
+  // As written, for a padded `language` makes a data block
+  if (tag === 'script' && attrName === 'language') {
+    return attrValue?.toLowerCase() === 'javascript';
+  }
+
   // Value needs to be checked, so normalize it
   attrValue = attrValue ? trimWhitespace(attrValue.toLowerCase()) : '';
 
-  if (tag === 'script' && attrName === 'language' && attrValue === 'javascript') {
-    return true;
-  }
   if (tag === 'script' && attrName === 'charset' && !attributesInclude(attrs, 'src')) {
     return true;
   }
@@ -397,12 +399,49 @@ function isAttributeRedundant(tag, attrName, attrValue, attrs, options) {
   return attrValue === generalDefault || attrValue === tagDefault;
 }
 
-// Types are matched as written, as browsers do:
-// With parameters, a JavaScript type makes a data block
+// Keywords like `module`, which browsers match as written, unlike MIME types
+const scriptTypeKeywords = new Set(['module', 'importmap', 'speculationrules']);
+
+function isPaddedScriptTypeKeyword(attrValue = '') {
+  const trimmed = trimWhitespace(attrValue);
+  return trimmed !== attrValue && scriptTypeKeywords.has(trimmed.toLowerCase());
+}
+
+// Whether trimming a `script` type would make a data block run
+function isScriptTypeKeptAsWritten(attrValue = '') {
+  return attrValue !== '' && (!trimWhitespace(attrValue) || isPaddedScriptTypeKeyword(attrValue));
+}
+
+// Types are matched as browsers do: With parameters, of only whitespace,
+// or as a padded keyword, a type makes a data block
 // https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element
 function isScriptTypeAttribute(attrValue = '') {
-  attrValue = trimWhitespace(attrValue).toLowerCase();
-  return attrValue === '' || executableScriptsMimetypes.has(attrValue);
+  return attrValue === '' || (executableScriptsMimetypes.has(trimWhitespace(attrValue).toLowerCase()) && !isPaddedScriptTypeKeyword(attrValue));
+}
+
+// Whether SVGO would make a `script` data block run: It reads character references,
+// and takes out whitespace that browsers match on, also other than ASCII whitespace
+function isScriptTypeChangedBySVGO(attrValue = '') {
+  if (isScriptTypeAttribute(attrValue)) {
+    return false;
+  }
+  if (attrValue.indexOf('&') !== -1) {
+    return true;
+  }
+  const compact = attrValue.replace(/\s+/g, '');
+  return compact !== attrValue && (isScriptTypeAttribute(compact) || scriptTypeKeywords.has(compact.toLowerCase()));
+}
+
+// Whether a script without a `type` runs, its `language` being matched as written, too
+function isScriptLanguageAttribute(attrValue = '') {
+  return attrValue === '' || executableScriptsMimetypes.has(`text/${attrValue.toLowerCase()}`);
+}
+
+/**
+ * @param {HTMLAttribute[]} attrs
+ */
+function hasExecutableScriptLanguage(attrs) {
+  return isScriptLanguageAttribute(attrs.find(attr => attr.name.toLowerCase() === 'language')?.value);
 }
 
 function keepScriptTypeAttribute(attrValue = '') {
@@ -427,12 +466,15 @@ function isExecutableScript(tag, attrs) {
       return isScriptTypeAttribute(attr.value);
     }
   }
-  return true;
+  return hasExecutableScriptLanguage(attrs);
 }
 
-function isStyleLinkTypeAttribute(attrValue = '') {
-  attrValue = trimWhitespace(attrValue).toLowerCase();
-  return attrValue === '' || attrValue === 'text/css';
+// A `style` type is matched as written, a `link` type trimmed
+function isStyleLinkTypeAttribute(attrValue = '', tag = 'style') {
+  if (tag === 'link') {
+    attrValue = trimWhitespace(attrValue);
+  }
+  return attrValue === '' || attrValue.toLowerCase() === 'text/css';
 }
 
 /**
@@ -858,10 +900,17 @@ function dedupeClassNames(value) {
 function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTMLSelf, markers = [], attrNameOut = attrName) {
   const isEventAttr = isEventAttribute(attrName, options, attrNameOut);
 
+  // Emptied, a `script` type of only whitespace would make the data block run,
+  // as would a padded keyword when trimmed
+  if (tag === 'script' && attrName === 'type' && isScriptTypeKeptAsWritten(attrValue)) {
+    return trimWhitespace(attrValue) ? attrValue : ' ';
+  }
+
   // Special spaces (no-break space, hair space, etc.) stay, for consistency
   // with `collapseWhitespace`; an `annotation-xml` encoding is matched as written,
-  // and with spaces taken out could make the element hold HTML
-  if (options.collapseAttributeWhitespace && !collapseAttributeWhitespaceExempt.has(attrName) && !(attrName === 'value' && valueWhitespaceExemptElements.has(tag)) && !(attrName.toLowerCase() === 'encoding' && tag.toLowerCase() === 'annotation-xml') && !isEventAttr) {
+  // and with spaces taken out could make the element hold HTML, as are a `style` type
+  // and a `script` language, which could make the style sheet apply and the script run
+  if (options.collapseAttributeWhitespace && !collapseAttributeWhitespaceExempt.has(attrName) && !(attrName === 'value' && valueWhitespaceExemptElements.has(tag)) && !(attrName.toLowerCase() === 'encoding' && tag.toLowerCase() === 'annotation-xml') && !(tag === 'style' && attrName === 'type') && !(tag === 'script' && attrName === 'language') && !isEventAttr) {
     attrValue = collapseAttributeValue(attrValue, markers);
   }
 
@@ -1186,8 +1235,8 @@ function normalizeAttrContinue(attrName, attrNameOut, attrValue, attr, attrs, ta
   if (((options.removeRedundantAttributes &&
        isAttributeRedundant(tag, attrName, attrValue ?? '', attrs, options)) ||
       (options.removeDefaultTypeAttributes && attrName === 'type' && (
-        ((tag === 'style' || tag === 'link') && isStyleLinkTypeAttribute(attrValue)) ||
-        (tag === 'script' && isClassicScriptType(attrValue))
+        ((tag === 'style' || tag === 'link') && isStyleLinkTypeAttribute(attrValue, tag)) ||
+        (tag === 'script' && isClassicScriptType(attrValue) && hasExecutableScriptLanguage(attrs))
       ))) && !isAttributeSelected(attrName, options)) {
     return;
   }
@@ -1374,6 +1423,8 @@ export {
   isIgnoredComment,
   isExecutableScript,
   isClassicScriptType,
+  isScriptLanguageAttribute,
+  isScriptTypeChangedBySVGO,
   isStyleElement,
   isStyleLinkTypeAttribute,
   isMetaWithoutEffect,
