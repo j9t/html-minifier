@@ -407,6 +407,11 @@ function isPaddedScriptTypeKeyword(attrValue = '') {
   return trimmed !== attrValue && scriptTypeKeywords.has(trimmed.toLowerCase());
 }
 
+// Whether trimming a `script` type would make a data block run
+function isScriptTypeKeptAsWritten(attrValue = '') {
+  return attrValue !== '' && (!trimWhitespace(attrValue) || isPaddedScriptTypeKeyword(attrValue));
+}
+
 // Types are matched as browsers do: With parameters, of only whitespace,
 // or as a padded keyword, a type makes a data block
 // https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element
@@ -884,13 +889,8 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
 
   // Emptied, a `script` type of only whitespace would make the data block run,
   // as would a padded keyword when trimmed
-  if (tag === 'script' && attrName === 'type') {
-    if (attrValue && !trimWhitespace(attrValue)) {
-      return ' ';
-    }
-    if (isPaddedScriptTypeKeyword(attrValue)) {
-      return attrValue;
-    }
+  if (tag === 'script' && attrName === 'type' && isScriptTypeKeptAsWritten(attrValue)) {
+    return trimWhitespace(attrValue) ? attrValue : ' ';
   }
 
   // Special spaces (no-break space, hair space, etc.) stay, for consistency
@@ -1411,6 +1411,7 @@ export {
   isExecutableScript,
   isClassicScriptType,
   isScriptLanguageAttribute,
+  isScriptTypeKeptAsWritten,
   isStyleElement,
   isStyleLinkTypeAttribute,
   isMetaWithoutEffect,

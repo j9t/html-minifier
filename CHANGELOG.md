@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed `style` elements with a padded or whitespace-only `type` (e.g., `type=" text/css "`) being treated as CSS, when browsers don’t apply them
 * Fixed `script` elements without a `type` being treated as JavaScript regardless of their `language`, when browsers take those with another language (e.g., `language="vbscript"`, or a padded `language=" javascript "`) as data blocks
 * Fixed `removeDefaultTypeAttributes` removing the `type` of scripts whose `language` would then make them data blocks (e.g., `<script type="text/javascript" language="vbscript">`)
+* Fixed `minifySVG` making such style sheets apply and such scripts run within `svg` elements, where SVGO trims `type` values, merges and minifies the style sheets
 
 ## [5.5.2] - 2026-12-03
 
