@@ -1860,6 +1860,23 @@ describe('SVG and MathML', () => {
         assert.ok(logs.some(message => message.includes('Skipping SVGO')));
       }
 
+      // SVGO reads character references, and takes out other whitespace than browsers do
+      for (const [markup, output] of [
+        ['<svg><script type="\u00A0">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="\u00A0module">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="mod\n\nule">a( 1 )</script><g id="a"></g></svg>', '<svg><script type="mod&#10;&#10;ule">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="&#32;">a( 1 )</script><g id="a"></g></svg>', '<svg><script type=" ">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="&#x20;module">a( 1 )</script><g id="a"></g></svg>', '<svg><script type=" module">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><script type="&nbsp;">a( 1 )</script><g id="a"></g></svg>', '<svg><script type="\u00A0">a( 1 )</script><g id="a"></g></svg>'],
+        ['<svg><style type="&#32;">a { color: red }</style><g id="a"></g></svg>', '<svg><style type=" ">a { color: red }</style><g id="a"></g></svg>']
+      ]) {
+        for (const decodeEntities of [false, true]) {
+          logs.length = 0;
+          assert.strictEqual(await minify(markup, { ...options, decodeEntities }), output ?? markup);
+          assert.ok(logs.some(message => message.includes('Skipping SVGO')));
+        }
+      }
+
       // Other `svg` elements are still optimized, as are those with types SVGO leaves alone
       logs.length = 0;
       assert.strictEqual(

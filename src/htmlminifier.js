@@ -64,7 +64,7 @@ import {
   isExecutableScript,
   isStyleElement,
   isStyleLinkTypeAttribute,
-  isScriptTypeKeptAsWritten,
+  isScriptTypeChangedBySVGO,
   isMetaWithoutEffect,
   normalizeAttr,
   buildAttr,
@@ -2570,7 +2570,7 @@ async function minifyHTML(value, options, partialMarkup) {
   let svgBufferStartIndex = -1;
   let svgDepth = 0;
   // Whether the block holds a `style` or `script` type that only as written keeps
-  // the style sheet from applying or the script from running, which SVGO would trim
+  // the style sheet from applying or the script from running, which SVGO would change
   let svgKeepsTypes = false;
   // HTML raw text in an SVG block, which XML cannot read as HTML does,
   // passes SVGO as a placeholder—a comment, as SVGO minifies `style` elements
@@ -2785,7 +2785,7 @@ async function minifyHTML(value, options, partialMarkup) {
       }
       if (svgDepth > 0 && !svgKeepsTypes && (lowerTag === 'style' || lowerTag === 'script')) {
         const type = attrs.find(attr => attr.name.toLowerCase() === 'type');
-        svgKeepsTypes = type !== undefined && (lowerTag === 'style' ? !isStyleLinkTypeAttribute(type.value) : isScriptTypeKeptAsWritten(type.value));
+        svgKeepsTypes = type !== undefined && (lowerTag === 'style' ? !isStyleLinkTypeAttribute(type.value) : isScriptTypeChangedBySVGO(type.value));
       }
 
       const openTag = '<' + tagOut;

@@ -419,6 +419,19 @@ function isScriptTypeAttribute(attrValue = '') {
   return attrValue === '' || (executableScriptsMimetypes.has(trimWhitespace(attrValue).toLowerCase()) && !isPaddedScriptTypeKeyword(attrValue));
 }
 
+// Whether SVGO would make a `script` data block run: It reads character references,
+// and takes out whitespace that browsers match on, also other than ASCII whitespace
+function isScriptTypeChangedBySVGO(attrValue = '') {
+  if (isScriptTypeAttribute(attrValue)) {
+    return false;
+  }
+  if (attrValue.indexOf('&') !== -1) {
+    return true;
+  }
+  const compact = attrValue.replace(/\s+/g, '');
+  return compact !== attrValue && (isScriptTypeAttribute(compact) || scriptTypeKeywords.has(compact.toLowerCase()));
+}
+
 // Whether a script without a `type` runs, its `language` being matched as written, too
 function isScriptLanguageAttribute(attrValue = '') {
   return attrValue === '' || executableScriptsMimetypes.has(`text/${attrValue.toLowerCase()}`);
@@ -1411,7 +1424,7 @@ export {
   isExecutableScript,
   isClassicScriptType,
   isScriptLanguageAttribute,
-  isScriptTypeKeptAsWritten,
+  isScriptTypeChangedBySVGO,
   isStyleElement,
   isStyleLinkTypeAttribute,
   isMetaWithoutEffect,
