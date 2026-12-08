@@ -523,6 +523,7 @@ const result = await minify(html, {
 **Important:**
 
 * SVG minification only applies within `<svg>` elements
+  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, or certain `style` and `script` types as described above); plugins you configured (e.g., `removeScripts`) then don’t run on them and can’t be relied on to sanitize all SVG
 * Case sensitivity and self-closing slashes are automatically preserved in SVG (regardless of global settings); where SVGO reads, names are written the way HTML reads them (e.g., `viewbox` as `viewBox`), and attributes without a value get an empty one (e.g., Vue’s `data-v-…` markers), which `collapseEmptyAttributes` removes again after SVGO
 * SVG that uses `xlink:` attributes without declaring the XLink namespace, which HTML needs not, gets the declaration for SVGO, which reads XML, and loses it again after
 * For maximum compression, use `minifySVG` together with `collapseWhitespace` and other options

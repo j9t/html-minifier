@@ -3275,6 +3275,7 @@ async function minifyHTML(value, options, partialMarkup) {
         }
         return null;
       }
+      // @@ Keep configured SVGO plugins running (e.g., `removeScripts`)?
       if (keepsTypes && options.usesSVGO) {
         options.log('Skipping SVGO for an `svg` element holding a `style` or `script` type that SVGO would change');
         return null;
