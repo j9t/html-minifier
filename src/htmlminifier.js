@@ -3275,7 +3275,7 @@ async function minifyHTML(value, options, partialMarkup) {
         }
         return null;
       }
-      if (keepsTypes) {
+      if (keepsTypes && options.usesSVGO) {
         options.log('Skipping SVGO for an `svg` element holding a `style` or `script` type that SVGO would change');
         return null;
       }

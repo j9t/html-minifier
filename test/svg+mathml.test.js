@@ -1888,6 +1888,9 @@ describe('SVG and MathML', () => {
         '<svg><style type="TEXT/CSS">a{color:red}</style><script type="text/javascript">a( 1 )</script></svg>'
       );
       assert.strictEqual(logs.filter(message => message.includes('Skipping SVGO')).length, 1);
+
+      // A function of one’s own decides for itself
+      assert.strictEqual(await minify('<svg><script type=" ">a( 1 )</script></svg>', { minifySVG: () => '<svg/>' }), '<svg/>');
     });
 
     test('Skips SVGO when the hook throws, or rejects without `continueOnMinifyError`', async () => {
