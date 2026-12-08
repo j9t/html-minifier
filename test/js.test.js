@@ -136,6 +136,9 @@ describe('JS', () => {
     input = '<script type="boo">function f(){  return 1  }</script>';
     assert.strictEqual(await minify(input, { minifyJS: true }), input);
 
+    input = '<script type=" ">function f(){  return 1  }</script>';
+    assert.strictEqual(await minify(input, { minifyJS: true }), input);
+
     input = '<script type="text/html"><!-- ko if: true -->\n\n\n<div></div>\n\n\n<!-- /ko --></script>';
     assert.strictEqual(await minify(input, { minifyJS: true }), input);
   });

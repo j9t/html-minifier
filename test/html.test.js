@@ -1811,6 +1811,17 @@ describe('HTML', () => {
     output = '<script>alert(1)</script>';
     assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true }), output);
 
+    // Only whitespace makes a data block, unlike an empty value
+    input = '<script type=" ">alert(1)</script>';
+    assert.strictEqual(await minify(input), input);
+    assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true }), input);
+    assert.strictEqual(await minify(input, { collapseAttributeWhitespace: true }), input);
+    assert.strictEqual(await minify(input, { customAttrCollapse: /type/ }), input);
+    assert.strictEqual(await minify(input, { preset: 'comprehensive' }), input);
+    assert.strictEqual(await minify('<script type="\t\n ">alert(1)</script>'), input);
+    input = '<script type=" ">a()</script><script>b()</script>';
+    assert.strictEqual(await minify(input, { mergeScripts: true }), input);
+
     // https://github.com/terser/html-minifier-terser/issues/132
     input = '<script type>alert(1)</script>';
     assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: false }), input);

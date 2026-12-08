@@ -398,11 +398,10 @@ function isAttributeRedundant(tag, attrName, attrValue, attrs, options) {
 }
 
 // Types are matched as written, as browsers do:
-// With parameters, a JavaScript type makes a data block
+// With parameters or of only whitespace, a type makes a data block
 // https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element
 function isScriptTypeAttribute(attrValue = '') {
-  attrValue = trimWhitespace(attrValue).toLowerCase();
-  return attrValue === '' || executableScriptsMimetypes.has(attrValue);
+  return attrValue === '' || executableScriptsMimetypes.has(trimWhitespace(attrValue).toLowerCase());
 }
 
 function keepScriptTypeAttribute(attrValue = '') {
@@ -857,6 +856,11 @@ function dedupeClassNames(value) {
  */
 function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTMLSelf, markers = [], attrNameOut = attrName) {
   const isEventAttr = isEventAttribute(attrName, options, attrNameOut);
+
+  // Emptied, a `script` type of only whitespace would make the data block run
+  if (tag === 'script' && attrName === 'type' && attrValue && !trimWhitespace(attrValue)) {
+    return ' ';
+  }
 
   // Special spaces (no-break space, hair space, etc.) stay, for consistency
   // with `collapseWhitespace`; an `annotation-xml` encoding is matched as written,
