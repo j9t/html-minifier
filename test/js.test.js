@@ -139,6 +139,28 @@ describe('JS', () => {
     input = '<script type=" ">function f(){  return 1  }</script>';
     assert.strictEqual(await minify(input, { minifyJS: true }), input);
 
+    // Without a `type`, the `language` decides
+    input = '<script language="JScript">function f(){  return 1  }</script>';
+    output = '<script language="JScript">function f(){return 1}</script>';
+    assert.strictEqual(await minify(input, { minifyJS: true }), output);
+
+    input = '<script language="">function f(){  return 1  }</script>';
+    output = '<script language="">function f(){return 1}</script>';
+    assert.strictEqual(await minify(input, { minifyJS: true }), output);
+
+    input = '<script type="text/javascript" language="vbscript">function f(){  return 1  }</script>';
+    output = '<script type="text/javascript" language="vbscript">function f(){return 1}</script>';
+    assert.strictEqual(await minify(input, { minifyJS: true }), output);
+
+    for (input of [
+      '<script language="vbscript">function f(){  return 1  }</script>',
+      '<script language=" javascript ">function f(){  return 1  }</script>',
+      '<script language=" ">function f(){  return 1  }</script>',
+      '<script type="boo" language="javascript">function f(){  return 1  }</script>'
+    ]) {
+      assert.strictEqual(await minify(input, { minifyJS: true }), input);
+    }
+
     input = '<script type="text/html"><!-- ko if: true -->\n\n\n<div></div>\n\n\n<!-- /ko --></script>';
     assert.strictEqual(await minify(input, { minifyJS: true }), input);
   });
@@ -430,6 +452,7 @@ describe('JS', () => {
         '<script type="text/javascript">var a = 1;</script>';
 
       assert.deepStrictEqual(codesOf(input), ['var a = 1;']);
+      assert.deepStrictEqual(codesOf('<script language="vbscript">a</script><script language=\'JavaScript\'>b</script><script type="" language=vbscript>c</script>'), ['b', 'c']);
     });
 
     test('Records a module as one', () => {

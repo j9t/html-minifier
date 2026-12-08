@@ -3,7 +3,7 @@
  */
 
 import { RE_WS_END, RE_WS_START } from './constants.js';
-import { isClassicScriptType, isStyleLinkTypeAttribute } from './attributes.js';
+import { isClassicScriptType, isScriptLanguageAttribute, isStyleLinkTypeAttribute } from './attributes.js';
 
 // Rules that only work at the start of a style sheet, and those that apply to the rest of it,
 // each also as any at-rule whose name holds an escape (a stray one in a string or comment
@@ -55,7 +55,7 @@ function getMergeKey(kind, attrs, resolve) {
   const values = readAttrs(attrs, resolve);
   if (!values || 'id' in values) return null;
   if (kind === 'script'
-    ? 'src' in values || !isClassicScriptType(values.type)
+    ? 'src' in values || !('type' in values ? isClassicScriptType(values.type) : isScriptLanguageAttribute(values.language))
     : 'type' in values && !isStyleLinkTypeAttribute(values.type)) {
     return null;
   }

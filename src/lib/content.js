@@ -163,6 +163,7 @@ const RE_SCRIPT_START = /<script\b/gi;
 // different element and leaves the body running, as it does for the parser
 const RE_SCRIPT_END = /<\/script(?=[\s/>])/gi;
 const RE_TYPE_ATTRIBUTE = /(?:^|\s)type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
+const RE_LANGUAGE_ATTRIBUTE = /(?:^|\s)language\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
 
 /**
  * Collects the bodies of executable inline scripts, in document order, so they can be
@@ -203,18 +204,22 @@ function extractScriptBodies(html) {
       continue;
     }
 
-    const typeMatch = RE_TYPE_ATTRIBUTE.exec(html.slice(startTag.index + '<script'.length, tagEnd));
+    const tagAttrs = html.slice(startTag.index + '<script'.length, tagEnd);
     /** @type {Array<{name: string, value: string}>} */
-    const attrs = typeMatch
-      ? [{ name: 'type', value: typeMatch[1] ?? typeMatch[2] ?? typeMatch[3] ?? '' }]
-      : [];
+    const attrs = [];
+    for (const [name, pattern] of /** @type {Array<[string, RegExp]>} */ ([['type', RE_TYPE_ATTRIBUTE], ['language', RE_LANGUAGE_ATTRIBUTE]])) {
+      const match = pattern.exec(tagAttrs);
+      if (match) {
+        attrs.push({ name, value: match[1] ?? match[2] ?? match[3] ?? '' });
+      }
+    }
     if (!isExecutableScript('script', attrs) || hasJsonScriptType(attrs)) {
       continue;
     }
 
     // Module and classic scripts minify differently, so identical bodies in the two
     // modes stay separate entries
-    const isModule = trimWhitespace((attrs[0]?.value ?? '')).toLowerCase() === 'module';
+    const isModule = attrs[0]?.name === 'type' && trimWhitespace(attrs[0].value).toLowerCase() === 'module';
     const key = (isModule ? 'm|' : '|') + code;
     if (!seen.has(key)) {
       seen.add(key);

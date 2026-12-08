@@ -1535,8 +1535,22 @@ describe('HTML', () => {
     input = '<script language="Javascript">x=2,y=4</script>';
     assert.strictEqual(await minify(input, { removeRedundantAttributes: true }), '<script>x=2,y=4</script>');
 
-    input = '<script LANGUAGE = "  javaScript  ">x=2,y=4</script>';
+    input = '<script LANGUAGE = "javaScript">x=2,y=4</script>';
     assert.strictEqual(await minify(input, { removeRedundantAttributes: true }), '<script>x=2,y=4</script>');
+  });
+
+  test('Keeps `language` attributes that make data blocks', async () => {
+    // Without a `type`, a `language` is matched as written, with `text/` in front
+    for (const input of [
+      '<script language=" javascript ">x=2,y=4</script>',
+      '<script language=" ">x=2,y=4</script>',
+      '<script language="vbscript">x=2,y=4</script>'
+    ]) {
+      assert.strictEqual(await minify(input, { removeRedundantAttributes: true }), input);
+      assert.strictEqual(await minify(input, { collapseAttributeWhitespace: true }), input);
+      assert.strictEqual(await minify(input + input, { mergeScripts: true }), input + input);
+    }
+    assert.strictEqual(await minify('<script language="jscript">a()</script><script language="jscript">b()</script>', { mergeScripts: true }), '<script language="jscript">a();b()</script>');
   });
 
   test('Removes redundant attributes: `<area shape="rect" …>`', async () => {
@@ -1822,6 +1836,34 @@ describe('HTML', () => {
     input = '<script type=" ">a()</script><script>b()</script>';
     assert.strictEqual(await minify(input, { mergeScripts: true }), input);
 
+    // Padded, keywords make data blocks, unlike MIME types
+    for (input of [
+      '<script type=" module ">alert(1)</script>',
+      '<script type=" importmap ">{}</script>',
+      '<script type=" speculationrules ">{}</script>'
+    ]) {
+      assert.strictEqual(await minify(input), input);
+      assert.strictEqual(await minify(input, { collapseAttributeWhitespace: true }), input);
+    }
+    input = '<script type=" module ">let  a = 1</script>';
+    assert.strictEqual(await minify(input, { minifyJS: true }), input);
+    assert.strictEqual(await minify('<script type=" text/javascript ">alert(1)</script>'), '<script type="text/javascript">alert(1)</script>');
+
+    // Without the `type`, the `language` would make a data block
+    for (input of [
+      '<script type="text/javascript" language="vbscript">alert(1)</script>',
+      '<script type="" language="javascript1.6">alert(1)</script>',
+      '<script type="text/javascript" language=" javascript ">alert(1)</script>'
+    ]) {
+      assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true }), input);
+    }
+    input = '<script type="text/javascript" language="JavaScript1.2">alert(1)</script>';
+    output = '<script language="JavaScript1.2">alert(1)</script>';
+    assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true }), output);
+    input = '<script type="text/javascript" language="">alert(1)</script>';
+    output = '<script language="">alert(1)</script>';
+    assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true }), output);
+
     // https://github.com/terser/html-minifier-terser/issues/132
     input = '<script type>alert(1)</script>';
     assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: false }), input);
@@ -1899,8 +1941,24 @@ describe('HTML', () => {
     output = '<style>.foo { color: red }</style>';
     assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true }), output);
 
-    input = '<STYLE TYPE = "  text/CSS ">body { font-size: 1.75em }</style>';
+    input = '<STYLE TYPE = "text/CSS">body { font-size: 1.75em }</style>';
     output = '<style>body { font-size: 1.75em }</style>';
+    assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true }), output);
+
+    // Padded or of only whitespace, the type keeps the style sheet from applying
+    for (input of [
+      '<style type=" text/css ">a { color: red }</style>',
+      '<style type=" ">a { color: red }</style>'
+    ]) {
+      assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true }), input);
+      assert.strictEqual(await minify(input, { collapseAttributeWhitespace: true }), input);
+      assert.strictEqual(await minify(input, { minifyCSS: true }), input);
+      assert.strictEqual(await minify(input + '<style>b{}</style>', { mergeStyles: true }), input + '<style>b{}</style>');
+    }
+
+    // Unlike on `link`, where it’s trimmed
+    input = '<link rel="stylesheet" type=" text/css " href="https://example.com"><link rel="stylesheet" type=" " href="https://example.com">';
+    output = '<link rel="stylesheet" href="https://example.com"><link rel="stylesheet" href="https://example.com">';
     assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true }), output);
 
     input = '<style type="text/plain">.foo { background: green }</style>';
