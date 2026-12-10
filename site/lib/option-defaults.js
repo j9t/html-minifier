@@ -131,9 +131,8 @@ const siteConfig = {
     label: 'Prevent attributes escaping'
   },
   processScripts: {
-    label: 'Process scripts',
-    inputType: 'text',
-    value: 'text/html'
+    label: 'Process scripts as HTML',
+    inputType: 'text'
   },
   quoteCharacter: {
     label: 'Quote character',
@@ -214,7 +213,7 @@ export const defaultOptions = siteOptionIds.map(id => {
     type: inputType,
     label: cfg.label,
     helpText: cfg.helpText || toHtml(def?.description),
-    ...(inputType === 'checkbox' ? { checked: cfg.checked || false } : { value: cfg.value ?? '' }),
+    ...(inputType === 'checkbox' ? { checked: cfg.checked || false } : { value: '' }),
     ...(cfg.unsafe && { unsafe: true }),
     ...(cfg.disabled && { disabled: true })
   };

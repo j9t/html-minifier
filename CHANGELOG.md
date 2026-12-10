@@ -4,6 +4,12 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+* Clarified that `processScripts` minifies the content of matching `script` elements as HTML, and corrected the web version’s pre-filling the option with `text/html`
+
 ## [5.5.3] - 2026-12-08
 
 ### Fixed

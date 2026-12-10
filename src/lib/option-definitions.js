@@ -157,7 +157,7 @@ const optionDefinitions = {
     type: 'boolean'
   },
   processScripts: {
-    description: 'Array of strings corresponding to types of `script` elements to process through minifier (e.g., `text/ng-template`, `text/x-handlebars-template`, etc.)',
+    description: 'Array of strings corresponding to types of `script` elements to minify as HTML (e.g., `text/ng-template`, `text/x-handlebars-template`, etc.)',
     type: 'jsonArray'
   },
   quoteCharacter: {
