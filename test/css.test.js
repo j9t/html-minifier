@@ -320,6 +320,29 @@ describe('CSS', () => {
     assert.strictEqual(perBatch.length, 4, 'Every document should hear about its own invalid rule');
   });
 
+  test('Leaves Angular’s server-rendered style sheets as they are', async () => {
+    const options = { minifyCSS: true, mergeStyles: true, mergeRemovingIDs: true };
+    let input;
+
+    // Angular reuses them only where their text matches its components’ styles exactly
+    for (input of [
+      '<style ng-app-id="ng">a { color: red }</style>',
+      '<style ng-app-id="ng">a{color:red}</style><style ng-app-id="ng">b{color:blue}</style>',
+      '<style ng-app-id="ng" id="a">a{color:red}</style><style ng-app-id="ng" id="b">b{color:blue}</style>'
+    ]) {
+      assert.strictEqual(await minify(input, options), input);
+    }
+    assert.strictEqual(await minify('<style NG-APP-ID="ng">a { color: red }</style>', options), '<style ng-app-id="ng">a { color: red }</style>');
+    input = '<style ng-app-id="ng">.a { color: red }</style><p>x</p>';
+    assert.strictEqual(await minify(input, { ...options, removeUnusedCSS: true }), input);
+    input = '<style ng-app-id="ng">a { color: red }</style>';
+    assert.strictEqual(await minify(input, { minifyCSS: () => 'x' }), input);
+
+    // Other style sheets are still minified, and merged
+    input = '<style>a { color: red }</style><style>b { color: blue }</style><style ng-app-id="ng">c { color: red }</style>';
+    assert.strictEqual(await minify(input, options), '<style>a{color:red}b{color:#00f}</style><style ng-app-id="ng">c { color: red }</style>');
+  });
+
   // Unused-CSS removal tests
   describe('Unused CSS removal', () => {
     const style = css => `<!doctype html><html><head><style>${css}</style></head><body>`;

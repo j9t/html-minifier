@@ -477,6 +477,17 @@ function isStyleLinkTypeAttribute(attrValue = '', tag = 'style') {
   return attrValue === '' || attrValue.toLowerCase() === 'text/css';
 }
 
+// @@ Check occasionally (next: end of 2027) if Angular still writes `ng-app-id` and needs support
+/**
+ * Whether a `style` element is one Angular rendered on the server, whose text has to stay
+ * as written: Angular reuses it only where the text matches a component’s styles exactly
+ *
+ * @param {Array<{name: string}>} attrs
+ */
+function isAngularServerStyle(attrs) {
+  return attrs.some(attr => attr.name.toLowerCase() === 'ng-app-id');
+}
+
 /**
  * @param {string} tag
  * @param {HTMLAttribute[]} attrs
@@ -1420,6 +1431,7 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
 
 export {
   // Validators
+  isAngularServerStyle,
   isIgnoredComment,
   isExecutableScript,
   isClassicScriptType,

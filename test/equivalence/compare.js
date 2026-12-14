@@ -343,6 +343,9 @@ function mergeAdjacent(/** @type {any[]} */ children, /** @type {any} */ options
       .filter((/** @type {any} */ attr) => !isRemovedAttribute(node, attr.name, attr.value, options, context))
       .map((/** @type {any} */ attr) => [attr.name, attr.value]));
     const type = trim(values.type ?? '').toLowerCase();
+    if (options.mergeRemovingIDs) delete values.id;
+    // Angular’s server-rendered style sheets stay as they are
+    if (kind === 'style' && 'ng-app-id' in values) return undefined;
     if ('id' in values || (kind === 'script' ? 'src' in values || !SCRIPT_TYPES_JS.has(type) || holdsHashbang(textOf(node)) : type && type !== 'text/css')) return undefined;
     delete values.type;
     const media = trim(values.media ?? '');
@@ -394,7 +397,8 @@ function mergeAdjacent(/** @type {any[]} */ children, /** @type {any} */ options
       const tail = tailOf(last);
       let target = last;
       if (!copies.has(last)) {
-        target = { ...last, childNodes: [...last.childNodes] };
+        // What merges loses its IDs
+        target = { ...last, attrs: last.attrs.filter((/** @type {any} */ attr) => attr.name !== 'id'), childNodes: [...last.childNodes] };
         copies.add(target);
         merged[merged.length - 1] = target;
       }

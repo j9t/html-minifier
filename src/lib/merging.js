@@ -3,7 +3,7 @@
  */
 
 import { RE_WS_END, RE_WS_START } from './constants.js';
-import { isClassicScriptType, isScriptLanguageAttribute, isStyleLinkTypeAttribute } from './attributes.js';
+import { isAngularServerStyle, isClassicScriptType, isScriptLanguageAttribute, isStyleLinkTypeAttribute } from './attributes.js';
 
 // Rules that only work at the start of a style sheet, and those that apply to the rest of it,
 // each also as any at-rule whose name holds an escape (a stray one in a string or comment
@@ -44,16 +44,23 @@ function readAttrs(attrs, resolve) {
  * What a `script` or `style` element’s attributes make of it, equal for elements that may be
  * merged: classic inline scripts and CSS style sheets whose attributes match, as tools that
  * rewrite the page in the browser or at the edge may read them (e.g., `data-cfasync`); `null`
- * for one that is to stay apart, as one with an `id`, which two elements can’t share
+ * for one that is to stay apart, as one with an `id`, which two elements can’t share—unless
+ * IDs are to be removed, and the `id` isn’t written by a custom fragment—or one Angular
+ * rendered on the server
  *
  * @param {'script' | 'style'} kind
  * @param {MergeAttribute[]} attrs
  * @param {(text: string) => string} resolve - Restores custom fragments
+ * @param {boolean} [removesIDs]
  * @returns {string | null}
  */
-function getMergeKey(kind, attrs, resolve) {
+function getMergeKey(kind, attrs, resolve, removesIDs) {
   const values = readAttrs(attrs, resolve);
-  if (!values || 'id' in values) return null;
+  if (!values || (kind === 'style' && isAngularServerStyle(attrs))) return null;
+  if ('id' in values) {
+    if (!removesIDs || attrs.some(attr => attr.name.toLowerCase() === 'id' && resolve(attr.value ?? '') !== (attr.value ?? ''))) return null;
+    delete values.id;
+  }
   if (kind === 'script'
     ? 'src' in values || !('type' in values ? isClassicScriptType(values.type) : isScriptLanguageAttribute(values.language))
     : 'type' in values && !isStyleLinkTypeAttribute(values.type)) {

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+* Fixed `minifyCSS`, `removeUnusedCSS`, and `mergeStyles` changing style sheets that Angular renders on the server (with `ng-app-id`), which Angular then no longer reused, adding its own copies instead and leaving the originals in place
+
+### Added
+
+* Added `mergeRemovingIDs` option to let `mergeScripts` and `mergeStyles` merge elements with an `id`, removing the IDs of the elements they merge (e.g., WordPress’s `*-inline-css` style sheets and `*-js-after` scripts); not part of a preset, as scripts may look these elements up by ID
+
 ### Changed
 
 * Clarified that `processScripts` minifies the content of matching `script` elements as HTML, and corrected the web version’s pre-filling the option with `text/html`

@@ -52,7 +52,9 @@ describe('Options', () => {
     test('Names only existing options in every entry', () => {
       for (const { option, requires } of optionDependencies) {
         assert.ok(Object.hasOwn(optionDefinitions, option) || optionKeysExtra.has(option), `\`${option}\` is not an option`);
-        assert.ok(Object.hasOwn(optionDefinitions, requires), `\`${requires}\`, needed by \`${option}\`, is not an option`);
+        for (const required of [requires].flat()) {
+          assert.ok(Object.hasOwn(optionDefinitions, required), `\`${required}\`, needed by \`${option}\`, is not an option`);
+        }
       }
     });
 
@@ -67,7 +69,9 @@ describe('Options', () => {
         'README rows should match the table, in the same order'
       );
       for (const [index, [, option, needs]] of documented.entries()) {
-        assert.ok(needs.includes(`\`${optionDependencies[index].requires}\``), `The README row for \`${option}\` should name what it needs`);
+        for (const required of [optionDependencies[index]?.requires ?? []].flat()) {
+          assert.ok(needs.includes(`\`${required}\``), `The README row for \`${option}\` should name what it needs`);
+        }
       }
     });
 
@@ -81,15 +85,21 @@ describe('Options', () => {
         ['inlineCustomElements', { inlineCustomElements: ['custom-element'] }, 'collapseWhitespace', '--collapse-whitespace'],
         ['noNewlinesBeforeTagClose', { noNewlinesBeforeTagClose: true }, 'maxLineLength', '--max-line-length'],
         ['removeEmptyElementsExcept', { removeEmptyElementsExcept: ['td'] }, 'removeEmptyElements', '--remove-empty-elements'],
-        ['customEventAttributes', { customEventAttributes: [/^ng-/] }, 'minifyJS', '--minify-js']
+        ['customEventAttributes', { customEventAttributes: [/^ng-/] }, 'minifyJS', '--minify-js'],
+        // Either of two options will do
+        ['mergeRemovingIDs', { mergeRemovingIDs: true }, ['mergeScripts', 'mergeStyles'], ['--merge-scripts', '--merge-styles']]
       ];
 
       for (const [option, options, requires, flag] of cases) {
         const warnings = await warningsFor('<p>x</p>', options);
         assert.strictEqual(warnings.length, 1, `\`${option}\` alone should warn`);
         assert.ok(warnings[0].includes(`\`${option}\``), `The warning should name \`${option}\``);
-        assert.ok(warnings[0].includes(`\`${requires}\``), `The warning should name \`${requires}\``);
-        assert.ok(warnings[0].includes(flag), `The warning should name the flag a CLI user would reach for (${flag})`);
+        for (const required of [requires].flat()) {
+          assert.ok(warnings[0].includes(`\`${required}\``), `The warning should name \`${required}\``);
+        }
+        for (const name of [flag].flat()) {
+          assert.ok(warnings[0].includes(name), `The warning should name the flag a CLI user would reach for (${name})`);
+        }
 
         // Batch runs would otherwise flood STDERR with the same line
         assert.deepStrictEqual(await warningsFor('<p>x</p>', options), [], `\`${option}\` should warn once per process`);
@@ -106,7 +116,9 @@ describe('Options', () => {
         { inlineCustomElements: ['custom-element'], collapseWhitespace: true },
         { noNewlinesBeforeTagClose: true, maxLineLength: 20 },
         { removeEmptyElementsExcept: ['td'], removeEmptyElements: true },
-        { customEventAttributes: [/^ng-/], minifyJS: true }
+        { customEventAttributes: [/^ng-/], minifyJS: true },
+        { mergeRemovingIDs: true, mergeScripts: true },
+        { mergeRemovingIDs: true, mergeStyles: true }
       ];
 
       for (const options of cases) {

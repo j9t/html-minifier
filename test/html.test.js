@@ -4760,6 +4760,49 @@ describe('HTML', () => {
     assert.strictEqual(getPreset('comprehensive')?.mergeStyles, true);
   });
 
+  test('Merges `style` and `script` elements with an `id`, removing it, under `mergeRemovingIDs`', async () => {
+    const options = { mergeScripts: true, mergeStyles: true, mergeRemovingIDs: true };
+    let input;
+
+    input = '<style id="a-inline-css">a{}</style>\n<style id="b-inline-css">b{}</style>';
+    assert.strictEqual(await minify(input, options), '<style>a{}b{}</style>');
+    input = '<style>a{}</style><style id="b">b{}</style><style id="c">c{}</style>';
+    assert.strictEqual(await minify(input, options), '<style>a{}b{}c{}</style>');
+    input = '<script id="a-js-extra">var a=1</script><script id="a-js-after">b()</script>';
+    assert.strictEqual(await minify(input, options), '<script>var a=1;b()</script>');
+    input = '<style ID="a">a{color:red}</style><style id="b">a{color:blue}</style>';
+    assert.strictEqual(await minify(input, { ...options, minifyCSS: true }), '<style>a{color:#00f}</style>');
+
+    // Other attributes still have to match, and stay
+    input = '<style id="a" media="print">a{}</style><style media="print" id="b">b{}</style>';
+    assert.strictEqual(await minify(input, options), '<style media="print">a{}b{}</style>');
+    assert.strictEqual(await minify(input, { ...options, removeAttributeQuotes: true }), '<style media=print>a{}b{}</style>');
+    input = '<style media="print" id="a">a{}</style><style media="print">b{}</style>';
+    assert.strictEqual(await minify(input, { ...options, removeAttributeQuotes: true }), '<style media=print>a{}b{}</style>');
+    input = '<style id="a" media="print">a{}</style><style media="print">b{}</style>';
+    assert.strictEqual(await minify(input, { ...options, maxLineLength: 1 }), '<style\nmedia="print"\n>a{}b{}</style>');
+
+    // Elements that stay apart keep their IDs
+    for (input of [
+      '<style id="a">a{}</style><p>x</p><style id="b">b{}</style>',
+      '<style id="a" media="print">a{}</style><style id="b">b{}</style>',
+      '<script id="a" src="a.js"></script><script id="b">b()</script>',
+      '<style id="a">a{}</style><style id="b">@import "b.css";</style>',
+      // An `id` a custom fragment writes may be what the template is for
+      '<style id="<?= $a ?>">a{}</style><style>b{}</style>',
+      '<style>a{}</style><style id="b<?= $b ?>">b{}</style>'
+    ]) {
+      assert.strictEqual(await minify(input, options), input);
+    }
+
+    // Only with `mergeStyles` or `mergeScripts`, and disabled by default
+    input = '<style id="a">a{}</style><style id="b">b{}</style><script id="c">c()</script><script id="d">d()</script>';
+    assert.strictEqual(await minify(input, { mergeRemovingIDs: true }), input);
+    assert.strictEqual(await minify(input, { mergeScripts: true, mergeStyles: true }), input);
+    assert.strictEqual(await minify(input, { mergeStyles: true, mergeRemovingIDs: true }), '<style>a{}b{}</style><script id="c">c()</script><script id="d">d()</script>');
+    assert.strictEqual(getPreset('comprehensive')?.mergeRemovingIDs, undefined);
+  });
+
   test('Minifies `style` elements with custom fragments', async () => {
     let input;
 

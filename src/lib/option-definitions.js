@@ -112,6 +112,10 @@ const optionDefinitions = {
     description: 'Specify a maximum line length; output will be split by newlines in tags only (between attributes or before a tag’s `>`), where they can’t change the page, so lines may run longer',
     type: 'int'
   },
+  mergeRemovingIDs: {
+    description: 'Also merge `style` and `script` elements with an `id`, removing the IDs of merged elements (unsafe where scripts look these elements up by ID)—use with `--merge-styles` and `--merge-scripts`',
+    type: 'boolean'
+  },
   mergeScripts: {
     description: 'Merge consecutive `script` elements into one',
     type: 'boolean'

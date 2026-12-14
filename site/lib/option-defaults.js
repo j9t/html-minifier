@@ -85,6 +85,10 @@ const siteConfig = {
     label: 'Max line length',
     inputType: 'number'
   },
+  mergeRemovingIDs: {
+    label: 'Also merge <code>style</code> and <code>script</code> elements with an <code>id</code>, removing the IDs of merged elements',
+    unsafe: true
+  },
   mergeScripts: {
     label: 'Merge scripts',
     checked: true

@@ -177,6 +177,10 @@
       "type": "integer",
       "minimum": 0
     },
+    "mergeRemovingIDs": {
+      "description": "Also merge `style` and `script` elements with an `id`, removing the IDs of merged elements (unsafe where scripts look these elements up by ID)—use with `--merge-styles` and `--merge-scripts`",
+      "type": "boolean"
+    },
     "mergeScripts": {
       "description": "Merge consecutive `script` elements into one",
       "type": "boolean"

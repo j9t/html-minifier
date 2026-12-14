@@ -21,6 +21,7 @@ export const OPTIONS_STRUCTURAL = {
   decodeEntities: true,
   keepClosingSlash: true,
   maxLineLength: 40,
+  mergeRemovingIDs: true,
   mergeScripts: true,
   mergeStyles: true,
   minifyURLs: 'https://example.org/dir/page.html',

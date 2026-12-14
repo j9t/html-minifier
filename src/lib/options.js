@@ -165,13 +165,14 @@ const replacedByOwnFunction = (/** @type {string} */ key) =>
 
 /**
  * Options that do nothing on their own, and the option each one needs to take effect
+ * (or the options, any of which will do)
  *
  * Cache sizes are deliberately absent: They never change output, so they are
  * configuration for a subsystem rather than a transform that silently fails.
  *
  * @typedef {object} OptionDependency
  * @property {string} option
- * @property {string} requires
+ * @property {string | string[]} requires
  * @property {(input: Record<string, any>) => string | false} [unusable] Clause saying why the prerequisite does not count even though it is set
  * @property {boolean} [clear] Whether to null the option out, where leaving it set would cost work downstream
  *
@@ -186,6 +187,7 @@ const optionDependencies = [
   { option: 'conservativeCollapse', requires: 'collapseWhitespace' },
   { option: 'customEventAttributes', requires: 'minifyJS' },
   { option: 'inlineCustomElements', requires: 'collapseWhitespace' },
+  { option: 'mergeRemovingIDs', requires: ['mergeScripts', 'mergeStyles'] },
   { option: 'noNewlinesBeforeTagClose', requires: 'maxLineLength' },
   { option: 'preserveLineBreaks', requires: 'collapseWhitespace' },
   { option: 'removeEmptyElementsExcept', requires: 'removeEmptyElements' },
@@ -839,8 +841,9 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
   for (const { option, requires, unusable, clear } of optionDependencies) {
     if (!isRequested(requestedOptions[option])) continue;
     const aside = unusable && unusable(requestedOptions);
-    if (!aside && isRequested(settledOptions[requires])) continue;
-    const message = `HTML Minifier: Ignoring \`${option}\`—use with \`${requires}\` (\`--${paramCase(requires)}\`)${aside ? `, ${aside}` : ''}`;
+    const required = [requires].flat();
+    if (!aside && required.some(name => isRequested(settledOptions[name]))) continue;
+    const message = `HTML Minifier: Ignoring \`${option}\`—use with ${required.map(name => `\`${name}\` (\`--${paramCase(name)}\`)`).join(' or ')}${aside ? `, ${aside}` : ''}`;
     if (!dependenciesWarned.has(message)) {
       dependenciesWarned.add(message);
       warn(message);

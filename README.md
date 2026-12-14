@@ -166,8 +166,9 @@ Options can be used in config files (camelCase) or via CLI flags (kebab-case wit
 | `keepClosingSlash`<br>`--keep-closing-slash` | Keep the trailing slash on void elements and other start tags that carry one, and read it as closing the element | `false` |
 | `maxInputLength`<br>`--max-input-length` | Maximum input length to prevent ReDoS attacks (disabled by default) | `undefined` |
 | `maxLineLength`<br>`--max-line-length` | Specify a maximum line length; output will be split by newlines in tags only (between attributes or before a tag’s `>`), where they can’t change the page, so lines may run longer | `undefined` |
-| `mergeScripts`<br>`--merge-scripts` | Merge consecutive `script` elements into one (only merges classic scripts whose attributes match, and none with an `id`) | `false` |
-| `mergeStyles`<br>`--merge-styles` | Merge consecutive `style` elements into one (only merges style sheets whose attributes match, and none with an `id`) | `false` |
+| `mergeRemovingIDs`<br>`--merge-removing-ids` | Also merge `style` and `script` elements with an `id`, removing the IDs of merged elements (unsafe where scripts look these elements up by ID)—use with `mergeStyles` and `mergeScripts` | `false` |
+| `mergeScripts`<br>`--merge-scripts` | Merge consecutive `script` elements into one (only merges classic scripts whose attributes match, and none with an `id` unless `mergeRemovingIDs` is set) | `false` |
+| `mergeStyles`<br>`--merge-styles` | Merge consecutive `style` elements into one (only merges style sheets whose attributes match, and none with an `id` unless `mergeRemovingIDs` is set) | `false` |
 | `minifyCSS`<br>`--minify-css` | [Minify CSS](#css-minification) in `style` elements and attributes (uses [Lightning CSS](https://lightningcss.dev/)) | `false` (could be `true`, `Object`, `Function(text, type)`) |
 | `minifyJS`<br>`--minify-js` | [Minify JavaScript](#javascript-minification) in `script` elements and event attributes (uses [Terser](https://terser.org/) or [SWC](https://swc.rs/)) | `false` (could be `true`, `Object`, `Function(text, inline)`) |
 | `minifyJSON`<br>`--minify-json` | [Minify JSON](#json-minification) in `script` elements (e.g., `application/ld+json`, `importmap`, etc.) by removing whitespace | `false` |
@@ -227,6 +228,7 @@ HTML Minifier: Ignoring `conservativeCollapse`—use with `collapseWhitespace` (
 | `conservativeCollapse` | `collapseWhitespace` |
 | `customEventAttributes` | `minifyJS` |
 | `inlineCustomElements` | `collapseWhitespace` |
+| `mergeRemovingIDs` | `mergeScripts` or `mergeStyles` |
 | `noNewlinesBeforeTagClose` | `maxLineLength` |
 | `preserveLineBreaks` | `collapseWhitespace` |
 | `removeEmptyElementsExcept` | `removeEmptyElements` |
@@ -356,6 +358,8 @@ const result = await minify(html, {
   canMinifyCSS: text => !text.includes('/* keep */')
 });
 ```
+
+Note: Style sheets that Angular renders on the server (`style` elements with an `ng-app-id` attribute) are left as they are—neither minified nor merged—because Angular reuses them only where their text exactly matches its components’ styles.
 
 ### Unused CSS Removal
 
