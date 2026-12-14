@@ -9397,6 +9397,9 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<script>a()</script><script>-->b\nc()</script>', options), '<script>a();\n-->b\nc()</script>');
     assert.strictEqual(await minify('<script>a();</script><script>-->b\nc()</script>', options), '<script>a();\n-->b\nc()</script>');
     assert.strictEqual(await minify('<script>a="<!--"</script><script>-->b\nc()</script>', options), '<script>a="<!--"\n;\n-->b\nc()</script>');
+    // After block comments, too
+    assert.strictEqual(await minify('<script>a()</script><script>/* x */ /* y */ -->b\nc()</script>', options), '<script>a();\n/* x */ /* y */ -->b\nc()</script>');
+    assert.strictEqual(await minify('<script>a()</script><script>/* x */b()</script>', options), '<script>a();/* x */b()</script>');
   });
 
   test('Doesn’t merge scripts where `<!--` in one would make `<script` in the next keep the element open', async () => {

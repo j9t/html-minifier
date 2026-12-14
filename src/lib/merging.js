@@ -170,10 +170,28 @@ function canScriptFollow(holdsCommentStart, first, next) {
 }
 
 /**
+ * Whether script code starts with `-->`, after block comments if any, a comment
+ * only at the start of a line (or of a script)
+ *
+ * @param {string} code
+ * @returns {boolean}
+ */
+function startsWithCloseComment(code) {
+  let i = 0;
+  while (code.startsWith('/*', i)) {
+    const end = code.indexOf('*/', i + 2);
+    if (end === -1) return false;
+    i = end + 2;
+    while (RE_JS_SPACE.test(code.charAt(i))) i++;
+  }
+  return code.startsWith('-->', i);
+}
+
+/**
  * Scripts joined as one, with a semicolon: after a newline where the last line may end in a
  * comment (`//`, `<!--`, or `-->`, all of which browsers read as running to the end of the
- * line), and before one where the next starts with `-->`, a comment only there. A custom
- * fragment at either end may write any of these.
+ * line), and before one where the next starts with `-->`. A custom fragment at either end
+ * may write any of these.
  *
  * @param {string[]} parts
  * @param {string[]} markers - Custom fragment placeholder markers
@@ -191,7 +209,7 @@ function joinScripts(parts, markers) {
       // What JavaScript reads as a comment running to the end of the line
       const endsWithComment = lastLine.includes('//') || lastLine.includes('<!--') || lastLine.includes('-->') ||
         markers.some(marker => codePrev.endsWith(marker));
-      const startsWithComment = code.startsWith('-->') || markers.some(marker => code.startsWith(marker));
+      const startsWithComment = startsWithCloseComment(code) || markers.some(marker => code.startsWith(marker));
       pieces.push((endsWithComment ? '\n;' : (codePrev.endsWith(';') ? '' : ';')) + (startsWithComment ? '\n' : ''));
     }
     pieces.push(code);
