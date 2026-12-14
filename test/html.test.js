@@ -4576,10 +4576,19 @@ describe('HTML', () => {
       '<script>a=1</script><script>"use strict";b=1</script>',
       '<script>a=1</script><script>// x\n/* y */\n"a"\n\'use strict\';b=1</script>',
       // Where it can’t be told without parsing whether the statement goes on
-      '<script>"use strict";a=1</script><script>"use strict"\nb=1</script>'
+      '<script>"use strict";a=1</script><script>"use strict"\nb=1</script>',
+      // `-->` is a comment at the start of a line, or of the script
+      '<script>a=1</script><script>"a"\n--> x\n"use strict";b=1</script>',
+      '<script>"a"\n--> x\n"use strict";a=1</script><script>b=1</script>',
+      '<script>-->\n"use strict";a=1</script><script>b=1</script>',
+      '<script>a=1</script><script>-->\n"use strict";b=1</script>',
+      // Elsewhere, it may not be
+      '<script>"use strict";a=1</script><script>"use strict" --> x\nb=1</script>'
     ]) {
       assert.strictEqual(await minify(input, { mergeScripts: true }), input);
     }
+    input = '<script>"use strict";a=1</script><script>"a"\n--> x\n"use strict";b=1</script>';
+    assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>"use strict";a=1;"a"\n--> x\n"use strict";b=1</script>');
     // Strings that aren’t directives don’t count
     for (const code of ['"use strict".length;b=1', '"a";;"use strict";b=1', '"a" + "use strict";b=1']) {
       input = `<script>a=1</script><script>${code}</script>`;
@@ -4591,7 +4600,7 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>"use strict";a=1;\'use strict\';b=1</script>');
     input = '<script>(function(){"use strict"})()</script><script>a="use strict"</script>';
     assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>(function(){"use strict"})();a="use strict"</script>');
-    input = '<script> "use strict";a=1</script><script>b=1</script>';
+    input = '<script>\u00a0"use strict";a=1</script><script>b=1</script>';
     assert.strictEqual(await minify(input, { mergeScripts: true }), input);
     // In linear time, where comments may be read as many shorter ones
     const comments = '//'.repeat(1e4) + '<!--'.repeat(1e4);

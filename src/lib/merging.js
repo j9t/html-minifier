@@ -99,11 +99,11 @@ function holdsHashbang(code) {
  */
 function isStrictScript(code) {
   const length = code.length;
-  const isLineEnd = (/** @type {string} */ char) => char === '\n' || char === '\r' || char === ' ' || char === ' ';
+  const isLineEnd = (/** @type {string} */ char) => char === '\n' || char === '\r' || char === '\u2028' || char === '\u2029';
   let i = 0;
   // Skips whitespace and comments, saying whether a line ends on the way
-  // (`null` for a comment that doesn’t end)
-  const skip = () => {
+  // (`null` for a comment that doesn’t end, or `-->` where it may not be one)
+  const skip = (/** @type {boolean} */ isStart) => {
     let crossesLine = false;
     while (i < length) {
       const char = code.charAt(i);
@@ -112,7 +112,9 @@ function isStrictScript(code) {
         i++;
       } else if (RE_JS_SPACE.test(char)) {
         i++;
-      } else if (code.startsWith('//', i) || code.startsWith('<!--', i)) {
+      } else if (code.startsWith('//', i) || code.startsWith('<!--', i) || code.startsWith('-->', i)) {
+        // `-->` is a comment only at the start of a line, or of the script
+        if (code.charAt(i) === '-' && !crossesLine && !isStart) return null;
         while (i < length && !isLineEnd(code.charAt(i))) i++;
       } else if (code.startsWith('/*', i)) {
         const end = code.indexOf('*/', i + 2);
@@ -126,7 +128,7 @@ function isStrictScript(code) {
     return crossesLine;
   };
   for (;;) {
-    if (skip() === null) return null;
+    if (skip(i === 0) === null) return null;
     const quote = code.charAt(i);
     if (quote !== '"' && quote !== "'") return false;
     let j = i + 1;
@@ -136,7 +138,7 @@ function isStrictScript(code) {
     if (code.charAt(j) !== quote) return null;
     const isUseStrict = code.slice(i + 1, j) === 'use strict';
     i = j + 1;
-    const crossesLine = skip();
+    const crossesLine = skip(false);
     if (crossesLine === null) return null;
     // A directive is the string alone, ended by a semicolon, the end, or a line break
     if (i >= length) return isUseStrict;
