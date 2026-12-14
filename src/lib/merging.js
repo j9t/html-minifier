@@ -14,6 +14,9 @@ const RE_NAMESPACE_RULE = /@namespace|@[\w-]*\\/i;
 // After `<!--`, `<script` opens a state `</script>` doesn’t end
 const RE_SCRIPT_START_TEXT = /<script[\t\n\f\r />]/i;
 const RE_SCRIPT_HASHBANG = /^\s*#!/;
+// A `"use strict"` directive at a script’s start (or a string
+// like it where it no longer is one, which merely keeps scripts apart)
+const RE_SCRIPT_STRICT = /^(?:\s|\/\/.*|\/\*[\s\S]*?\*\/|<!--.*|;|(["'])(?:(?!\1)[^\\\n\r]|\\[\s\S])*\1)*?(["'])use strict\2/;
 
 /** @typedef {{name: string, value?: string, customAssign?: string, customOpen?: string, customClose?: string}} MergeAttribute */
 
@@ -89,15 +92,17 @@ function holdsHashbang(code) {
 }
 
 /**
- * Whether a script may follow merged script code, which, holding `<!--`, would not end at
- * `</script>` after one holding `<script`
+ * Whether a script may follow merged script code: Both have to be strict or not, as the first
+ * script’s `"use strict"` would apply to what follows, and what follows would lose its own, and
+ * merged code holding `<!--` would not end at `</script>` after one holding `<script`
  *
  * @param {boolean} holdsCommentStart - Whether the merged script holds `<!--` so far
+ * @param {string} first - The merged script’s first code
  * @param {string} next
  * @returns {boolean}
  */
-function canScriptFollow(holdsCommentStart, next) {
-  return !holdsCommentStart || !RE_SCRIPT_START_TEXT.test(next);
+function canScriptFollow(holdsCommentStart, first, next) {
+  return (!holdsCommentStart || !RE_SCRIPT_START_TEXT.test(next)) && RE_SCRIPT_STRICT.test(first) === RE_SCRIPT_STRICT.test(next);
 }
 
 /**

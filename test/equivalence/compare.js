@@ -361,7 +361,7 @@ function mergeAdjacent(/** @type {any[]} */ children, /** @type {any} */ options
   const tailOf = (/** @type {any} */ node) => tails.get(node) ?? (node.tagName === 'style' ? canonicalCSS(textOf(node)) : textOf(node));
   const canJoin = (/** @type {any} */ last, /** @type {any} */ next) => next.tagName === 'style'
     ? canStyleSheetsJoin(tailOf(last), canonicalCSS(textOf(next)))
-    : canScriptFollow(tailOf(last).includes('<!--'), textOf(next));
+    : canScriptFollow(tailOf(last).includes('<!--'), textOf(last), textOf(next));
   /** @type {any[]} */
   const merged = [];
   /** @type {Set<any>} */

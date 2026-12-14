@@ -337,6 +337,8 @@ describe('CSS', () => {
     assert.strictEqual(await minify(input, { ...options, removeUnusedCSS: true }), input);
     input = '<style ng-app-id="ng">a { color: red }</style>';
     assert.strictEqual(await minify(input, { minifyCSS: () => 'x' }), input);
+    input = '<style ng-app-id="ng">\n  a { color: red }\n</style>';
+    assert.strictEqual(await minify(input, { ...options, collapseWhitespace: true }), input);
 
     // Other style sheets are still minified, and merged
     input = '<style>a { color: red }</style><style>b { color: blue }</style><style ng-app-id="ng">c { color: red }</style>';

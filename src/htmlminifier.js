@@ -1572,7 +1572,7 @@ async function minifyHTML(value, options, partialMarkup) {
       const isUsable = record.key !== null && RE_START_TAG.test(buffer[record.start] ?? '') && RE_END_TAG.test(buffer[record.end] ?? '') &&
         (isStyle || !holdsHashbang(content)) && keepsStartTag(record);
       if (run && isUsable && recordPrev && followsAlike(recordPrev, record) &&
-          (isStyle ? canStyleSheetsJoin(tail, content) : canScriptFollow(holdsCommentStart, content))) {
+          (isStyle ? canStyleSheetsJoin(tail, content) : canScriptFollow(holdsCommentStart, run.parts[0] ?? '', content))) {
         run.records.push(record);
         run.parts.push(content);
       } else {
@@ -2807,7 +2807,8 @@ async function minifyHTML(value, options, partialMarkup) {
       }
       if (!unary) {
         const tagLower = lowerTag || tag;
-        if (!canTrimWhitespace(tagLower, tagOut, attrs) || stackNoTrimWhitespace.length) {
+        // Angular’s server-rendered style sheets stay as written, edges included
+        if (!canTrimWhitespace(tagLower, tagOut, attrs) || (tagLower === 'style' && isAngularServerStyle(attrs)) || stackNoTrimWhitespace.length) {
           stackNoTrimWhitespace.push(tag);
           if (tagLower === 'pre') preDepth++;
         }

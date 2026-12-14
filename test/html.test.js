@@ -4569,6 +4569,20 @@ describe('HTML', () => {
       assert.strictEqual(await minify(input, { mergeScripts: true }), input);
     }
 
+    // A `"use strict"` directive would apply to scripts that follow,
+    // and stop working in one that follows another
+    for (input of [
+      '<script>"use strict";a=1</script><script>b=1</script>',
+      '<script>a=1</script><script>"use strict";b=1</script>',
+      '<script>a=1</script><script>// x\n/* y */\n"a";\'use strict\'\nb=1</script>'
+    ]) {
+      assert.strictEqual(await minify(input, { mergeScripts: true }), input);
+    }
+    input = '<script>"use strict";a=1</script><script>\'use strict\';b=1</script>';
+    assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>"use strict";a=1;\'use strict\';b=1</script>');
+    input = '<script>(function(){"use strict"})()</script><script>a="use strict"</script>';
+    assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>(function(){"use strict"})();a="use strict"</script>');
+
     // Text that only looks like scripts, and ignored markup, stay as they are
     for (input of [
       '<textarea><script>a()</script><script>b()</script></textarea>',
