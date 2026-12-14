@@ -4582,6 +4582,12 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>"use strict";a=1;\'use strict\';b=1</script>');
     input = '<script>(function(){"use strict"})()</script><script>a="use strict"</script>';
     assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>(function(){"use strict"})();a="use strict"</script>');
+    input = '<script> "use strict";a=1</script><script>b=1</script>';
+    assert.strictEqual(await minify(input, { mergeScripts: true }), input);
+    // In linear time, where comments may be read as many shorter ones
+    const comments = '//'.repeat(1e4) + '<!--'.repeat(1e4);
+    input = `<script>a=1</script><script>${comments}\nb=1</script>`;
+    assert.strictEqual(await minify(input, { mergeScripts: true }), `<script>a=1;${comments}\nb=1</script>`);
 
     // Text that only looks like scripts, and ignored markup, stay as they are
     for (input of [

@@ -14,9 +14,8 @@ const RE_NAMESPACE_RULE = /@namespace|@[\w-]*\\/i;
 // After `<!--`, `<script` opens a state `</script>` doesn’t end
 const RE_SCRIPT_START_TEXT = /<script[\t\n\f\r />]/i;
 const RE_SCRIPT_HASHBANG = /^\s*#!/;
-// A `"use strict"` directive at a script’s start (or a string
-// like it where it no longer is one, which merely keeps scripts apart)
-const RE_SCRIPT_STRICT = /^(?:\s|\/\/.*|\/\*[\s\S]*?\*\/|<!--.*|;|(["'])(?:(?!\1)[^\\\n\r]|\\[\s\S])*\1)*?(["'])use strict\2/;
+// What JavaScript reads as whitespace, line breaks included
+const RE_JS_SPACE = /\s/;
 
 /** @typedef {{name: string, value?: string, customAssign?: string, customOpen?: string, customClose?: string}} MergeAttribute */
 
@@ -92,6 +91,42 @@ function holdsHashbang(code) {
 }
 
 /**
+ * Whether a script starts with a `"use strict"` directive, or, which merely keeps scripts apart,
+ * a string like it where it no longer is one (`"a";;"use strict"`)
+ *
+ * @param {string} code
+ * @returns {boolean}
+ */
+function isStrictScript(code) {
+  const length = code.length;
+  const isLineEnd = (/** @type {string | undefined} */ char) => char === '\n' || char === '\r' || char === '\u2028' || char === '\u2029';
+  let i = 0;
+  while (i < length) {
+    const char = code.charAt(i);
+    if (char === ';' || RE_JS_SPACE.test(char)) {
+      i++;
+    } else if (code.startsWith('//', i) || code.startsWith('<!--', i)) {
+      while (i < length && !isLineEnd(code[i])) i++;
+    } else if (code.startsWith('/*', i)) {
+      const end = code.indexOf('*/', i + 2);
+      if (end === -1) return false;
+      i = end + 2;
+    } else if (char === '"' || char === "'") {
+      let j = i + 1;
+      for (; j < length && code[j] !== char && !isLineEnd(code[j]); j++) {
+        if (code[j] === '\\') j++;
+      }
+      if (code[j] !== char) return false;
+      if (code.slice(i + 1, j) === 'use strict') return true;
+      i = j + 1;
+    } else {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
  * Whether a script may follow merged script code: Both have to be strict or not, as the first
  * script’s `"use strict"` would apply to what follows, and what follows would lose its own, and
  * merged code holding `<!--` would not end at `</script>` after one holding `<script`
@@ -102,7 +137,7 @@ function holdsHashbang(code) {
  * @returns {boolean}
  */
 function canScriptFollow(holdsCommentStart, first, next) {
-  return (!holdsCommentStart || !RE_SCRIPT_START_TEXT.test(next)) && RE_SCRIPT_STRICT.test(first) === RE_SCRIPT_STRICT.test(next);
+  return (!holdsCommentStart || !RE_SCRIPT_START_TEXT.test(next)) && isStrictScript(first) === isStrictScript(next);
 }
 
 /**
