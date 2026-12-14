@@ -4574,8 +4574,17 @@ describe('HTML', () => {
     for (input of [
       '<script>"use strict";a=1</script><script>b=1</script>',
       '<script>a=1</script><script>"use strict";b=1</script>',
-      '<script>a=1</script><script>// x\n/* y */\n"a";\'use strict\'\nb=1</script>'
+      '<script>a=1</script><script>// x\n/* y */\n"a"\n\'use strict\';b=1</script>',
+      // Where it can’t be told without parsing whether the statement goes on
+      '<script>"use strict";a=1</script><script>"use strict"\nb=1</script>'
     ]) {
+      assert.strictEqual(await minify(input, { mergeScripts: true }), input);
+    }
+    // Strings that aren’t directives don’t count
+    for (const code of ['"use strict".length;b=1', '"a";;"use strict";b=1', '"a" + "use strict";b=1']) {
+      input = `<script>a=1</script><script>${code}</script>`;
+      assert.strictEqual(await minify(input, { mergeScripts: true }), `<script>a=1;${code}</script>`);
+      input = `<script>"use strict";a=1</script><script>${code}</script>`;
       assert.strictEqual(await minify(input, { mergeScripts: true }), input);
     }
     input = '<script>"use strict";a=1</script><script>\'use strict\';b=1</script>';

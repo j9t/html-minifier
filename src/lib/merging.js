@@ -91,39 +91,64 @@ function holdsHashbang(code) {
 }
 
 /**
- * Whether a script starts with a `"use strict"` directive, or, which merely keeps scripts apart,
- * a string like it where it no longer is one (`"a";;"use strict"`)
+ * Whether a script’s directive prologue holds `"use strict"`; `null` where that can’t be told
+ * without parsing (`"use strict"` before a line break, where the statement may go on)
  *
  * @param {string} code
- * @returns {boolean}
+ * @returns {boolean | null}
  */
 function isStrictScript(code) {
   const length = code.length;
-  const isLineEnd = (/** @type {string | undefined} */ char) => char === '\n' || char === '\r' || char === '\u2028' || char === '\u2029';
+  const isLineEnd = (/** @type {string} */ char) => char === '\n' || char === '\r' || char === ' ' || char === ' ';
   let i = 0;
-  while (i < length) {
-    const char = code.charAt(i);
-    if (char === ';' || RE_JS_SPACE.test(char)) {
-      i++;
-    } else if (code.startsWith('//', i) || code.startsWith('<!--', i)) {
-      while (i < length && !isLineEnd(code[i])) i++;
-    } else if (code.startsWith('/*', i)) {
-      const end = code.indexOf('*/', i + 2);
-      if (end === -1) return false;
-      i = end + 2;
-    } else if (char === '"' || char === "'") {
-      let j = i + 1;
-      for (; j < length && code[j] !== char && !isLineEnd(code[j]); j++) {
-        if (code[j] === '\\') j++;
+  // Skips whitespace and comments, saying whether a line ends on the way
+  // (`null` for a comment that doesn’t end)
+  const skip = () => {
+    let crossesLine = false;
+    while (i < length) {
+      const char = code.charAt(i);
+      if (isLineEnd(char)) {
+        crossesLine = true;
+        i++;
+      } else if (RE_JS_SPACE.test(char)) {
+        i++;
+      } else if (code.startsWith('//', i) || code.startsWith('<!--', i)) {
+        while (i < length && !isLineEnd(code.charAt(i))) i++;
+      } else if (code.startsWith('/*', i)) {
+        const end = code.indexOf('*/', i + 2);
+        if (end === -1) return null;
+        for (let j = i + 2; j < end && !crossesLine; j++) crossesLine = isLineEnd(code.charAt(j));
+        i = end + 2;
+      } else {
+        break;
       }
-      if (code[j] !== char) return false;
-      if (code.slice(i + 1, j) === 'use strict') return true;
-      i = j + 1;
-    } else {
+    }
+    return crossesLine;
+  };
+  for (;;) {
+    if (skip() === null) return null;
+    const quote = code.charAt(i);
+    if (quote !== '"' && quote !== "'") return false;
+    let j = i + 1;
+    for (; j < length && code.charAt(j) !== quote && !isLineEnd(code.charAt(j)); j++) {
+      if (code.charAt(j) === '\\') j++;
+    }
+    if (code.charAt(j) !== quote) return null;
+    const isUseStrict = code.slice(i + 1, j) === 'use strict';
+    i = j + 1;
+    const crossesLine = skip();
+    if (crossesLine === null) return null;
+    // A directive is the string alone, ended by a semicolon, the end, or a line break
+    if (i >= length) return isUseStrict;
+    if (code.charAt(i) === ';') {
+      if (isUseStrict) return true;
+      i++;
+    } else if (!crossesLine) {
       return false;
+    } else if (isUseStrict) {
+      return null;
     }
   }
-  return false;
 }
 
 /**
@@ -137,7 +162,9 @@ function isStrictScript(code) {
  * @returns {boolean}
  */
 function canScriptFollow(holdsCommentStart, first, next) {
-  return (!holdsCommentStart || !RE_SCRIPT_START_TEXT.test(next)) && isStrictScript(first) === isStrictScript(next);
+  if (holdsCommentStart && RE_SCRIPT_START_TEXT.test(next)) return false;
+  const isStrict = isStrictScript(next);
+  return isStrict !== null && isStrict === isStrictScript(first);
 }
 
 /**
