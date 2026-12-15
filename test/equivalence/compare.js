@@ -8,7 +8,7 @@ import { minify_sync as terser } from 'terser';
 // Too long to restate here, so a wrong entry goes unnoticed; HTML’s defaults are restated below
 import { tagDefaultsSVG } from '../../src/lib/constants.js';
 // Likewise, so that what merges is judged by the minifier’s rules, while the merging is checked
-import { canScriptFollow, canStyleSheetsJoin, holdsHashbang } from '../../src/lib/merging.js';
+import { canScriptFollow, canStyleSheetsJoin, holdsHashbang, isStrictScript } from '../../src/lib/merging.js';
 
 const NS_HTML = 'http://www.w3.org/1999/xhtml';
 const NS_SVG = 'http://www.w3.org/2000/svg';
@@ -343,6 +343,9 @@ function mergeAdjacent(/** @type {any[]} */ children, /** @type {any} */ options
       .filter((/** @type {any} */ attr) => !isRemovedAttribute(node, attr.name, attr.value, options, context))
       .map((/** @type {any} */ attr) => [attr.name, attr.value]));
     const type = trim(values.type ?? '').toLowerCase();
+    if (options.mergeRemovingIDs) delete values.id;
+    // Angular’s server-rendered style sheets stay as they are
+    if (kind === 'style' && 'ng-app-id' in values) return undefined;
     if ('id' in values || (kind === 'script' ? 'src' in values || !SCRIPT_TYPES_JS.has(type) || holdsHashbang(textOf(node)) : type && type !== 'text/css')) return undefined;
     delete values.type;
     const media = trim(values.media ?? '');
@@ -358,7 +361,7 @@ function mergeAdjacent(/** @type {any[]} */ children, /** @type {any} */ options
   const tailOf = (/** @type {any} */ node) => tails.get(node) ?? (node.tagName === 'style' ? canonicalCSS(textOf(node)) : textOf(node));
   const canJoin = (/** @type {any} */ last, /** @type {any} */ next) => next.tagName === 'style'
     ? canStyleSheetsJoin(tailOf(last), canonicalCSS(textOf(next)))
-    : canScriptFollow(tailOf(last).includes('<!--'), textOf(next));
+    : canScriptFollow(tailOf(last).includes('<!--'), isStrictScript(textOf(last)), textOf(next));
   /** @type {any[]} */
   const merged = [];
   /** @type {Set<any>} */
@@ -394,7 +397,8 @@ function mergeAdjacent(/** @type {any[]} */ children, /** @type {any} */ options
       const tail = tailOf(last);
       let target = last;
       if (!copies.has(last)) {
-        target = { ...last, childNodes: [...last.childNodes] };
+        // What merges loses its IDs
+        target = { ...last, attrs: last.attrs.filter((/** @type {any} */ attr) => attr.name !== 'id'), childNodes: [...last.childNodes] };
         copies.add(target);
         merged[merged.length - 1] = target;
       }

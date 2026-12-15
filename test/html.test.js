@@ -4569,6 +4569,62 @@ describe('HTML', () => {
       assert.strictEqual(await minify(input, { mergeScripts: true }), input);
     }
 
+    // A `"use strict"` directive would apply to scripts that follow,
+    // and stop working in one that follows another
+    for (input of [
+      '<script>"use strict";a=1</script><script>b=1</script>',
+      '<script>a=1</script><script>"use strict";b=1</script>',
+      '<script>a=1</script><script>// x\n/* y */\n"a"\n\'use strict\';b=1</script>',
+      // Where it can’t be told without parsing whether the statement goes on
+      '<script>"use strict";a=1</script><script>"use strict"\nb=1</script>',
+      // `-->` is a comment at the start of a line, or of the script
+      '<script>a=1</script><script>"a"\n--> x\n"use strict";b=1</script>',
+      '<script>"a"\n--> x\n"use strict";a=1</script><script>b=1</script>',
+      '<script>-->\n"use strict";a=1</script><script>b=1</script>',
+      '<script>a=1</script><script>-->\n"use strict";b=1</script>',
+      // Elsewhere, it may not be
+      '<script>"use strict";a=1</script><script>"use strict" --> x\nb=1</script>'
+    ]) {
+      assert.strictEqual(await minify(input, { mergeScripts: true }), input);
+    }
+    input = '<script>"use strict";a=1</script><script>"a"\n--> x\n"use strict";b=1</script>';
+    assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>"use strict";a=1;"a"\n--> x\n"use strict";b=1</script>');
+    // A custom fragment may write the directive, or end the prologue, but not past it
+    const fragments = { mergeScripts: true, ignoreCustomFragments: [/<\?[\s\S]*?\?>/] };
+    for (input of [
+      '<script>a=1</script><script><?= $a ?>b=1</script>',
+      '<script>"use strict";a=1</script><script>"use <?= $a ?>";b=1</script>',
+      '<script>a()</script><script>/* x */<?= $a ?>b()</script>'
+    ]) {
+      assert.strictEqual(await minify(input, fragments), input);
+    }
+    assert.strictEqual(await minify('<script>"use strict";a=1</script><script>"use strict";b=<?= $a ?></script>', fragments), '<script>"use strict";a=1;"use strict";b=<?= $a ?></script>');
+    // Nor `<!--` or `<script`, which together would keep the merged script open
+    for (input of [
+      '<script>a=<?= $a ?></script><script>b="<script>"</script><p>x</p>',
+      '<script>a="<!--"</script><script>b=<?= $b ?></script><p>x</p>',
+      '<script>a=<?= $a ?></script><script>b=<?= $b ?></script><p>x</p>'
+    ]) {
+      assert.strictEqual(await minify(input, fragments), input);
+    }
+    // Strings that aren’t directives don’t count
+    for (const code of ['"use strict".length;b=1', '"a";;"use strict";b=1', '"a" + "use strict";b=1']) {
+      input = `<script>a=1</script><script>${code}</script>`;
+      assert.strictEqual(await minify(input, { mergeScripts: true }), `<script>a=1;${code}</script>`);
+      input = `<script>"use strict";a=1</script><script>${code}</script>`;
+      assert.strictEqual(await minify(input, { mergeScripts: true }), input);
+    }
+    input = '<script>"use strict";a=1</script><script>\'use strict\';b=1</script>';
+    assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>"use strict";a=1;\'use strict\';b=1</script>');
+    input = '<script>(function(){"use strict"})()</script><script>a="use strict"</script>';
+    assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>(function(){"use strict"})();a="use strict"</script>');
+    input = '<script>\u00a0"use strict";a=1</script><script>b=1</script>';
+    assert.strictEqual(await minify(input, { mergeScripts: true }), input);
+    // In linear time, where comments may be read as many shorter ones
+    const comments = '//'.repeat(1e4) + '<!--'.repeat(1e4);
+    input = `<script>a=1</script><script>${comments}\nb=1</script>`;
+    assert.strictEqual(await minify(input, { mergeScripts: true }), `<script>a=1;${comments}\nb=1</script>`);
+
     // Text that only looks like scripts, and ignored markup, stay as they are
     for (input of [
       '<textarea><script>a()</script><script>b()</script></textarea>',
@@ -4758,6 +4814,49 @@ describe('HTML', () => {
     input = '<style>a{}</style><style>b{}</style>';
     assert.strictEqual(await minify(input), input);
     assert.strictEqual(getPreset('comprehensive')?.mergeStyles, true);
+  });
+
+  test('Merges `style` and `script` elements with an `id`, removing it, under `mergeRemovingIDs`', async () => {
+    const options = { mergeScripts: true, mergeStyles: true, mergeRemovingIDs: true };
+    let input;
+
+    input = '<style id="a-inline-css">a{}</style>\n<style id="b-inline-css">b{}</style>';
+    assert.strictEqual(await minify(input, options), '<style>a{}b{}</style>');
+    input = '<style>a{}</style><style id="b">b{}</style><style id="c">c{}</style>';
+    assert.strictEqual(await minify(input, options), '<style>a{}b{}c{}</style>');
+    input = '<script id="a-js-extra">var a=1</script><script id="a-js-after">b()</script>';
+    assert.strictEqual(await minify(input, options), '<script>var a=1;b()</script>');
+    input = '<style ID="a">a{color:red}</style><style id="b">a{color:blue}</style>';
+    assert.strictEqual(await minify(input, { ...options, minifyCSS: true }), '<style>a{color:#00f}</style>');
+
+    // Other attributes still have to match, and stay
+    input = '<style id="a" media="print">a{}</style><style media="print" id="b">b{}</style>';
+    assert.strictEqual(await minify(input, options), '<style media="print">a{}b{}</style>');
+    assert.strictEqual(await minify(input, { ...options, removeAttributeQuotes: true }), '<style media=print>a{}b{}</style>');
+    input = '<style media="print" id="a">a{}</style><style media="print">b{}</style>';
+    assert.strictEqual(await minify(input, { ...options, removeAttributeQuotes: true }), '<style media=print>a{}b{}</style>');
+    input = '<style id="a" media="print">a{}</style><style media="print">b{}</style>';
+    assert.strictEqual(await minify(input, { ...options, maxLineLength: 1 }), '<style\nmedia="print"\n>a{}b{}</style>');
+
+    // Elements that stay apart keep their IDs
+    for (input of [
+      '<style id="a">a{}</style><p>x</p><style id="b">b{}</style>',
+      '<style id="a" media="print">a{}</style><style id="b">b{}</style>',
+      '<script id="a" src="a.js"></script><script id="b">b()</script>',
+      '<style id="a">a{}</style><style id="b">@import "b.css";</style>',
+      // An `id` a custom fragment writes may be what the template is for
+      '<style id="<?= $a ?>">a{}</style><style>b{}</style>',
+      '<style>a{}</style><style id="b<?= $b ?>">b{}</style>'
+    ]) {
+      assert.strictEqual(await minify(input, options), input);
+    }
+
+    // Only with `mergeStyles` or `mergeScripts`, and disabled by default
+    input = '<style id="a">a{}</style><style id="b">b{}</style><script id="c">c()</script><script id="d">d()</script>';
+    assert.strictEqual(await minify(input, { mergeRemovingIDs: true }), input);
+    assert.strictEqual(await minify(input, { mergeScripts: true, mergeStyles: true }), input);
+    assert.strictEqual(await minify(input, { mergeStyles: true, mergeRemovingIDs: true }), '<style>a{}b{}</style><script id="c">c()</script><script id="d">d()</script>');
+    assert.strictEqual(getPreset('comprehensive')?.mergeRemovingIDs, undefined);
   });
 
   test('Minifies `style` elements with custom fragments', async () => {
@@ -9316,6 +9415,9 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<script>a()</script><script>-->b\nc()</script>', options), '<script>a();\n-->b\nc()</script>');
     assert.strictEqual(await minify('<script>a();</script><script>-->b\nc()</script>', options), '<script>a();\n-->b\nc()</script>');
     assert.strictEqual(await minify('<script>a="<!--"</script><script>-->b\nc()</script>', options), '<script>a="<!--"\n;\n-->b\nc()</script>');
+    // After block comments, too
+    assert.strictEqual(await minify('<script>a()</script><script>/* x */ /* y */ -->b\nc()</script>', options), '<script>a();\n/* x */ /* y */ -->b\nc()</script>');
+    assert.strictEqual(await minify('<script>a()</script><script>/* x */b()</script>', options), '<script>a();/* x */b()</script>');
   });
 
   test('Doesn’t merge scripts where `<!--` in one would make `<script` in the next keep the element open', async () => {

@@ -13,8 +13,9 @@ const schemaOnDisk = JSON.parse(
 // Normalized since a Windows checkout carries CRLF and the parsing is line-anchored
 const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-// Warnings are emitted once per message per process, so every case here uses a
-// distinct option pair and each pair is asserted exactly once
+// Warnings are emitted once per message per process, so every case here uses
+// a distinct option pair, each pair is asserted exactly once, and the tests
+// expecting none come before the one that records them
 const warningsFor = async (input, options) => {
   const logs = [];
   await minify(input, { ...options, log: message => logs.push(String(message)) });
@@ -52,7 +53,9 @@ describe('Options', () => {
     test('Names only existing options in every entry', () => {
       for (const { option, requires } of optionDependencies) {
         assert.ok(Object.hasOwn(optionDefinitions, option) || optionKeysExtra.has(option), `\`${option}\` is not an option`);
-        assert.ok(Object.hasOwn(optionDefinitions, requires), `\`${requires}\`, needed by \`${option}\`, is not an option`);
+        for (const required of [requires].flat()) {
+          assert.ok(Object.hasOwn(optionDefinitions, required), `\`${required}\`, needed by \`${option}\`, is not an option`);
+        }
       }
     });
 
@@ -67,32 +70,9 @@ describe('Options', () => {
         'README rows should match the table, in the same order'
       );
       for (const [index, [, option, needs]] of documented.entries()) {
-        assert.ok(needs.includes(`\`${optionDependencies[index].requires}\``), `The README row for \`${option}\` should name what it needs`);
-      }
-    });
-
-    test('Says so when an option that needs another one is missing it', async () => {
-      const cases = [
-        ['collapseInlineTagWhitespace', { collapseInlineTagWhitespace: true }, 'collapseWhitespace', '--collapse-whitespace'],
-        ['collapseNoBreakSpaces', { collapseNoBreakSpaces: true }, 'collapseWhitespace', '--collapse-whitespace'],
-        ['conservativeCollapse', { conservativeCollapse: true }, 'collapseWhitespace', '--collapse-whitespace'],
-        ['preserveLineBreaks', { preserveLineBreaks: true }, 'collapseWhitespace', '--collapse-whitespace'],
-        ['trimCustomFragments', { trimCustomFragments: true }, 'collapseWhitespace', '--collapse-whitespace'],
-        ['inlineCustomElements', { inlineCustomElements: ['custom-element'] }, 'collapseWhitespace', '--collapse-whitespace'],
-        ['noNewlinesBeforeTagClose', { noNewlinesBeforeTagClose: true }, 'maxLineLength', '--max-line-length'],
-        ['removeEmptyElementsExcept', { removeEmptyElementsExcept: ['td'] }, 'removeEmptyElements', '--remove-empty-elements'],
-        ['customEventAttributes', { customEventAttributes: [/^ng-/] }, 'minifyJS', '--minify-js']
-      ];
-
-      for (const [option, options, requires, flag] of cases) {
-        const warnings = await warningsFor('<p>x</p>', options);
-        assert.strictEqual(warnings.length, 1, `\`${option}\` alone should warn`);
-        assert.ok(warnings[0].includes(`\`${option}\``), `The warning should name \`${option}\``);
-        assert.ok(warnings[0].includes(`\`${requires}\``), `The warning should name \`${requires}\``);
-        assert.ok(warnings[0].includes(flag), `The warning should name the flag a CLI user would reach for (${flag})`);
-
-        // Batch runs would otherwise flood STDERR with the same line
-        assert.deepStrictEqual(await warningsFor('<p>x</p>', options), [], `\`${option}\` should warn once per process`);
+        for (const required of [optionDependencies[index]?.requires ?? []].flat()) {
+          assert.ok(needs.includes(`\`${required}\``), `The README row for \`${option}\` should name what it needs`);
+        }
       }
     });
 
@@ -106,7 +86,9 @@ describe('Options', () => {
         { inlineCustomElements: ['custom-element'], collapseWhitespace: true },
         { noNewlinesBeforeTagClose: true, maxLineLength: 20 },
         { removeEmptyElementsExcept: ['td'], removeEmptyElements: true },
-        { customEventAttributes: [/^ng-/], minifyJS: true }
+        { customEventAttributes: [/^ng-/], minifyJS: true },
+        { mergeRemovingIDs: true, mergeStyles: true },
+        { mergeRemovingIDs: true, mergeScripts: true }
       ];
 
       for (const options of cases) {
@@ -127,6 +109,37 @@ describe('Options', () => {
 
     test('Does not warn about cache sizes—they configure a cache rather than transform markup', async () => {
       assert.deepStrictEqual(await warningsFor('<p>x</p>', { cacheCSS: 300, cacheJS: 300, cacheSVG: 300 }), []);
+    });
+
+    test('Says so when an option that needs another one is missing it', async () => {
+      const cases = [
+        ['collapseInlineTagWhitespace', { collapseInlineTagWhitespace: true }, 'collapseWhitespace', '--collapse-whitespace'],
+        ['collapseNoBreakSpaces', { collapseNoBreakSpaces: true }, 'collapseWhitespace', '--collapse-whitespace'],
+        ['conservativeCollapse', { conservativeCollapse: true }, 'collapseWhitespace', '--collapse-whitespace'],
+        ['preserveLineBreaks', { preserveLineBreaks: true }, 'collapseWhitespace', '--collapse-whitespace'],
+        ['trimCustomFragments', { trimCustomFragments: true }, 'collapseWhitespace', '--collapse-whitespace'],
+        ['inlineCustomElements', { inlineCustomElements: ['custom-element'] }, 'collapseWhitespace', '--collapse-whitespace'],
+        ['noNewlinesBeforeTagClose', { noNewlinesBeforeTagClose: true }, 'maxLineLength', '--max-line-length'],
+        ['removeEmptyElementsExcept', { removeEmptyElementsExcept: ['td'] }, 'removeEmptyElements', '--remove-empty-elements'],
+        ['customEventAttributes', { customEventAttributes: [/^ng-/] }, 'minifyJS', '--minify-js'],
+        // Either of two options will do
+        ['mergeRemovingIDs', { mergeRemovingIDs: true }, ['mergeStyles', 'mergeScripts'], ['--merge-styles', '--merge-scripts']]
+      ];
+
+      for (const [option, options, requires, flag] of cases) {
+        const warnings = await warningsFor('<p>x</p>', options);
+        assert.strictEqual(warnings.length, 1, `\`${option}\` alone should warn`);
+        assert.ok(warnings[0].includes(`\`${option}\``), `The warning should name \`${option}\``);
+        for (const required of [requires].flat()) {
+          assert.ok(warnings[0].includes(`\`${required}\``), `The warning should name \`${required}\``);
+        }
+        for (const name of [flag].flat()) {
+          assert.ok(warnings[0].includes(name), `The warning should name the flag a CLI user would reach for (${name})`);
+        }
+
+        // Batch runs would otherwise flood STDERR with the same line
+        assert.deepStrictEqual(await warningsFor('<p>x</p>', options), [], `\`${option}\` should warn once per process`);
+      }
     });
   });
 

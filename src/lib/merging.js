@@ -3,7 +3,7 @@
  */
 
 import { RE_WS_END, RE_WS_START } from './constants.js';
-import { isClassicScriptType, isScriptLanguageAttribute, isStyleLinkTypeAttribute } from './attributes.js';
+import { isAngularServerStyle, isClassicScriptType, isScriptLanguageAttribute, isStyleLinkTypeAttribute } from './attributes.js';
 
 // Rules that only work at the start of a style sheet, and those that apply to the rest of it,
 // each also as any at-rule whose name holds an escape (a stray one in a string or comment
@@ -14,6 +14,8 @@ const RE_NAMESPACE_RULE = /@namespace|@[\w-]*\\/i;
 // After `<!--`, `<script` opens a state `</script>` doesn’t end
 const RE_SCRIPT_START_TEXT = /<script[\t\n\f\r />]/i;
 const RE_SCRIPT_HASHBANG = /^\s*#!/;
+// What JavaScript reads as whitespace, line breaks included
+const RE_JS_SPACE = /\s/;
 
 /** @typedef {{name: string, value?: string, customAssign?: string, customOpen?: string, customClose?: string}} MergeAttribute */
 
@@ -44,16 +46,23 @@ function readAttrs(attrs, resolve) {
  * What a `script` or `style` element’s attributes make of it, equal for elements that may be
  * merged: classic inline scripts and CSS style sheets whose attributes match, as tools that
  * rewrite the page in the browser or at the edge may read them (e.g., `data-cfasync`); `null`
- * for one that is to stay apart, as one with an `id`, which two elements can’t share
+ * for one that is to stay apart, as one with an `id`, which two elements can’t share—unless
+ * IDs are to be removed, and the `id` isn’t written by a custom fragment—or one Angular
+ * rendered on the server
  *
  * @param {'script' | 'style'} kind
  * @param {MergeAttribute[]} attrs
  * @param {(text: string) => string} resolve - Restores custom fragments
+ * @param {boolean} [removesIDs]
  * @returns {string | null}
  */
-function getMergeKey(kind, attrs, resolve) {
+function getMergeKey(kind, attrs, resolve, removesIDs) {
   const values = readAttrs(attrs, resolve);
-  if (!values || 'id' in values) return null;
+  if (!values || (kind === 'style' && isAngularServerStyle(attrs))) return null;
+  if ('id' in values) {
+    if (!removesIDs || attrs.some(attr => attr.name.toLowerCase() === 'id' && resolve(attr.value ?? '') !== (attr.value ?? ''))) return null;
+    delete values.id;
+  }
   if (kind === 'script'
     ? 'src' in values || !('type' in values ? isClassicScriptType(values.type) : isScriptLanguageAttribute(values.language))
     : 'type' in values && !isStyleLinkTypeAttribute(values.type)) {
@@ -82,22 +91,121 @@ function holdsHashbang(code) {
 }
 
 /**
- * Whether a script may follow merged script code, which, holding `<!--`, would not end at
- * `</script>` after one holding `<script`
+ * Whether a script’s directive prologue holds `"use strict"`; `null` where that can’t be told
+ * without parsing (`"use strict"` before a line break, where the statement may go on),
+ * or where a custom fragment may write part of it
  *
- * @param {boolean} holdsCommentStart - Whether the merged script holds `<!--` so far
+ * @param {string} code
+ * @param {string[]} [markers] - Custom fragment placeholder markers
+ * @returns {boolean | null}
+ */
+function isStrictScript(code, markers = []) {
+  const length = code.length;
+  const isLineEnd = (/** @type {string} */ char) => char === '\n' || char === '\r' || char === '\u2028' || char === '\u2029';
+  let i = 0;
+  // Skips whitespace and comments, saying whether a line ends on the way
+  // (`null` for a comment that doesn’t end, or `-->` where it may not be one)
+  const skip = (/** @type {boolean} */ isStart) => {
+    let crossesLine = false;
+    while (i < length) {
+      const char = code.charAt(i);
+      if (isLineEnd(char)) {
+        crossesLine = true;
+        i++;
+      } else if (RE_JS_SPACE.test(char)) {
+        i++;
+      } else if (code.startsWith('//', i) || code.startsWith('<!--', i) || code.startsWith('-->', i)) {
+        // `-->` is a comment only at the start of a line, or of the script
+        if (code.charAt(i) === '-' && !crossesLine && !isStart) return null;
+        while (i < length && !isLineEnd(code.charAt(i))) i++;
+      } else if (code.startsWith('/*', i)) {
+        const end = code.indexOf('*/', i + 2);
+        if (end === -1) return null;
+        for (let j = i + 2; j < end && !crossesLine; j++) crossesLine = isLineEnd(code.charAt(j));
+        i = end + 2;
+      } else {
+        break;
+      }
+    }
+    return crossesLine;
+  };
+  const isStrict = (() => {
+    for (;;) {
+      if (skip(i === 0) === null) return null;
+      const quote = code.charAt(i);
+      if (quote !== '"' && quote !== "'") return false;
+      let j = i + 1;
+      for (; j < length && code.charAt(j) !== quote && !isLineEnd(code.charAt(j)); j++) {
+        if (code.charAt(j) === '\\') j++;
+      }
+      if (code.charAt(j) !== quote) return null;
+      const isUseStrict = code.slice(i + 1, j) === 'use strict';
+      i = j + 1;
+      const crossesLine = skip(false);
+      if (crossesLine === null) return null;
+      // A directive is the string alone, ended by a semicolon, the end, or a line break
+      if (i >= length) return isUseStrict;
+      if (code.charAt(i) === ';') {
+        if (isUseStrict) return true;
+        i++;
+      } else if (!crossesLine) {
+        return false;
+      } else if (isUseStrict) {
+        return null;
+      }
+    }
+  })();
+  // Up to where the prologue was read, a custom fragment may write anything
+  return isStrict !== null && markers.some(marker => {
+    const index = code.indexOf(marker);
+    return index !== -1 && index <= i;
+  }) ? null : isStrict;
+}
+
+/**
+ * Whether a script may follow merged script code: Both have to be strict or not, as the first
+ * script’s `"use strict"` would apply to what follows, and what follows would lose its own, and
+ * merged code holding `<!--` would not end at `</script>` after one holding `<script`
+ * (either of which a custom fragment may write)
+ *
+ * @param {boolean} holdsCommentStart - Whether the merged script holds `<!--`, or a custom
+ *  fragment, so far
+ * @param {boolean | null} isStrictFirst - Whether the merged script’s first code is strict, as
+ *  `isStrictScript` tells
  * @param {string} next
+ * @param {string[]} [markers] - Custom fragment placeholder markers
  * @returns {boolean}
  */
-function canScriptFollow(holdsCommentStart, next) {
-  return !holdsCommentStart || !RE_SCRIPT_START_TEXT.test(next);
+function canScriptFollow(holdsCommentStart, isStrictFirst, next, markers = []) {
+  if (holdsCommentStart && (RE_SCRIPT_START_TEXT.test(next) || markers.some(marker => next.includes(marker)))) return false;
+  const isStrict = isStrictScript(next, markers);
+  return isStrict !== null && isStrict === isStrictFirst;
+}
+
+/**
+ * Whether script code starts with `-->`, a comment only at the start of a line (or of a
+ * script), or a custom fragment, which may write one, after block comments if any
+ *
+ * @param {string} code
+ * @param {string[]} markers - Custom fragment placeholder markers
+ * @returns {boolean}
+ */
+function startsWithCloseComment(code, markers) {
+  let i = 0;
+  while (code.startsWith('/*', i)) {
+    const end = code.indexOf('*/', i + 2);
+    if (end === -1) return false;
+    i = end + 2;
+    while (RE_JS_SPACE.test(code.charAt(i))) i++;
+  }
+  return code.startsWith('-->', i) || markers.some(marker => code.startsWith(marker, i));
 }
 
 /**
  * Scripts joined as one, with a semicolon: after a newline where the last line may end in a
  * comment (`//`, `<!--`, or `-->`, all of which browsers read as running to the end of the
- * line), and before one where the next starts with `-->`, a comment only there. A custom
- * fragment at either end may write any of these.
+ * line), and before one where the next starts with `-->`. A custom fragment at either end
+ * may write any of these.
  *
  * @param {string[]} parts
  * @param {string[]} markers - Custom fragment placeholder markers
@@ -115,7 +223,7 @@ function joinScripts(parts, markers) {
       // What JavaScript reads as a comment running to the end of the line
       const endsWithComment = lastLine.includes('//') || lastLine.includes('<!--') || lastLine.includes('-->') ||
         markers.some(marker => codePrev.endsWith(marker));
-      const startsWithComment = code.startsWith('-->') || markers.some(marker => code.startsWith(marker));
+      const startsWithComment = startsWithCloseComment(code, markers);
       pieces.push((endsWithComment ? '\n;' : (codePrev.endsWith(';') ? '' : ';')) + (startsWithComment ? '\n' : ''));
     }
     pieces.push(code);
@@ -229,6 +337,7 @@ export {
   canStyleSheetsJoin,
   getMergeKey,
   holdsHashbang,
+  isStrictScript,
   joinScripts,
   joinStyleSheets
 };

@@ -6,8 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+* Fixed `mergeScripts` merging scripts with a `"use strict"` directive with scripts without one, which made the latter strict (where code that isn’t may throw) or the former not
+* Fixed `collapseWhitespace`, `minifyCSS`, `removeUnusedCSS`, and `mergeStyles` changing style sheets that Angular renders on the server (with `ng-app-id`), which Angular then no longer reused, adding its own copies instead and leaving the originals in place
+
+### Added
+
+* Added `mergeRemovingIDs` option to let `mergeStyles` and `mergeScripts` merge elements with an `id`, removing the IDs of the elements they merge (e.g., WordPress’s `*-inline-css` style sheets and `*-js-after` scripts); not part of a preset, as scripts may look these elements up by ID
+
 ### Changed
 
+* Removed `mergeScripts` from the `comprehensive` preset and the web version’s defaults, and marked it unsafe there—across the backtest corpus, it saved 0.02% before compression and none after (Gzip and Brotli output grew slightly), while an uncaught error in a merged script stops the scripts merged after it
 * Clarified that `processScripts` minifies the content of matching `script` elements as HTML, and corrected the web version’s pre-filling the option with `text/html`
 
 ## [5.5.3] - 2026-12-08
