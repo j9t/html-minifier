@@ -187,7 +187,7 @@ const optionDependencies = [
   { option: 'conservativeCollapse', requires: 'collapseWhitespace' },
   { option: 'customEventAttributes', requires: 'minifyJS' },
   { option: 'inlineCustomElements', requires: 'collapseWhitespace' },
-  { option: 'mergeRemovingIDs', requires: ['mergeScripts', 'mergeStyles'] },
+  { option: 'mergeRemovingIDs', requires: ['mergeStyles', 'mergeScripts'] },
   { option: 'noNewlinesBeforeTagClose', requires: 'maxLineLength' },
   { option: 'preserveLineBreaks', requires: 'collapseWhitespace' },
   { option: 'removeEmptyElementsExcept', requires: 'removeEmptyElements' },

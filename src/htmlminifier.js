@@ -1563,7 +1563,8 @@ async function minifyHTML(value, options, partialMarkup) {
     /** @type {MergeRecord | null} */
     let recordPrev = null;
     // What decides whether more may follow: For style sheets, the last CSS of the run that
-    // isn’t blank; for scripts, whether the run’s code holds `<!--`, and whether it’s strict
+    // isn’t blank; for scripts, whether the run’s code holds `<!--` (or a custom fragment),
+    // and whether it’s strict
     let tail = '';
     let holdsCommentStart = false;
     /** @type {boolean | null} */
@@ -1585,7 +1586,7 @@ async function minifyHTML(value, options, partialMarkup) {
         holdsCommentStart = false;
         isStrictRun = run && !isStyle ? isStrictScript(content, markers) : null;
       }
-      if (!isStyle) holdsCommentStart ||= content.indexOf('<!--') !== -1;
+      if (!isStyle) holdsCommentStart ||= content.indexOf('<!--') !== -1 || markers.some(marker => content.includes(marker));
       else if (content.trim()) tail = content;
       recordPrev = isUsable ? record : null;
     }

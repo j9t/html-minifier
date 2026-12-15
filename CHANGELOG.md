@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
-* Added `mergeRemovingIDs` option to let `mergeScripts` and `mergeStyles` merge elements with an `id`, removing the IDs of the elements they merge (e.g., WordPress’s `*-inline-css` style sheets and `*-js-after` scripts); not part of a preset, as scripts may look these elements up by ID
+* Added `mergeRemovingIDs` option to let `mergeStyles` and `mergeScripts` merge elements with an `id`, removing the IDs of the elements they merge (e.g., WordPress’s `*-inline-css` style sheets and `*-js-after` scripts); not part of a preset, as scripts may look these elements up by ID
 
 ### Changed
 

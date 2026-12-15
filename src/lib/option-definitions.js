@@ -113,7 +113,7 @@ const optionDefinitions = {
     type: 'int'
   },
   mergeRemovingIDs: {
-    description: 'Also merge `style` and `script` elements with an `id`, removing the IDs of merged elements (unsafe where scripts look these elements up by ID)—use with `--merge-styles` and `--merge-scripts`',
+    description: 'Also merge `style` and `script` elements with an `id`, removing the IDs of merged elements (unsafe where scripts look these elements up by ID)—use with `--merge-styles` or `--merge-scripts`',
     type: 'boolean'
   },
   mergeScripts: {

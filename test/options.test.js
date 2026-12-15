@@ -87,8 +87,8 @@ describe('Options', () => {
         { noNewlinesBeforeTagClose: true, maxLineLength: 20 },
         { removeEmptyElementsExcept: ['td'], removeEmptyElements: true },
         { customEventAttributes: [/^ng-/], minifyJS: true },
-        { mergeRemovingIDs: true, mergeScripts: true },
-        { mergeRemovingIDs: true, mergeStyles: true }
+        { mergeRemovingIDs: true, mergeStyles: true },
+        { mergeRemovingIDs: true, mergeScripts: true }
       ];
 
       for (const options of cases) {
@@ -123,7 +123,7 @@ describe('Options', () => {
         ['removeEmptyElementsExcept', { removeEmptyElementsExcept: ['td'] }, 'removeEmptyElements', '--remove-empty-elements'],
         ['customEventAttributes', { customEventAttributes: [/^ng-/] }, 'minifyJS', '--minify-js'],
         // Either of two options will do
-        ['mergeRemovingIDs', { mergeRemovingIDs: true }, ['mergeScripts', 'mergeStyles'], ['--merge-scripts', '--merge-styles']]
+        ['mergeRemovingIDs', { mergeRemovingIDs: true }, ['mergeStyles', 'mergeScripts'], ['--merge-styles', '--merge-scripts']]
       ];
 
       for (const [option, options, requires, flag] of cases) {

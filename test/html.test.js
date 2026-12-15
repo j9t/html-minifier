@@ -4599,6 +4599,14 @@ describe('HTML', () => {
       assert.strictEqual(await minify(input, fragments), input);
     }
     assert.strictEqual(await minify('<script>"use strict";a=1</script><script>"use strict";b=<?= $a ?></script>', fragments), '<script>"use strict";a=1;"use strict";b=<?= $a ?></script>');
+    // Nor `<!--` or `<script`, which together would keep the merged script open
+    for (input of [
+      '<script>a=<?= $a ?></script><script>b="<script>"</script><p>x</p>',
+      '<script>a="<!--"</script><script>b=<?= $b ?></script><p>x</p>',
+      '<script>a=<?= $a ?></script><script>b=<?= $b ?></script><p>x</p>'
+    ]) {
+      assert.strictEqual(await minify(input, fragments), input);
+    }
     // Strings that aren’t directives don’t count
     for (const code of ['"use strict".length;b=1', '"a";;"use strict";b=1', '"a" + "use strict";b=1']) {
       input = `<script>a=1</script><script>${code}</script>`;

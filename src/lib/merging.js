@@ -166,8 +166,10 @@ function isStrictScript(code, markers = []) {
  * Whether a script may follow merged script code: Both have to be strict or not, as the first
  * script’s `"use strict"` would apply to what follows, and what follows would lose its own, and
  * merged code holding `<!--` would not end at `</script>` after one holding `<script`
+ * (either of which a custom fragment may write)
  *
- * @param {boolean} holdsCommentStart - Whether the merged script holds `<!--` so far
+ * @param {boolean} holdsCommentStart - Whether the merged script holds `<!--`, or a custom
+ *  fragment, so far
  * @param {boolean | null} isStrictFirst - Whether the merged script’s first code is strict, as
  *  `isStrictScript` tells
  * @param {string} next
@@ -175,7 +177,7 @@ function isStrictScript(code, markers = []) {
  * @returns {boolean}
  */
 function canScriptFollow(holdsCommentStart, isStrictFirst, next, markers = []) {
-  if (holdsCommentStart && RE_SCRIPT_START_TEXT.test(next)) return false;
+  if (holdsCommentStart && (RE_SCRIPT_START_TEXT.test(next) || markers.some(marker => next.includes(marker)))) return false;
   const isStrict = isStrictScript(next, markers);
   return isStrict !== null && isStrict === isStrictFirst;
 }

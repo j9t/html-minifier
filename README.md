@@ -166,9 +166,9 @@ Options can be used in config files (camelCase) or via CLI flags (kebab-case wit
 | `keepClosingSlash`<br>`--keep-closing-slash` | Keep the trailing slash on void elements and other start tags that carry one, and read it as closing the element | `false` |
 | `maxInputLength`<br>`--max-input-length` | Maximum input length to prevent ReDoS attacks (disabled by default) | `undefined` |
 | `maxLineLength`<br>`--max-line-length` | Specify a maximum line length; output will be split by newlines in tags only (between attributes or before a tag’s `>`), where they can’t change the page, so lines may run longer | `undefined` |
-| `mergeRemovingIDs`<br>`--merge-removing-ids` | Also merge `style` and `script` elements with an `id`, removing the IDs of merged elements (unsafe where scripts look these elements up by ID)—use with `mergeStyles` or `mergeScripts` | `false` |
-| `mergeScripts`<br>`--merge-scripts` | Merge consecutive `script` elements into one (only merges classic scripts whose attributes match, and none with an `id` unless `mergeRemovingIDs` is set; unsafe where a script may fail) | `false` |
-| `mergeStyles`<br>`--merge-styles` | Merge consecutive `style` elements into one (only merges style sheets whose attributes match, and none with an `id` unless `mergeRemovingIDs` is set) | `false` |
+| `mergeRemovingIDs`<br>`--merge-removing-ids` | [Also merge `style` and `script` elements with an `id`](#merging-style-sheets-and-scripts), removing the IDs of merged elements (unsafe where scripts look these elements up by ID)—use with `mergeStyles` or `mergeScripts` | `false` |
+| `mergeScripts`<br>`--merge-scripts` | [Merge consecutive `script` elements into one](#merging-style-sheets-and-scripts) (only merges classic scripts whose attributes match, and none with an `id` unless `mergeRemovingIDs` is set; unsafe where a script may fail) | `false` |
+| `mergeStyles`<br>`--merge-styles` | [Merge consecutive `style` elements into one](#merging-style-sheets-and-scripts) (only merges style sheets whose attributes match, and none with an `id` unless `mergeRemovingIDs` is set) | `false` |
 | `minifyCSS`<br>`--minify-css` | [Minify CSS](#css-minification) in `style` elements and attributes (uses [Lightning CSS](https://lightningcss.dev/)) | `false` (could be `true`, `Object`, `Function(text, type)`) |
 | `minifyJS`<br>`--minify-js` | [Minify JavaScript](#javascript-minification) in `script` elements and event attributes (uses [Terser](https://terser.org/) or [SWC](https://swc.rs/)) | `false` (could be `true`, `Object`, `Function(text, inline)`) |
 | `minifyJSON`<br>`--minify-json` | [Minify JSON](#json-minification) in `script` elements (e.g., `application/ld+json`, `importmap`, etc.) by removing whitespace | `false` |
@@ -228,7 +228,7 @@ HTML Minifier: Ignoring `conservativeCollapse`—use with `collapseWhitespace` (
 | `conservativeCollapse` | `collapseWhitespace` |
 | `customEventAttributes` | `minifyJS` |
 | `inlineCustomElements` | `collapseWhitespace` |
-| `mergeRemovingIDs` | `mergeScripts` or `mergeStyles` |
+| `mergeRemovingIDs` | `mergeStyles` or `mergeScripts` |
 | `noNewlinesBeforeTagClose` | `maxLineLength` |
 | `preserveLineBreaks` | `collapseWhitespace` |
 | `removeEmptyElementsExcept` | `removeEmptyElements` |
@@ -299,6 +299,16 @@ npx html-minifier --preset comprehensive --sort-attributes --no-remove-attribute
 ```
 
 (These figures were measured in October 2026 with HTML Minifier Next 8.8.1 on 61 pages of the [backtest corpus](#regression-tests). They are indications as they depend on the markup and will shift as HM and the minifiers it bundles change. The [benchmark](#working-tree-benchmarks) reports Gzip and Brotli sizes to re-check them.)
+
+### Merging Style Sheets and Scripts
+
+`mergeStyles` and `mergeScripts` join adjacent `style` and `script` elements whose attributes match. Merged scripts run as one, which differs from separate scripts in a few ways:
+
+* An uncaught error stops the rest of the merged script.
+* A top-level `let`, `const`, or `class` from a later script is visible, though not yet usable, to earlier ones.
+* Promise callbacks queued by one script no longer run before the next.
+
+Scripts that don’t rely on these differences behave as before. With `mergeRemovingIDs`, elements with an `id` are merged, too, and lose it.
 
 ### Removing Empty Elements
 
