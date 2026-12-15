@@ -22,7 +22,6 @@ export const presets = {
     collapseEmptyAttributes: true,
     collapseWhitespace: true,
     decodeEntities: true,
-    mergeScripts: true,
     mergeStyles: true,
     minifyCSS: true,
     minifyJS: true,

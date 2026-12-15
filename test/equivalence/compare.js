@@ -8,7 +8,7 @@ import { minify_sync as terser } from 'terser';
 // Too long to restate here, so a wrong entry goes unnoticed; HTML’s defaults are restated below
 import { tagDefaultsSVG } from '../../src/lib/constants.js';
 // Likewise, so that what merges is judged by the minifier’s rules, while the merging is checked
-import { canScriptFollow, canStyleSheetsJoin, holdsHashbang } from '../../src/lib/merging.js';
+import { canScriptFollow, canStyleSheetsJoin, holdsHashbang, isStrictScript } from '../../src/lib/merging.js';
 
 const NS_HTML = 'http://www.w3.org/1999/xhtml';
 const NS_SVG = 'http://www.w3.org/2000/svg';
@@ -361,7 +361,7 @@ function mergeAdjacent(/** @type {any[]} */ children, /** @type {any} */ options
   const tailOf = (/** @type {any} */ node) => tails.get(node) ?? (node.tagName === 'style' ? canonicalCSS(textOf(node)) : textOf(node));
   const canJoin = (/** @type {any} */ last, /** @type {any} */ next) => next.tagName === 'style'
     ? canStyleSheetsJoin(tailOf(last), canonicalCSS(textOf(next)))
-    : canScriptFollow(tailOf(last).includes('<!--'), textOf(last), textOf(next));
+    : canScriptFollow(tailOf(last).includes('<!--'), isStrictScript(textOf(last)), textOf(next));
   /** @type {any[]} */
   const merged = [];
   /** @type {Set<any>} */

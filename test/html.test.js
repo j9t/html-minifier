@@ -4589,6 +4589,16 @@ describe('HTML', () => {
     }
     input = '<script>"use strict";a=1</script><script>"a"\n--> x\n"use strict";b=1</script>';
     assert.strictEqual(await minify(input, { mergeScripts: true }), '<script>"use strict";a=1;"a"\n--> x\n"use strict";b=1</script>');
+    // A custom fragment may write the directive, or end the prologue, but not past it
+    const fragments = { mergeScripts: true, ignoreCustomFragments: [/<\?[\s\S]*?\?>/] };
+    for (input of [
+      '<script>a=1</script><script><?= $a ?>b=1</script>',
+      '<script>"use strict";a=1</script><script>"use <?= $a ?>";b=1</script>',
+      '<script>a()</script><script>/* x */<?= $a ?>b()</script>'
+    ]) {
+      assert.strictEqual(await minify(input, fragments), input);
+    }
+    assert.strictEqual(await minify('<script>"use strict";a=1</script><script>"use strict";b=<?= $a ?></script>', fragments), '<script>"use strict";a=1;"use strict";b=<?= $a ?></script>');
     // Strings that aren’t directives don’t count
     for (const code of ['"use strict".length;b=1', '"a";;"use strict";b=1', '"a" + "use strict";b=1']) {
       input = `<script>a=1</script><script>${code}</script>`;

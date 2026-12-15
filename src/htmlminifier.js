@@ -89,7 +89,7 @@ import {
 } from './lib/content.js';
 
 import { declinesMinify, processOptions } from './lib/options.js';
-import { canScriptFollow, canStyleSheetsJoin, getMergeKey, holdsHashbang, joinScripts, joinStyleSheets } from './lib/merging.js';
+import { canScriptFollow, canStyleSheetsJoin, getMergeKey, holdsHashbang, isStrictScript, joinScripts, joinStyleSheets } from './lib/merging.js';
 import { toFragment, replaceCustomFragments, isMinifiedCSSSafe, isMinifiedJSSafe } from './lib/fragments.js';
 
 /** @import { ProcessedOptions } from './lib/options.js' */
@@ -1563,16 +1563,18 @@ async function minifyHTML(value, options, partialMarkup) {
     /** @type {MergeRecord | null} */
     let recordPrev = null;
     // What decides whether more may follow: For style sheets, the last CSS of the run that
-    // isn’t blank; for scripts, whether the run’s code holds `<!--`
+    // isn’t blank; for scripts, whether the run’s code holds `<!--`, and whether it’s strict
     let tail = '';
     let holdsCommentStart = false;
+    /** @type {boolean | null} */
+    let isStrictRun = null;
     for (const record of records) {
       const content = recordContentOf(record);
       const isStyle = record.kind === 'style';
       const isUsable = record.key !== null && RE_START_TAG.test(buffer[record.start] ?? '') && RE_END_TAG.test(buffer[record.end] ?? '') &&
         (isStyle || !holdsHashbang(content)) && keepsStartTag(record);
       if (run && isUsable && recordPrev && followsAlike(recordPrev, record) &&
-          (isStyle ? canStyleSheetsJoin(tail, content) : canScriptFollow(holdsCommentStart, run.parts[0] ?? '', content))) {
+          (isStyle ? canStyleSheetsJoin(tail, content) : canScriptFollow(holdsCommentStart, isStrictRun, content, markers))) {
         run.records.push(record);
         run.parts.push(content);
       } else {
@@ -1581,6 +1583,7 @@ async function minifyHTML(value, options, partialMarkup) {
         if (run) runs.push(run);
         tail = '';
         holdsCommentStart = false;
+        isStrictRun = run && !isStyle ? isStrictScript(content, markers) : null;
       }
       if (!isStyle) holdsCommentStart ||= content.indexOf('<!--') !== -1;
       else if (content.trim()) tail = content;

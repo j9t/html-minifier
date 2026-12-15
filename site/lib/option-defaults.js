@@ -91,7 +91,7 @@ const siteConfig = {
   },
   mergeScripts: {
     label: 'Merge scripts',
-    checked: true
+    unsafe: true
   },
   mergeStyles: {
     label: 'Merge styles',

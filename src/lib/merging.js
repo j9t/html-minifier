@@ -92,12 +92,14 @@ function holdsHashbang(code) {
 
 /**
  * Whether a script’s directive prologue holds `"use strict"`; `null` where that can’t be told
- * without parsing (`"use strict"` before a line break, where the statement may go on)
+ * without parsing (`"use strict"` before a line break, where the statement may go on),
+ * or where a custom fragment may write part of it
  *
  * @param {string} code
+ * @param {string[]} [markers] - Custom fragment placeholder markers
  * @returns {boolean | null}
  */
-function isStrictScript(code) {
+function isStrictScript(code, markers = []) {
   const length = code.length;
   const isLineEnd = (/** @type {string} */ char) => char === '\n' || char === '\r' || char === '\u2028' || char === '\u2029';
   let i = 0;
@@ -127,30 +129,37 @@ function isStrictScript(code) {
     }
     return crossesLine;
   };
-  for (;;) {
-    if (skip(i === 0) === null) return null;
-    const quote = code.charAt(i);
-    if (quote !== '"' && quote !== "'") return false;
-    let j = i + 1;
-    for (; j < length && code.charAt(j) !== quote && !isLineEnd(code.charAt(j)); j++) {
-      if (code.charAt(j) === '\\') j++;
+  const isStrict = (() => {
+    for (;;) {
+      if (skip(i === 0) === null) return null;
+      const quote = code.charAt(i);
+      if (quote !== '"' && quote !== "'") return false;
+      let j = i + 1;
+      for (; j < length && code.charAt(j) !== quote && !isLineEnd(code.charAt(j)); j++) {
+        if (code.charAt(j) === '\\') j++;
+      }
+      if (code.charAt(j) !== quote) return null;
+      const isUseStrict = code.slice(i + 1, j) === 'use strict';
+      i = j + 1;
+      const crossesLine = skip(false);
+      if (crossesLine === null) return null;
+      // A directive is the string alone, ended by a semicolon, the end, or a line break
+      if (i >= length) return isUseStrict;
+      if (code.charAt(i) === ';') {
+        if (isUseStrict) return true;
+        i++;
+      } else if (!crossesLine) {
+        return false;
+      } else if (isUseStrict) {
+        return null;
+      }
     }
-    if (code.charAt(j) !== quote) return null;
-    const isUseStrict = code.slice(i + 1, j) === 'use strict';
-    i = j + 1;
-    const crossesLine = skip(false);
-    if (crossesLine === null) return null;
-    // A directive is the string alone, ended by a semicolon, the end, or a line break
-    if (i >= length) return isUseStrict;
-    if (code.charAt(i) === ';') {
-      if (isUseStrict) return true;
-      i++;
-    } else if (!crossesLine) {
-      return false;
-    } else if (isUseStrict) {
-      return null;
-    }
-  }
+  })();
+  // Up to where the prologue was read, a custom fragment may write anything
+  return isStrict !== null && markers.some(marker => {
+    const index = code.indexOf(marker);
+    return index !== -1 && index <= i;
+  }) ? null : isStrict;
 }
 
 /**
@@ -159,24 +168,27 @@ function isStrictScript(code) {
  * merged code holding `<!--` would not end at `</script>` after one holding `<script`
  *
  * @param {boolean} holdsCommentStart - Whether the merged script holds `<!--` so far
- * @param {string} first - The merged script’s first code
+ * @param {boolean | null} isStrictFirst - Whether the merged script’s first code is strict, as
+ *  `isStrictScript` tells
  * @param {string} next
+ * @param {string[]} [markers] - Custom fragment placeholder markers
  * @returns {boolean}
  */
-function canScriptFollow(holdsCommentStart, first, next) {
+function canScriptFollow(holdsCommentStart, isStrictFirst, next, markers = []) {
   if (holdsCommentStart && RE_SCRIPT_START_TEXT.test(next)) return false;
-  const isStrict = isStrictScript(next);
-  return isStrict !== null && isStrict === isStrictScript(first);
+  const isStrict = isStrictScript(next, markers);
+  return isStrict !== null && isStrict === isStrictFirst;
 }
 
 /**
- * Whether script code starts with `-->`, after block comments if any, a comment
- * only at the start of a line (or of a script)
+ * Whether script code starts with `-->`, a comment only at the start of a line (or of a
+ * script), or a custom fragment, which may write one, after block comments if any
  *
  * @param {string} code
+ * @param {string[]} markers - Custom fragment placeholder markers
  * @returns {boolean}
  */
-function startsWithCloseComment(code) {
+function startsWithCloseComment(code, markers) {
   let i = 0;
   while (code.startsWith('/*', i)) {
     const end = code.indexOf('*/', i + 2);
@@ -184,7 +196,7 @@ function startsWithCloseComment(code) {
     i = end + 2;
     while (RE_JS_SPACE.test(code.charAt(i))) i++;
   }
-  return code.startsWith('-->', i);
+  return code.startsWith('-->', i) || markers.some(marker => code.startsWith(marker, i));
 }
 
 /**
@@ -209,7 +221,7 @@ function joinScripts(parts, markers) {
       // What JavaScript reads as a comment running to the end of the line
       const endsWithComment = lastLine.includes('//') || lastLine.includes('<!--') || lastLine.includes('-->') ||
         markers.some(marker => codePrev.endsWith(marker));
-      const startsWithComment = startsWithCloseComment(code) || markers.some(marker => code.startsWith(marker));
+      const startsWithComment = startsWithCloseComment(code, markers);
       pieces.push((endsWithComment ? '\n;' : (codePrev.endsWith(';') ? '' : ';')) + (startsWithComment ? '\n' : ''));
     }
     pieces.push(code);
@@ -323,6 +335,7 @@ export {
   canStyleSheetsJoin,
   getMergeKey,
   holdsHashbang,
+  isStrictScript,
   joinScripts,
   joinStyleSheets
 };

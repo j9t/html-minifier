@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
+* Removed `mergeScripts` from the `comprehensive` preset and the web version’s defaults, and marked it unsafe there—across the backtest corpus, it saved 0.02% before compression and none after (Gzip and Brotli output grew slightly), while an uncaught error in a merged script stops the scripts merged after it
 * Clarified that `processScripts` minifies the content of matching `script` elements as HTML, and corrected the web version’s pre-filling the option with `text/html`
 
 ## [5.5.3] - 2026-12-08
