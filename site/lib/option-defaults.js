@@ -86,7 +86,7 @@ const siteConfig = {
     inputType: 'number'
   },
   mergeRemovingIDs: {
-    label: 'Also merge <code>style</code> and <code>script</code> elements with an <code>id</code>, removing the IDs of merged elements',
+    label: 'Also merge styles and scripts with IDs',
     unsafe: true
   },
   mergeScripts: {
