@@ -75,7 +75,7 @@ const warningsLossless = new Set([
   'UnsupportedPseudoElement'
 ]);
 
-const RE_CSS_COMMENT_OR_STRING = /\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/g;
+const RE_CSS_ESCAPE_COMMENT_OR_STRING = /\\[\s\S]|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/g;
 const RE_CDATA_MARKER = /<!\[CDATA\[|\]\]>/;
 const RE_SVGO_EMPTY_ATTRIBUTE = / ([^\s"'<>/=]+)=""/g;
 const RE_SVG_START = /^<svg(?=[\s/>])/;
@@ -559,7 +559,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
             // custom-fragment UIDs (long lowercase alphanumeric runs), or a media query
             // (an invalid one matches nothing, an empty one everything). Dropping what it can’t
             // read is what it warns about, which emptying a style sheet of unused rules is not.
-            const isCDATA = RE_CDATA_MARKER.test(text) && RE_CDATA_MARKER.test(text.replace(RE_CSS_COMMENT_OR_STRING, ' '));
+            const isCDATA = RE_CDATA_MARKER.test(text) && RE_CDATA_MARKER.test(text.replace(RE_CSS_ESCAPE_COMMENT_OR_STRING, ' '));
             const uidPattern = /[a-z0-9]{10,}/; // UIDs are long alphanumeric strings
             const hasUID = uidPattern.test(text) && !isCDATA; // Exclude CDATA from UID detection
             const looksLikeTemplate = (text.includes('<') || text.includes('>')) && !isCDATA;

@@ -280,6 +280,7 @@ describe('CSS', () => {
       // CDATA markers in comments and strings, which browsers don’t read as such
       '<style>/*<![CDATA[*/ a { color: red; *zoom: 1 } /*]]>*/</style>',
       '<style>a { content: "<![CDATA[ ]]>"; *zoom: 1 }</style>',
+      '<style>.a\\"b { top: 0 } p { color: red; *zoom: 1 } a { content: "<![CDATA[ ]]>" }</style>',
       '<p style="color: red; *zoom: 1">a</p>',
       '<p style="color: red; *zoom: 1; margin: 0">a</p>'
     ];
