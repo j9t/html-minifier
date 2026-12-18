@@ -7359,9 +7359,9 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { decodeEntities: false }), input);
     output = '<div style=\'font: "monospace"\'>foo$</div>';
     assert.strictEqual(await minify(input, { decodeEntities: true }), output);
-    output = '<div style="">foo&dollar;</div>'; // Lightning CSS rejects invalid CSS with HTML entities
-    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
-    assert.strictEqual(await minify(input, { decodeEntities: false, minifyCSS: true }), output);
+    // Lightning CSS can’t read HTML entities, so the CSS is kept
+    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
+    assert.strictEqual(await minify(input, { decodeEntities: false, minifyCSS: true }), input);
     output = '<div style=\'font:"monospace"\'>foo$</div>'; // With `decodeEntities`, CSS becomes valid
     assert.strictEqual(await minify(input, { decodeEntities: true, minifyCSS: true }), output);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
