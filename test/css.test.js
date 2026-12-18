@@ -277,6 +277,9 @@ describe('CSS', () => {
       '<style>@media print { a { color: red; *zoom: 1 } }</style>',
       '<style>a { color: red; @keyframes b { from { top: 0 } } margin: 0 }</style>',
       '<style>a { color: red; @property --b { syntax: "invalid"; inherits: false } margin: 0 }</style>',
+      // CDATA markers in comments and strings, which browsers don’t read as such
+      '<style>/*<![CDATA[*/ a { color: red; *zoom: 1 } /*]]>*/</style>',
+      '<style>a { content: "<![CDATA[ ]]>"; *zoom: 1 }</style>',
       '<p style="color: red; *zoom: 1">a</p>',
       '<p style="color: red; *zoom: 1; margin: 0">a</p>'
     ];
