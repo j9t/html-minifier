@@ -1062,7 +1062,7 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { minifyCSS: true }), input);
   });
 
-  test('Removes CDATA sections from scripts and styles', async () => {
+  test('Handles CDATA sections in scripts and styles', async () => {
     let input, output;
 
     input = '<script><![CDATA[\nalert(1)\n]]></script>';
@@ -1138,10 +1138,10 @@ describe('HTML', () => {
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, minifyJS: true }));
 
+    // Lightning CSS can’t read CDATA markers, so the CSS is kept
     input = '<style><![CDATA[\np.a{background:red}\n]]></style>';
     assert.strictEqual(await minify(input), input);
-    output = '<style></style>';
-    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.rejects(
       minify(input, { continueOnMinifyError: false, minifyCSS: true }),
@@ -1150,8 +1150,7 @@ describe('HTML', () => {
 
     input = '<style><![CDATA[p.b{background:red}]]></style>';
     assert.strictEqual(await minify(input), input);
-    output = '<style></style>';
-    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.rejects(
       minify(input, { continueOnMinifyError: false, minifyCSS: true }),
@@ -1160,8 +1159,7 @@ describe('HTML', () => {
 
     input = '<style><![CDATA[p.c{background:red}\n]]></style>';
     assert.strictEqual(await minify(input), input);
-    output = '<style></style>';
-    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.rejects(
       minify(input, { continueOnMinifyError: false, minifyCSS: true }),
@@ -1170,8 +1168,7 @@ describe('HTML', () => {
 
     input = '<style><![CDATA[\np.d{background:red}]]></style>';
     assert.strictEqual(await minify(input), input);
-    output = '<style></style>';
-    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.rejects(
       minify(input, { continueOnMinifyError: false, minifyCSS: true }),
@@ -1180,8 +1177,7 @@ describe('HTML', () => {
 
     input = '<style><![CDATA[p.e{background:red}\np.f{background:red}\np.g{background:red}]]></style>';
     assert.strictEqual(await minify(input), input);
-    output = '<style></style>'; // Lightning CSS rejects invalid CSS with `CDATA` markers
-    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.rejects(
       minify(input, { continueOnMinifyError: false, minifyCSS: true }),
@@ -1190,8 +1186,7 @@ describe('HTML', () => {
 
     input = '<style>p.h{background:red}<![CDATA[\np.i{background:red}\n]]>p.j{background:red}</style>';
     assert.strictEqual(await minify(input), input);
-    output = '<style>p.h{background:red}</style>'; // Lightning CSS parses valid CSS before invalid CDATA
-    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.rejects(
       minify(input, { continueOnMinifyError: false, minifyCSS: true }),
@@ -1200,8 +1195,7 @@ describe('HTML', () => {
 
     input = '<style>/* <![CDATA[ */p { color: red } // ]]></style>';
     assert.strictEqual(await minify(input), input);
-    output = '<style>p{color:red}</style>';
-    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.rejects(
       minify(input, { continueOnMinifyError: false, minifyCSS: true }),

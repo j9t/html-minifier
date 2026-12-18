@@ -75,8 +75,6 @@ const warningsLossless = new Set([
   'UnsupportedPseudoElement'
 ]);
 
-const RE_CSS_ESCAPE_COMMENT_OR_STRING = /\\[\s\S]|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/g;
-const RE_CDATA_MARKER = /<!\[CDATA\[|\]\]>/;
 const RE_SVGO_EMPTY_ATTRIBUTE = / ([^\s"'<>/=]+)=""/g;
 const RE_SVG_START = /^<svg(?=[\s/>])/;
 const RE_QUOTED_VALUE = /"[^"]*"|'[^']*'/g;
@@ -552,20 +550,9 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
 
             const outputCSS = unwrapCSS(result.code.toString(), type);
 
-            // Where Lightning CSS may have dropped valid CSS, keep the original—except with CDATA
-            // markers outside comments and strings, which browsers can’t read, either (`// ]]>`
-            // counts, as `//` starts no comment). Keep it, too, where Lightning CSS
-            // emptied template syntax (`<?php ?>`, `{{ }}`: `<` or `>` without `CDATA`),
-            // custom-fragment UIDs (long lowercase alphanumeric runs), or a media query
-            // (an invalid one matches nothing, an empty one everything). Dropping what it can’t
-            // read is what it warns about, which emptying a style sheet of unused rules is not.
-            const isCDATA = RE_CDATA_MARKER.test(text) && RE_CDATA_MARKER.test(text.replace(RE_CSS_ESCAPE_COMMENT_OR_STRING, ' '));
-            const uidPattern = /[a-z0-9]{10,}/; // UIDs are long alphanumeric strings
-            const hasUID = uidPattern.test(text) && !isCDATA; // Exclude CDATA from UID detection
-            const looksLikeTemplate = (text.includes('<') || text.includes('>')) && !isCDATA;
-
-            const isEmptied = text.trim() && !outputCSS.trim() && (type === 'media' || (warnings.length > 0 && (looksLikeTemplate || hasUID)));
-            const css = (isLossy && !isCDATA) || isEmptied ? text : outputCSS;
+            // Keep the original where Lightning CSS may have dropped valid CSS or template syntax,
+            // or emptied a media query (an invalid one matches nothing, an empty one everything)
+            const css = isLossy || (type === 'media' && !outputCSS.trim()) ? text : outputCSS;
             return /** @type {CSSResult} */ ({ css, warnings });
           });
           report(resolved.warnings);
