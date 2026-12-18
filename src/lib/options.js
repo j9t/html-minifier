@@ -64,6 +64,17 @@ import { optionDefinitions, optionDefaults } from './option-definitions.js';
  */
 
 const RE_SCOPE_AT_RULE = /@scope\b/i;
+
+// Lightning CSS warnings on what it passes through, or what browsers drop as well; with
+// others, it may drop valid CSS, too, like the declarations before what it can’t read
+//
+// @@ Narrow once Lightning CSS >1.33.0 keeps them (#1358 there; `@scope` needs #1165)
+const warningsLossless = new Set([
+  'UnexpectedImportRule',
+  'UnsupportedPseudoClass',
+  'UnsupportedPseudoElement'
+]);
+
 const RE_SVGO_EMPTY_ATTRIBUTE = / ([^\s"'<>/=]+)=""/g;
 const RE_SVG_START = /^<svg(?=[\s/>])/;
 const RE_QUOTED_VALUE = /"[^"]*"|'[^']*'/g;
@@ -527,8 +538,11 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
             // at-rule), which is why the wording stops at “reported”
             /** @type {string[]} */
             const warnings = [];
+            let isLossy = false;
             if (result.warnings) {
               for (const warning of result.warnings) {
+                // Selector errors carry their kind in `value`
+                isLossy ||= !warningsLossless.has(warning.type === 'SelectorError' ? warning.value?.type : warning.type);
                 const at = warning.loc ? ` (line ${warning.loc.line}, column ${warning.loc.column})` : '';
                 warnings.push(`Warning: Lightning CSS reported invalid CSS${at}: ${warning.message}`);
               }
@@ -536,17 +550,9 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
 
             const outputCSS = unwrapCSS(result.code.toString(), type);
 
-            // Where Lightning CSS emptied template syntax (`<?php ?>`, `{{ }}`: `<` or `>` without
-            // `CDATA`), custom-fragment UIDs (long lowercase alphanumeric runs), or a media query
-            // (an invalid one matches nothing, an empty one everything), keep the original;
-            // CDATA sections, entities, and other invalid CSS may go. Dropping what it can’t
-            // read is what it warns about, which emptying a style sheet of unused rules is not.
-            const isCDATA = text.includes('<![CDATA[');
-            const uidPattern = /[a-z0-9]{10,}/; // UIDs are long alphanumeric strings
-            const hasUID = uidPattern.test(text) && !isCDATA; // Exclude CDATA from UID detection
-            const looksLikeTemplate = (text.includes('<') || text.includes('>')) && !isCDATA;
-
-            const css = (text.trim() && !outputCSS.trim() && (type === 'media' || (warnings.length > 0 && (looksLikeTemplate || hasUID)))) ? text : outputCSS;
+            // Keep the original where Lightning CSS may have dropped valid CSS or template syntax,
+            // or emptied a media query (an invalid one matches nothing, an empty one everything)
+            const css = isLossy || (type === 'media' && !outputCSS.trim()) ? text : outputCSS;
             return /** @type {CSSResult} */ ({ css, warnings });
           });
           report(resolved.warnings);

@@ -265,13 +265,54 @@ describe('CSS', () => {
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, minifyCSS: true }));
   });
 
+  test('Keeps the original CSS where Lightning CSS would drop valid declarations', async () => {
+    const inputs = [
+      // Declarations directly in `@scope`
+      '<style>@scope (.poem) { white-space: pre-line }</style>',
+      '<style>@scope (.poem) { white-space: pre-line; p { color: red } }</style>',
+      '<style>@scope (.poem) { color: red }</style>',
+      // Valid declarations before an invalid one
+      '<style>a { color: red; *zoom: 1 } b { top: 0 }</style>',
+      '<style>a { color: red; *zoom: 1; margin: 0 }</style>',
+      '<style>@media print { a { color: red; *zoom: 1 } }</style>',
+      '<style>a { color: red; @keyframes b { from { top: 0 } } margin: 0 }</style>',
+      '<style>a { color: red; @property --b { syntax: "invalid"; inherits: false } margin: 0 }</style>',
+      // CDATA markers in comments and strings, which browsers don’t read as such
+      '<style>/*<![CDATA[*/ a { color: red; *zoom: 1 } /*]]>*/</style>',
+      '<style>a { content: "<![CDATA[ ]]>"; *zoom: 1 }</style>',
+      '<style>.a\\"b { top: 0 } p { color: red; *zoom: 1 } a { content: "<![CDATA[ ]]>" }</style>',
+      '<p style="color: red; *zoom: 1">a</p>',
+      '<p style="color: red; *zoom: 1; margin: 0">a</p>'
+    ];
+    for (const input of inputs) {
+      const logs = [];
+      const output = await minify(input, { minifyCSS: true, log: message => logs.push(String(message)) });
+      assert.strictEqual(output, input);
+      assert.ok(logs.some(message => message.startsWith('Warning: Lightning CSS reported invalid CSS')), input);
+    }
+  });
+
+  test('Minifies CSS whose warnings cost no valid declarations', async () => {
+    assert.strictEqual(
+      await minify('<style>a:unknown { color: red } a::unknown { color: red }</style>', { minifyCSS: true }),
+      '<style>a:unknown{color:red}a::unknown{color:red}</style>'
+    );
+    assert.strictEqual(
+      await minify('<style>@scope (.poem) { & { white-space: pre-line } }</style>', { minifyCSS: true }),
+      '<style>@scope(.poem){&{white-space:pre-line}}</style>'
+    );
+    assert.strictEqual(
+      await minify('<style>a { color: red } @import "b.css";</style>', { minifyCSS: true }),
+      '<style>a{color:red}</style>'
+    );
+  });
+
   test('Reports invalid CSS Lightning CSS flags under error recovery', async () => {
     const input = '<style>@property --p{syntax:"<percentage>";inherits:false;initial-value:0}.a{color:red}</style>';
     const logs = [];
     const output = await minify(input, { minifyCSS: true, log: message => logs.push(String(message)) });
 
-    assert.ok(output.includes('.a{color:red}'), 'Valid rules should still be minified');
-    assert.ok(!output.includes('@property'), 'Invalid rule should be skipped, as browsers skip it');
+    assert.strictEqual(output, input, 'The style sheet should be kept, as warnings don’t tell what else was dropped');
     assert.ok(
       logs.some(message => message.startsWith('Warning: Lightning CSS reported invalid CSS')),
       'The rule should be reported through `log`'

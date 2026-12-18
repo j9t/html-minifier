@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 * Fixed `mergeScripts` merging scripts with a `"use strict"` directive with scripts without one, which made the latter strict (where code that isn’t may throw) or the former not
 * Fixed `collapseWhitespace`, `minifyCSS`, `removeUnusedCSS`, and `mergeStyles` changing style sheets that Angular renders on the server (with `ng-app-id`), which Angular then no longer reused, adding its own copies instead and leaving the originals in place
+* Fixed `minifyCSS` dropping valid CSS along with what Lightning CSS can’t parse, like declarations directly in `@scope`, or those before an invalid one (e.g., `color: red; *zoom: 1`); such style sheets and `style` attributes are now kept as written
 
 ### Added
 
