@@ -1,64 +1,16 @@
 /**
  * URL minification using Node’s WHATWG URL API
  *
- * Produces the shortest equivalent URL representation:
- * - Same origin: shortest of root-relative or path-relative
+ * Produces the shortest URL that works on any page of the site:
+ * - Same origin: root-relative (`/path`)
  * - Cross-origin, same scheme: scheme-relative (`//host/path`)
+ * - Relative to the page: as written
  * - Otherwise: normalized absolute URL
  */
 
 const REJECTED_SCHEMES = new Set(['data:', 'javascript:', 'mailto:']);
 
 const DIRECTORY_INDEXES = ['index.html', 'index.htm'];
-
-/**
- * Get the directory portion of a pathname (up to and including the last `/`).
- * @param {string} pathname
- * @returns {string}
- */
-function getDirectory(pathname) {
-  const lastSlash = pathname.lastIndexOf('/');
-  return pathname.slice(0, lastSlash + 1);
-}
-
-/**
- * Compute a path-relative URL from a base directory to a target path.
- * @param {string} baseDir - Base directory path (must end with `/`)
- * @param {string} targetPath - Target pathname
- * @returns {string}
- */
-function relativize(baseDir, targetPath) {
-  const baseSegments = baseDir.split('/').filter(Boolean);
-  const targetSegments = targetPath.split('/').filter(Boolean);
-  const isDirectoryTarget = targetPath.endsWith('/');
-
-  let common = 0;
-  while (
-    common < baseSegments.length &&
-    common < targetSegments.length &&
-    baseSegments[common] === targetSegments[common]
-  ) {
-    // Stop before the last target segment only for file targets (not directories)
-    if (!isDirectoryTarget && common === targetSegments.length - 1) break;
-    common++;
-  }
-
-  const ups = baseSegments.length - common;
-  const remaining = targetSegments.slice(common);
-
-  let relative = '../'.repeat(ups) + remaining.join('/');
-
-  if (isDirectoryTarget && relative !== '' && !relative.endsWith('/')) {
-    relative += '/';
-  }
-
-  // For directory targets, empty result means same directory
-  if (relative === '' && isDirectoryTarget) {
-    return './';
-  }
-
-  return relative;
-}
 
 /**
  * Remove directory index from the end of a pathname.
@@ -76,8 +28,8 @@ function removeDirectoryIndex(pathname) {
 
 /**
  * Create a URL minifier function for the given site context.
- * @param {string} site - The site base URL (used to compute relative URLs)
- * @returns {(url: string) => string} Minifier function that returns the shortest URL
+ * @param {string} site - The site’s URL (its origin is what URLs are shortened against)
+ * @returns {(url: string) => string} Minifier function
  */
 export function createUrlMinifier(site) {
   let baseUrl;
@@ -98,8 +50,8 @@ export function createUrlMinifier(site) {
     try {
       targetUrl = new URL(url);
     } catch {
-      // Not a valid absolute URL—try resolving against base
-      if (baseUrl) {
+      // Without the page’s URL, only what starts with a slash can be resolved
+      if (baseUrl && trimmed[0] === '/') {
         try {
           targetUrl = new URL(url, baseUrl);
         } catch {
@@ -130,17 +82,13 @@ export function createUrlMinifier(site) {
       targetUrl.hostname === baseUrl.hostname &&
       targetUrl.port === baseUrl.port;
 
-    if (!sameOrigin) {
-      if (targetUrl.protocol === baseUrl.protocol) {
-        return '//' + targetUrl.host + targetUrl.pathname + suffix;
-      }
-      return targetUrl.href;
+    // A path starting with `//` would name a host, so it needs its own in front
+    if (sameOrigin && !targetUrl.pathname.startsWith('//')) {
+      return targetUrl.pathname + suffix;
     }
 
-    const targetPath = targetUrl.pathname;
-    const rootRelative = targetPath + suffix;
-    const pathRelative = relativize(getDirectory(baseUrl.pathname), targetPath) + suffix;
-
-    return pathRelative && pathRelative.length < rootRelative.length ? pathRelative : rootRelative;
+    return targetUrl.protocol === baseUrl.protocol
+      ? '//' + targetUrl.host + targetUrl.pathname + suffix
+      : targetUrl.href;
   };
 }

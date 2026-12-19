@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed `mergeScripts` merging scripts with a `"use strict"` directive with scripts without one, which made the latter strict (where code that isn’t may throw) or the former not
 * Fixed `collapseWhitespace`, `minifyCSS`, `removeUnusedCSS`, and `mergeStyles` changing style sheets that Angular renders on the server (with `ng-app-id`), which Angular then no longer reused, adding its own copies instead and leaving the originals in place
 * Fixed `minifyCSS` dropping valid CSS along with what Lightning CSS can’t parse, like declarations directly in `@scope`, or those before an invalid one (e.g., `color: red; *zoom: 1`); such style sheets and `style` attributes are now kept as written
+* Fixed `minifyURLs` breaking links on pages in other directories than the URL it’s given, by making URLs on the same origin root-relative (`/blog/post.html`) rather than relative to that URL (`post.html`), and leaving URLs relative to the page as written; the site’s URL can now be set once for all pages
+* Fixed `minifyURLs` shortening URLs with a path that starts with `//` (e.g., `https://example.com//path`) to ones that may name another host
 
 ### Added
 
