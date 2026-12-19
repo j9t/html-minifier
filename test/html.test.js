@@ -5194,6 +5194,36 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps the host of URLs whose path may turn out to start with `//`', async () => {
+    /** @type {[string, string][]} */
+    const cases = [
+      // Character references, which browsers decode
+      ['https://example.com/&#47;b.example/', '//example.com/&#47;b.example/'],
+      ['https://example.com/&bsol;b.example/', '//example.com/&bsol;b.example/'],
+      ['https://example.com/&Tab;/b.example/', '//example.com/&Tab;/b.example/'],
+      // Custom fragments, which may render as nothing or a slash
+      ['https://example.com/<?= $a ?>/b/', '//example.com/<?= $a ?>/b/'],
+      ['https://example.com/<?= $a ?><?= $b ?>/c/', '//example.com/<?= $a ?><?= $b ?>/c/'],
+      // Already without a host, so left as written
+      ['/<?= $a ?>/b/', '/<?= $a ?>/b/'],
+      ['/&#47;b.example/', '/&#47;b.example/'],
+      // Not at the start of the path
+      ['https://example.com/a/<?= $b ?>/c/', '/a/<?= $b ?>/c/'],
+      ['https://example.com/a&amp;b/', '/a&amp;b/'],
+      ['https://example.com/?a=<?= $b ?>&amp;c', '/?a=<?= $b ?>&amp;c']
+    ];
+    const options = { minifyURLs: 'https://example.com/' };
+
+    for (const [url, expected] of cases) {
+      assert.strictEqual(await minify(`<form action="${url}"></form>`, options), `<form action="${expected}"></form>`);
+    }
+
+    assert.strictEqual(
+      await minify('<p style="background: url(https://example.com/<?= $a ?>/b.png)">c</p>', { ...options, minifyCSS: true }),
+      '<p style="background:url(//example.com/<?= $a ?>/b.png)">c</p>'
+    );
+  });
+
   test('Handles an attribute value that needs asynchronous work', async () => {
     // With `decodeEntities`, a value holding a character reference is decoded through a
     // lazily imported module, which makes normalizing it—and so writing out the start
