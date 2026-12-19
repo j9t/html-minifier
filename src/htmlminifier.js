@@ -410,7 +410,8 @@ import { toFragment, replaceCustomFragments, isMinifiedCSSSafe, isMinifiedJSSafe
  *
  * @prop {boolean | string | {site?: string} | ((text: string) => Promise<string> | string)} [minifyURLs]
  *  When true, enables URL rewriting/minification. If an object is provided,
- *  the `site` property sets the base URL for computing relative paths.
+ *  the `site` property sets the site’s URL, to shorten URLs against its origin
+ *  (e.g., to `/path`) so that they work on any page of the site.
  *  If a string is provided, it is treated as an `{ site: string }` options
  *  object. If a function is provided, it will be used to perform custom URL
  *  minification. If disabled, URLs are not minified.

@@ -1058,7 +1058,7 @@ describe('CSS', () => {
       const options = { minifyCSS: true, minifyURLs: 'https://example.com/x/', removeUnusedCSS: true };
       assert.strictEqual(
         await minify(input, options),
-        '<style>.a{background:url(a.png)}</style><div class="a" style="background:url(b.png)"></div>'
+        '<style>.a{background:url(/x/a.png)}</style><div class="a" style="background:url(/x/b.png)"></div>'
       );
       assert.strictEqual(await minify(input, { ...options, canMinifyCSS: () => false }), input);
     });

@@ -5076,12 +5076,12 @@ describe('HTML', () => {
     let input, output;
 
     input = '<link rel="stylesheet" href="https://example.com/style.css"><form action="https://example.com/folder/folder2/index.html"><a href="https://example.com/folder/file.html">link</a></form>';
-    output = '<link rel="stylesheet" href="/style.css"><form action="folder2/"><a href="file.html">link</a></form>';
+    output = '<link rel="stylesheet" href="/style.css"><form action="/folder/folder2/"><a href="/folder/file.html">link</a></form>';
     assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com/folder/' }), output);
     assert.strictEqual(await minify(input, { minifyURLs: { site: 'https://example.com/folder/' } }), output);
 
     input = '<a class="test"   href="https://example.com/foo/bar">Test</a>';
-    output = '<a class=test href=foo/bar>Test</a>';
+    output = '<a class=test href=/foo/bar>Test</a>';
     assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com', removeAttributeQuotes: true, collapseWhitespace: true }), output);
 
     input = '<link rel="canonical" href="https://example.com/">';
@@ -5093,7 +5093,7 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { minifyURLs: { site: 'https://example.com/' } }), input);
     output = '<style>body{background:url(https://example.com/bg.png)}</style>'; // Lightning CSS removes unnecessary quotes
     assert.strictEqual(await minify(input, { minifyCSS: true }), output);
-    output = '<style>body{background:url(bg.png)}</style>'; // Lightning CSS removes unnecessary quotes
+    output = '<style>body{background:url(/bg.png)}</style>'; // Lightning CSS removes unnecessary quotes
     assert.strictEqual(await minify(input, { minifyCSS: true, minifyURLs: 'https://example.com/' }), output);
     assert.strictEqual(await minify(input, { minifyCSS: true, minifyURLs: { site: 'https://example.com/' } }), output);
 
@@ -5101,18 +5101,16 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { minifyURLs: { site: 'https://example.com/foo bar/' } }), input);
     output = '<style>body{background:url("https://example.com/foo bar/bg.png")}</style>';
     assert.strictEqual(await minify(input, { minifyCSS: true }), output);
-    output = '<style>body{background:url(bg.png)}</style>'; // Lightning CSS removes quotes when URL no longer has spaces
+    output = '<style>body{background:url(/foo%20bar/bg.png)}</style>'; // Lightning CSS removes quotes when URL no longer has spaces
     assert.strictEqual(await minify(input, { minifyCSS: true, minifyURLs: { site: 'https://example.com/foo bar/' } }), output);
 
     input = '<style>body { background: url("https://example.com/foo bar/(baz)/bg.png") }</style>';
     assert.strictEqual(await minify(input, { minifyURLs: { site: 'https://example.com/' } }), input);
     assert.strictEqual(await minify(input, { minifyURLs: { site: 'https://example.com/foo%20bar/' } }), input);
     assert.strictEqual(await minify(input, { minifyURLs: { site: 'https://example.com/foo%20bar/(baz)/' } }), input);
-    output = '<style>body{background:url(foo%20bar/\\(baz\\)/bg.png)}</style>'; // Lightning CSS encodes space, escapes parentheses
+    output = '<style>body{background:url(/foo%20bar/\\(baz\\)/bg.png)}</style>'; // Lightning CSS escapes parentheses
     assert.strictEqual(await minify(input, { minifyCSS: true, minifyURLs: { site: 'https://example.com/' } }), output);
-    output = '<style>body{background:url(\\(baz\\)/bg.png)}</style>'; // Lightning CSS escapes parentheses
     assert.strictEqual(await minify(input, { minifyCSS: true, minifyURLs: { site: 'https://example.com/foo%20bar/' } }), output);
-    output = '<style>body{background:url(bg.png)}</style>'; // Lightning CSS removes unnecessary quotes
     assert.strictEqual(await minify(input, { minifyCSS: true, minifyURLs: { site: 'https://example.com/foo%20bar/(baz)/' } }), output);
 
     input = '<img src="http://cdn.example.com/foo.png">';
@@ -5124,10 +5122,10 @@ describe('HTML', () => {
       '<video src="https://example.com/a/v.mp4" poster="https://example.com/a/p.jpg"><source src="https://example.com/a/v.webm"><track src="https://example.com/a/v.vtt"></video>' +
       '<audio src="https://example.com/a/s.mp3"></audio>' +
       '<form><button formaction="https://example.com/a/send">Send</button><input type="submit" formaction="https://example.com/a/send"></form>';
-    output = '<iframe src="frame.html"></iframe><embed src="e.swf">' +
-      '<video src="v.mp4" poster="p.jpg"><source src="v.webm"><track src="v.vtt"></video>' +
-      '<audio src="s.mp3"></audio>' +
-      '<form><button formaction="send">Send</button><input type="submit" formaction="send"></form>';
+    output = '<iframe src="/a/frame.html"></iframe><embed src="/a/e.swf">' +
+      '<video src="/a/v.mp4" poster="/a/p.jpg"><source src="/a/v.webm"><track src="/a/v.vtt"></video>' +
+      '<audio src="/a/s.mp3"></audio>' +
+      '<form><button formaction="/a/send">Send</button><input type="submit" formaction="/a/send"></form>';
     assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com/a/' }), output);
 
     // A legacy `script for` names an element, not a URL
@@ -5136,7 +5134,7 @@ describe('HTML', () => {
 
     // Directory index removal for index.htm
     input = '<a href="https://example.com/folder/index.htm">link</a>';
-    output = '<a href="folder/">link</a>';
+    output = '<a href="/folder/">link</a>';
     assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com/' }), output);
 
     // Root directory index should produce `/`, not empty string
@@ -5148,26 +5146,6 @@ describe('HTML', () => {
     input = '<a href="https://example.com/page.html">link</a>';
     output = '<a href="https://example.com/page.html">link</a>';
     assert.strictEqual(await minify(input, { minifyURLs: 'http://example.com/' }), output);
-
-    // Directory targets: Same directory should produce './'
-    input = '<a href="https://example.com/folder/">link</a>';
-    output = '<a href="./">link</a>';
-    assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com/folder/' }), output);
-
-    // Directory targets: Subdirectory
-    input = '<a href="https://example.com/folder/sub/">link</a>';
-    output = '<a href="sub/">link</a>';
-    assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com/folder/' }), output);
-
-    // Directory targets: Sibling directory (path-relative shorter)
-    input = '<a href="https://example.com/a/b/other/">link</a>';
-    output = '<a href="../other/">link</a>';
-    assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com/a/b/current/' }), output);
-
-    // Directory targets: Parent directory (path-relative shorter)
-    input = '<a href="https://example.com/a/b/">link</a>';
-    output = '<a href="../">link</a>';
-    assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com/a/b/c/' }), output);
 
     // Userinfo preservation: Same origin
     input = '<a href="https://user:pass@example.com/page.html">link</a>';
@@ -5184,6 +5162,36 @@ describe('HTML', () => {
     // Query-only URLs should be preserved as-is
     input = '<a href="?q=1">link</a>';
     assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com/folder/' }), input);
+  });
+
+  test('Shortens URLs so that they work on any page of the site', async () => {
+    /** @type {[string, string, string][]} */
+    const cases = [
+      // Wherever in the site the page is, as its location isn’t known
+      ['https://example.com/', 'https://example.com/blog/b.html', '/blog/b.html'],
+      ['https://example.com/', '/blog/../b.html', '/b.html'],
+      ['https://example.com/', 'https://example.com/blog/?q=1#a', '/blog/?q=1#a'],
+      // Sites under a path, with links inside and outside it
+      ['https://example.com/project/', 'https://example.com/project/', '/project/'],
+      ['https://example.com/project/', 'https://example.com/project/b.html', '/project/b.html'],
+      ['https://example.com/project/', 'https://example.com/other/', '/other/'],
+      // Relative to the page, so left as written
+      ['https://example.com/', '../about.html', '../about.html'],
+      ['https://example.com/', 'blog/index.html', 'blog/index.html'],
+      ['https://example.com/', './', './'],
+      // Other hosts
+      ['https://example.com/', 'https://cdn.example.net/x.js', '//cdn.example.net/x.js'],
+      ['https://example.com/', '//cdn.example.net/a/../x.js', '//cdn.example.net/x.js'],
+      // A login in the site’s URL must not end up in the output
+      ['https://user:pass@example.com/', '/b.html', '/b.html'],
+      ['https://user:pass@example.com/', 'https://example.com/b.html', '/b.html'],
+      // A path starting with `//` would name a host
+      ['https://example.com/', 'https://example.com//b.html', '//example.com//b.html']
+    ];
+
+    for (const [site, url, expected] of cases) {
+      assert.strictEqual(await minify(`<a href="${url}">a</a>`, { minifyURLs: site }), `<a href="${expected}">a</a>`);
+    }
   });
 
   test('Handles an attribute value that needs asynchronous work', async () => {
@@ -5229,7 +5237,7 @@ describe('HTML', () => {
       '\n\n\n\n\n\t    https://example.com/zo om.png 1.00x">';
     output = '<source srcset="https://example.com/foo.gif, https://example.com/bar.jpg, baz moo 42w, https://example.com/zo om.png">';
     assert.strictEqual(await minify(input), output);
-    output = '<source srcset="foo.gif, bar.jpg, baz%20moo 42w, zo%20om.png">';
+    output = '<source srcset="/foo.gif, /bar.jpg, baz moo 42w, /zo%20om.png">';
     assert.strictEqual(await minify(input, { minifyURLs: { site: 'https://example.com/' } }), output);
   });
 
@@ -5267,7 +5275,7 @@ describe('HTML', () => {
 
     // `minifyURLs` must receive the full URL, commas included
     input = '<img srcset="https://example.com/image/fit=contain,width=320/a.jpg 320w, https://example.com/image/fit=contain,width=640/a.jpg 640w">';
-    output = '<img srcset="image/fit=contain,width=320/a.jpg 320w, image/fit=contain,width=640/a.jpg 640w">';
+    output = '<img srcset="/image/fit=contain,width=320/a.jpg 320w, /image/fit=contain,width=640/a.jpg 640w">';
     assert.strictEqual(await minify(input, { minifyURLs: { site: 'https://example.com/' } }), output);
   });
 
@@ -5285,7 +5293,7 @@ describe('HTML', () => {
 
     // `minifyURLs` applies to `imagesrcset` URLs
     input = '<link rel="preload" as="image" imagesrcset="https://example.com/a.jpg 320w, https://example.com/b.jpg 640w">';
-    output = '<link rel="preload" as="image" imagesrcset="a.jpg 320w, b.jpg 640w">';
+    output = '<link rel="preload" as="image" imagesrcset="/a.jpg 320w, /b.jpg 640w">';
     assert.strictEqual(await minify(input, { minifyURLs: { site: 'https://example.com/' } }), output);
 
     // `imagesrcset` on other elements stays untouched
@@ -7614,7 +7622,7 @@ describe('HTML', () => {
 
     // `minifyURLs` should apply inside `srcdoc` content
     input = '<iframe srcdoc="<a href=\'https://example.com/foo\'>x</a>"></iframe>';
-    output = '<iframe srcdoc="<a href=\'foo\'>x</a>"></iframe>';
+    output = '<iframe srcdoc="<a href=\'/foo\'>x</a>"></iframe>';
     assert.strictEqual(await minify(input, { minifyURLs: 'https://example.com/' }), output);
 
     // After collapsing whitespace to empty, iframe with empty `srcdoc` is preserved

@@ -151,7 +151,7 @@ function canonicalizeUrl(/** @type {string} */ value, /** @type {any} */ options
   if (!options.minifyURLs) return trim(value);
   const site = typeof options.minifyURLs === 'string' ? options.minifyURLs : options.minifyURLs.site;
   try {
-    return new URL(trim(value), site || 'https://example.org/dir/page.html').href
+    return new URL(trim(value), new URL('/dir/page.html', site || 'https://example.org/')).href
       .replace(/[?#]+(?=#|$)/, '')
       .replace(/\/index\.html?(?=[?#]|$)/, '/');
   } catch {

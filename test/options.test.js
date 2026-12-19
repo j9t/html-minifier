@@ -263,7 +263,7 @@ describe('Options', () => {
 
       assert.strictEqual(
         await minify(input, { minifyURLs: 'https://example.com/x/' }),
-        '<a href="y.html">y</a>'
+        '<a href="/x/y.html">y</a>'
       );
     });
   });
