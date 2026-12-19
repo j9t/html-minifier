@@ -12,6 +12,10 @@ const REJECTED_SCHEMES = new Set(['data:', 'javascript:', 'mailto:']);
 
 const DIRECTORY_INDEXES = ['index.html', 'index.htm'];
 
+// Paths that name a host without their own in front: those that start with `//`,
+// or may once character references are decoded and custom fragments rendered
+const RE_PATH_NEEDS_HOST = /^\/(?:\/|&|u([0-9a-f]{32})\d+u\1)/;
+
 /**
  * Remove directory index from the end of a pathname.
  * @param {string} pathname
@@ -87,9 +91,12 @@ export function createUrlMinifier(site) {
       targetUrl.hostname === baseUrl.hostname &&
       targetUrl.port === baseUrl.port;
 
-    // A path starting with `//` would name a host, so it needs its own in front
-    if (sameOrigin && !targetUrl.pathname.startsWith('//')) {
-      return targetUrl.pathname + suffix;
+    if (sameOrigin) {
+      if (!RE_PATH_NEEDS_HOST.test(targetUrl.pathname)) {
+        return targetUrl.pathname + suffix;
+      }
+      // Already without a scheme, so there is nothing to shorten
+      if (trimmed[0] === '/') return url;
     }
 
     return targetUrl.protocol === baseUrl.protocol
