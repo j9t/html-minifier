@@ -35,6 +35,11 @@ export function createUrlMinifier(site) {
   let baseUrl;
   try {
     baseUrl = site ? new URL(site) : null;
+    if (baseUrl) {
+      // URLs resolved against the site would inherit its login
+      baseUrl.username = '';
+      baseUrl.password = '';
+    }
   } catch {
     baseUrl = null;
   }

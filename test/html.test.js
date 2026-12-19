@@ -5182,6 +5182,9 @@ describe('HTML', () => {
       // Other hosts
       ['https://example.com/', 'https://cdn.example.net/x.js', '//cdn.example.net/x.js'],
       ['https://example.com/', '//cdn.example.net/a/../x.js', '//cdn.example.net/x.js'],
+      // A login in the site’s URL must not end up in the output
+      ['https://user:pass@example.com/', '/b.html', '/b.html'],
+      ['https://user:pass@example.com/', 'https://example.com/b.html', '/b.html'],
       // A path starting with `//` would name a host
       ['https://example.com/', 'https://example.com//b.html', '//example.com//b.html']
     ];

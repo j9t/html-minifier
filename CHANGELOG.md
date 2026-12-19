@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed `minifyCSS` dropping valid CSS along with what Lightning CSS can’t parse, like declarations directly in `@scope`, or those before an invalid one (e.g., `color: red; *zoom: 1`); such style sheets and `style` attributes are now kept as written
 * Fixed `minifyURLs` breaking links on pages in other directories than the URL it’s given, by making URLs on the same origin root-relative (`/blog/post.html`) rather than relative to that URL (`post.html`), and leaving URLs relative to the page as written; the site’s URL can now be set once for all pages
 * Fixed `minifyURLs` shortening URLs with a path that starts with `//` (e.g., `https://example.com//path`) to ones that may name another host
+* Fixed `minifyURLs` writing a login in the site’s URL (e.g., `https://user:pass@example.com/`) into root-relative URLs
 
 ### Added
 
