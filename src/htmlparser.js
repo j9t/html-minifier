@@ -539,7 +539,7 @@ export class HTMLParser {
 
     // Keeps the rest of the input as written, without end tags for what is open
     const keepRest = () => {
-      if (handler.processingInstruction) handler.processingInstruction(fullHtml.slice(pos));
+      if (handler.processingInstruction) handler.processingInstruction(fullHtml.slice(pos), true /* Rest of the input */);
       pos = fullLength;
       stack.length = 0;
       stackVersion++;

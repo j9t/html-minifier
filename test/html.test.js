@@ -7584,6 +7584,12 @@ describe('HTML', () => {
       assert.strictEqual(await minify(`<p>a  b</p>  <noscript>${nested}${payload}`, options), `<p>a b</p><noscript>${nested}${payload}`);
     }
 
+    // Whitespace at the end may be content
+    const open = '<noscript><!--</noscript>--><textarea>x  \n ';
+    for (const extra of [{}, { preserveLineBreaks: true }, { conservativeCollapse: true }]) {
+      assert.strictEqual(await minify(open, { ...options, ...extra }), open);
+    }
+
     // The same goes for the other two, and is reported
     for (const tag of ['noframes', 'noembed']) {
       /** @type {string[]} */
@@ -7608,7 +7614,7 @@ describe('HTML', () => {
       '<a title = \'&#39;  <!-- a --> <b>c</b>',
       '<p>a<img src=x onerror=alert(1) '
     ]) {
-      assert.strictEqual(await minify(input, options), input.trimEnd());
+      assert.strictEqual(await minify(input, options), input);
     }
   });
 

@@ -1068,6 +1068,8 @@ async function minifyHTML(value, options, partialMarkup) {
 
   const keepsEdges = keepsEdgeWhitespace(options);
 
+  // Whitespace the input ends in, which goes unless that end is kept as written
+  const inputEnd = RE_WS_END.exec(value)?.[0] ?? '';
   if (options.collapseWhitespace && !keepsEdges) {
     value = collapseWhitespace(value, options, true, true);
   }
@@ -1182,6 +1184,8 @@ async function minifyHTML(value, options, partialMarkup) {
   let openLtChecked = false;
   // Whether the latest text was kept verbatim, as in `pre` or `script`
   let textVerbatim = false;
+  // Whether the end of the input was kept as written, where whitespace may be content
+  let restKept = false;
   /** @type {string[]} */
   const ignoredMarkupChunks = [];
   // Placeholders of `htmlmin:ignore` blocks where whitespace collapses, each followed
@@ -1791,7 +1795,7 @@ async function minifyHTML(value, options, partialMarkup) {
       return;
     }
     // Tags start with `<` and end with `>`, so whitespace at either end belongs to text
-    if (!textVerbatim) {
+    if (!textVerbatim && !restKept) {
       let index = buffer.length - 1;
       while (index >= 0 && (buffer[index] === '' || RE_WS_ONLY.test(buffer[index] ?? ''))) {
         bufferSet(index--, '');
@@ -3387,10 +3391,11 @@ async function minifyHTML(value, options, partialMarkup) {
     },
     // Kept as written, as content may be inserted at one (`<template for>`);
     // so is a tag that is never closed, with what follows
-    processingInstruction: function (/** @type {string} */ text) {
+    processingInstruction: function (/** @type {string} */ text, /** @type {boolean | undefined} */ isRest) {
       hasChars = true;
+      restKept = Boolean(isRest);
       markOpenElementFilled();
-      commentFinalize(text);
+      commentFinalize(restKept ? text.replace(RE_WS_END, '') + inputEnd : text);
     },
     strayEnd: function () {
       removed = true;
@@ -3490,12 +3495,12 @@ async function minifyHTML(value, options, partialMarkup) {
   }
   // Collapsing also trims whitespace before trailing inline end tags; trimming the output
   // catches what it leaves at either end, like a space after a removed leading comment
-  if (options.collapseWhitespace && !keepsEdges) {
+  if (options.collapseWhitespace && !keepsEdges && !restKept) {
     squashTrailingWhitespace('br');
   }
   trimOutputWhitespace();
 
-  return joinResultSegments(buffer, bufferTags ?? [], markers, options, uidPattern
+  return joinResultSegments(buffer, bufferTags ?? [], markers, options, restKept, uidPattern
     ? function (/** @type {string} */ str) {
       return str.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ match, /** @type {string} */ prefix, /** @type {string} */ index, /** @type {string} */ suffix, /** @type {number} */ offset, /** @type {string} */ string) {
         const chunks = ignoredCustomMarkupChunks[+index];
@@ -3535,10 +3540,11 @@ async function minifyHTML(value, options, partialMarkup) {
  * @param {boolean[]} resultTags Whether each result belongs to a start or end tag
  * @param {string[]} markers Custom fragment and `htmlmin:ignore` placeholder markers
  * @param {ProcessedOptions} options
+ * @param {boolean} keepsEnd - Whether whitespace at the end stays
  * @param {Function} restoreCustom
  * @param {Function} restoreIgnore
  */
-function joinResultSegments(results, resultTags, markers, options, restoreCustom, restoreIgnore) {
+function joinResultSegments(results, resultTags, markers, options, keepsEnd, restoreCustom, restoreIgnore) {
   let str;
   const maxLineLength = options.maxLineLength;
 
@@ -3607,7 +3613,7 @@ function joinResultSegments(results, resultTags, markers, options, restoreCustom
     return str;
   }
   const trims = !keepsEdgeWhitespace(options);
-  return collapseWhitespace(str, options, trims, trims);
+  return collapseWhitespace(str, options, trims, trims && !keepsEnd, false, keepsEnd);
 }
 
 /**
