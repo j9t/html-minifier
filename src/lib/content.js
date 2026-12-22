@@ -4,6 +4,7 @@
 
 import {
   RE_ESCAPE_LT,
+  RE_STYLE_END,
   jsonScriptTypes
 } from './constants.js';
 import { isExecutableScript } from './attributes.js';
@@ -131,6 +132,24 @@ function hasJsonScriptType(attrs) {
   return false;
 }
 
+// Whether content would end the `script` or `style` element holding it, or,
+// by way of `<!--` and `<script`, keep a `script` element from ending at its end tag
+// https://html.spec.whatwg.org/multipage/scripting.html#restrictions-for-contents-of-script-elements
+/**
+ * @param {string} content
+ * @param {string} tag
+ */
+function breaksRawText(content, tag) {
+  if (tag !== 'script') {
+    return content.search(RE_STYLE_END) !== -1;
+  }
+  if (content.search(RE_SCRIPT_END) !== -1) {
+    return true;
+  }
+  const commentStart = content.indexOf('<!--');
+  return commentStart !== -1 && /<script[\s/>]/i.test(content.slice(commentStart));
+}
+
 /**
  * @param {string} text
  * @param {ProcessedOptions} options
@@ -148,7 +167,9 @@ async function processScript(text, options, tag, currentAttrs, minifyHTML) {
         return options.minifyJSON ? minifyJson(text, options) : text;
       }
       if (options.processScripts && rawValue && options.processScripts.indexOf(rawValue) > -1) {
-        return await minifyHTML(text, options);
+        // Minifying may decode what the template escapes for the element around it
+        const minified = await minifyHTML(text, options);
+        return breaksRawText(minified, tag) ? text : minified;
       }
     }
   }
