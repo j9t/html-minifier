@@ -6317,6 +6317,47 @@ describe('HTML', () => {
     );
   });
 
+  test('Keeps `processScripts` templates as written where minifying would end or leave the element', async () => {
+    const processScripts = ['text/x-template'];
+    const wrap = (/** @type {string} */ content, tag = 'script') => `<${tag} type="text/x-template">${content}</${tag}><p>a</p>`;
+
+    /** @type {Array<[string, import('../src/htmlminifier.js').MinifierOptions, string?]>} */
+    const cases = [
+      ['<p title="&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;">a</p>', { decodeEntities: true }],
+      ['<p title="&lt;/SCRIPT &gt;">a</p>', { decodeEntities: true }],
+      ['<textarea>&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;</textarea>', { decodeEntities: true }],
+      ['<title>&lt;/script&gt;</title>', { decodeEntities: true }],
+      ['<style>p::after { content: "\\3c/script>" }</style>', { minifyCSS: true }],
+      ['<p style="content: \'\\3c/script>\'">a</p>', { minifyCSS: true }],
+      // `<!--<script>` makes the parser skip the next `</script>`
+      ['<p title="&lt;!--&lt;script&gt;">a</p>', { decodeEntities: true }],
+      ['<style>p::after { content: "\\3c!--\\3cscript>" }</style>', { minifyCSS: true }],
+      ['<!--a--><p title="&lt;!--&lt;script&gt;">a</p>', { decodeEntities: true }],
+      ['<p title="&lt;/style&gt;&lt;img src=x onerror=alert(1)&gt;">a</p>', { decodeEntities: true }, 'style'],
+      ['<textarea>&lt;/style&gt;</textarea>', { decodeEntities: true }, 'style']
+    ];
+    for (const [content, options, tag] of cases) {
+      const input = wrap(content, tag);
+      assert.strictEqual(await minify(input, { ...options, processScripts }), input);
+    }
+
+    // What doesn’t affect the element itself is still minified
+    assert.strictEqual(
+      await minify(wrap('<p title="&lt;/style&gt;&lt;/scripts&gt;&lt;script&gt;">a</p>'), { decodeEntities: true, processScripts }),
+      wrap('<p title="</style></scripts><script>">a</p>')
+    );
+    for (const comment of ['<!--a-->', '<!-->', '<!--->']) {
+      assert.strictEqual(
+        await minify(wrap(`<p title="${comment}&lt;script&gt;">a</p>`), { decodeEntities: true, processScripts }),
+        wrap(`<p title="${comment}<script>">a</p>`)
+      );
+    }
+    assert.strictEqual(
+      await minify(wrap('<p title="&lt;/script&gt;">a</p>', 'style'), { decodeEntities: true, processScripts }),
+      wrap('<p title="</script>">a</p>', 'style')
+    );
+  });
+
   test('Applies `htmlmin:ignore`', async () => {
     let input, output;
 
