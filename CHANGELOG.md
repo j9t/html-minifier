@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Fixed
 
 * Fixed `decodeEntities`, `minifyCSS`, `minifyJS`, and the minification of `srcdoc` attributes writing character references and escapes they decoded into markup that ends `noscript`, `noframes`, and `noembed` elements, which allowed cross-site scripting where pages put untrusted values, though escaped, into these elements
+* Fixed cross-site scripting where `noscript`, `noframes`, and `noembed` elements hold their own end tag within a comment, script, style sheet, or similar—browsers end the element there, so everything from there on is now kept as written, and reported through `log`
 * Fixed `continueOnParseError` joining an unescaped `<` with the text after comments, elements, and tags the minifier removed, which could make that text a tag (e.g., `<<!-- -->img src=x onerror=alert(1)>`)
 * Fixed `continueOnParseError` keeping `<!` that starts neither a comment nor a doctype (e.g., `<!x>`) as text, when browsers read it as a comment up to the next `>`
 * Fixed `continueOnParseError` processing tags that are never closed (e.g., `<a title="<img src=x onerror=alert(1)>`), and what follows them, which browsers drop but which could become tags in the output

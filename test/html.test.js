@@ -7545,6 +7545,7 @@ describe('HTML', () => {
         [`<style>a{content:"${css}"}</style>`, `<style>a{content:"\\3c /${tag}><${code}>"}</style>`, { minifyCSS: true }],
         [`<svg><style>a{content:"${css}"}</style></svg>`, `<svg><style>a{content:&quot;&lt;/${tag}&gt;&lt;${code}&gt;&quot;}</style></svg>`, { minifyCSS: true, minifySVG: true }],
         [`<a onclick='a("${js}")'>x</a>`, `<a onclick='a("&lt;/${tag}><${code}>")'>x</a>`, { minifyJS: true }],
+        [`<svg><style>a{content:"${css}"}</style></svg>`, `<svg><style>a{content:"&lt;/${tag}>&lt;${code}>"}</style></svg>`, { minifyCSS: true }],
         // Scripts have no escape that is safe anywhere, so they stay as written
         [`<script>a( "${js}" )</script>`, `<script>a( "${js}" )</script>`, { minifyJS: true }]
       ])) {
@@ -7573,6 +7574,30 @@ describe('HTML', () => {
     ]) {
       assert.strictEqual(await minify(`<noframes>${input}</noframes>`, { decodeEntities: true }), `<noframes>${output}</noframes>`);
     }
+  });
+
+  test('Keeps everything as written from where browsers end a `noscript`, `noframes`, or `noembed` element early', async () => {
+    const options = { collapseWhitespace: true, decodeEntities: true, minifyCSS: true, removeComments: true };
+    const payload = '<svg><style>/*</noscript>*/</style><title>&lt;img src=x onerror=alert(1)></title></svg></noscript>  <p>x</p>';
+
+    for (const nested of ['<style>/* </noscript> */</style>', '<script>"</noscript>"</script>', '<!-- </noscript> -->', '<textarea></noscript></textarea>', '<iframe>']) {
+      assert.strictEqual(await minify(`<p>a  b</p>  <noscript>${nested}${payload}`, options), `<p>a b</p><noscript>${nested}${payload}`);
+    }
+
+    // The same goes for the other two, and is reported
+    for (const tag of ['noframes', 'noembed']) {
+      /** @type {string[]} */
+      const messages = [];
+      const input = `<${tag}>\n<style>/* </${tag}> */</style>  <b>x</b></${tag}>`;
+      assert.strictEqual(await minify(input, { ...options, log: message => { messages.push(message); } }), input.replace('\n', ''));
+      assert.strictEqual(messages[0], `Warning: Kept everything from line 2, column 11 as written, as browsers end the \`${tag}\` element there`);
+    }
+
+    // End tags of other elements, and those outside, change nothing
+    assert.strictEqual(
+      await minify('<style>/* </noscript> */</style><noscript><style>/* </noframes> */ a { b: c }</style>  <!-- x --></noscript>  <b>x</b>', options),
+      '<style></style><noscript><style>a{b:c}</style></noscript><b>x</b>'
+    );
   });
 
   test('Keeps a tag that is never closed as written, with what follows', async () => {

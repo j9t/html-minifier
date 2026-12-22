@@ -6,7 +6,7 @@
  */
 
 import { isThenable, isQuirksDoctype, isWhitespaceCode, embedSource, findTagEnd } from './lib/utils.js';
-import { endlessRawTextElements, escapableRawTextElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_WS_ONLY } from './lib/constants.js';
+import { endlessRawTextElements, escapableRawTextElements, fallbackElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_WS_ONLY } from './lib/constants.js';
 
 /** @import { HTMLAttribute } from './lib/attributes.js' */
 
@@ -25,6 +25,7 @@ import { endlessRawTextElements, escapableRawTextElements, formattingElements, g
  *   processingInstruction?: Function,
  *   doctype?: Function,
  *   strayEnd?: Function,
+ *   warn?: Function | undefined,
  *   parseError?: Function | undefined,
  *   continueOnParseError?: boolean | undefined,
  *   partialMarkup?: boolean | undefined,
@@ -518,7 +519,45 @@ export class HTMLParser {
       return match ? { dataEnd: match.index, end: match.index + match[0].length } : null;
     };
 
-    const advance = (/** @type {number} */ n) => { pos += n; };
+    const advance = (/** @type {number} */ n) => {
+      pos += n;
+      // An end tag within a start tag is escaped in the output, so the next one counts
+      if (pos > fallbackEnd && pos - n < fallbackEnd) {
+        fallbackEnd = findFallbackEnd();
+      }
+    };
+
+    // Where browsers end the `noscript`, `noframes`, or `noembed` element last entered: at the
+    // first end tag of that name, also within nested raw text or comments (-1 before the first)
+    let fallbackEnd = -1;
+    let fallbackTag = '';
+    const findFallbackEnd = () => {
+      const pattern = new RegExp('</' + fallbackTag + '[\\s/>]', 'gi');
+      pattern.lastIndex = pos;
+      return pattern.exec(fullHtml)?.index ?? fullLength;
+    };
+
+    // Keeps the rest of the input as written, without end tags for what is open
+    const keepRest = () => {
+      if (handler.processingInstruction) handler.processingInstruction(fullHtml.slice(pos));
+      pos = fullLength;
+      stack.length = 0;
+      stackVersion++;
+      lastTag = '';
+      lastTagLower = '';
+    };
+
+    // Where markup up to `end` that isn’t a tag holds the end tag browsers go by, they read what
+    // follows in another place than the parser does, so that only the source is safe to write
+    const keepsRest = (/** @type {number} */ end) => {
+      if (end <= fallbackEnd || pos > fallbackEnd) return false;
+      if (handler.warn) {
+        const { line, column } = getLineColumn(fallbackEnd);
+        handler.warn(`Kept everything from line ${line}, column ${column} as written, as browsers end the \`${fallbackTag}\` element there`);
+      }
+      keepRest();
+      return true;
+    };
 
     // An end tag that is dropped leaves no tag for the whitespace around it to go by
     let endTagDropped = false;
@@ -694,6 +733,7 @@ export class HTMLParser {
               if (!comment) commentEndAhead = false;
 
               if (comment) {
+                if (keepsRest(comment.end)) continue;
                 if (handler.comment) {
                   const result = handler.comment(fullHtml.substring(pos + 4, comment.dataEnd));
                   if (isThenable(result)) await result;
@@ -712,6 +752,7 @@ export class HTMLParser {
               if (conditionalEnd === -1) conditionalEndAhead = false;
 
               if (conditionalEnd >= 0) {
+                if (keepsRest(conditionalEnd + 2)) continue;
                 if (handler.comment) {
                   const result = handler.comment(fullHtml.substring(pos + 2, conditionalEnd + 1), true /* Non-standard */);
                   if (isThenable(result)) await result;
@@ -726,6 +767,7 @@ export class HTMLParser {
             doctypeY.lastIndex = pos;
             const doctypeMatch = doctypeY.exec(fullHtml);
             if (doctypeMatch) {
+              if (keepsRest(pos + doctypeMatch[0].length)) continue;
               const setsMode = docModeSettable;
               if (setsMode) {
                 docMode = handler.noQuirksMode || !isQuirksDoctype(doctypeMatch[0]) ? 'no-quirks' : 'quirks';
@@ -746,6 +788,7 @@ export class HTMLParser {
             markupTextY.lastIndex = pos;
             if (handler.continueOnParseError && pos > tagTextEnd && !markupTextY.test(fullHtml) && !(fullHtml[pos + 2] === '[' && inForeignContent())) {
               const bogusEnd = hasCloseAtOrAfter(pos + 2) ? nextGtPos : fullLength;
+              if (keepsRest(bogusEnd)) continue;
               reportParseError(pos, 'Read `<!` without a comment or doctype as comment');
               if (handler.comment) {
                 const result = handler.comment(fullHtml.substring(pos + 2, bogusEnd), false, fullHtml.substring(pos, bogusEnd + 1));
@@ -759,6 +802,7 @@ export class HTMLParser {
           } else if (nextCode === 63) { // `?`
             const processingInstructionEnd = matchProcessingInstruction(pos);
             if (processingInstructionEnd !== -1) {
+              if (keepsRest(processingInstructionEnd)) continue;
               docHasInstruction = true;
               if (handler.processingInstruction) {
                 handler.processingInstruction(fullHtml.substring(pos, processingInstructionEnd));
@@ -770,6 +814,7 @@ export class HTMLParser {
             }
             if (handler.continueOnParseError) {
               const { end, dropped } = matchBogusProcessingInstruction(pos);
+              if (keepsRest(end)) continue;
               reportParseError(pos, dropped ? 'Dropped processing instruction without `>`' : 'Read `<?` without a processing instruction target as comment');
               if (!dropped && handler.comment) {
                 // The data starts with the `?`, and the markup stays as written
@@ -799,6 +844,7 @@ export class HTMLParser {
             const nameCode = fullHtml.charCodeAt(pos + 2) | 32;
             if (handler.continueOnParseError && pos + 2 < fullLength && !(nameCode >= 97 && nameCode <= 122)) {
               const bogusEnd = hasCloseAtOrAfter(pos + 2) ? nextGtPos : fullLength;
+              if (keepsRest(bogusEnd)) continue;
               reportParseError(pos, bogusEnd === pos + 2 ? 'Dropped end tag without a name' : 'Read end tag without a name as comment');
               if (bogusEnd === pos + 2) {
                 handler.strayEnd?.();
@@ -823,6 +869,8 @@ export class HTMLParser {
           // Otherwise, the `<` is read as text
         }
 
+        // Text only holds an end tag within CDATA sections
+        if (keepsRest(textEnd >= 0 ? textEnd : fullLength)) continue;
         let text;
         if (textEnd >= 0) {
           text = fullHtml.substring(pos, textEnd);
@@ -895,6 +943,7 @@ export class HTMLParser {
         const remaining = sliceFromPos(pos);
         // Where the raw text has no end, no end tag of its own ends the element either
         const rawText = endlessRawTextElements.has(stackedTag) ? null : findRawTextEnd(remaining, stackedTag);
+        if (keepsRest(rawText ? pos + rawText.content.length : fullLength)) continue;
         if (rawText) {
           const text = rawText.content;
           if (handler.chars) {
@@ -942,12 +991,7 @@ export class HTMLParser {
             if (tagTextEnd === -1) {
               // Browsers drop a tag that is never closed with all that follows, which anything
               // changed or written after it could bring back
-              if (handler.processingInstruction) handler.processingInstruction(fullHtml.slice(pos));
-              advance(fullLength - pos);
-              stack.length = 0;
-              stackVersion++;
-              lastTag = '';
-              lastTagLower = '';
+              keepRest();
               continue;
             }
           }
@@ -1429,6 +1473,10 @@ export class HTMLParser {
       }
       if (lowerTag === 'form' && !namespace && findTag('template') < 0) {
         formPointer = true;
+      }
+      if (!namespace && pos > fallbackEnd && fallbackElements.has(lowerTag)) {
+        fallbackTag = lowerTag;
+        fallbackEnd = findFallbackEnd();
       }
       stack.push({ tag, lowerTag, attrs, namespace, pScope, index: stack.length });
       stackVersion++;

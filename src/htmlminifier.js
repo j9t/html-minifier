@@ -2727,6 +2727,7 @@ async function minifyHTML(value, options, partialMarkup) {
     noQuirksMode: options.useShortDoctype,
     continueOnParseError: options.continueOnParseError,
     // Recovered errors would have aborted without the option, so they are worth knowing about
+    warn: options.log !== identity ? (/** @type {string} */ message) => options.log('Warning: ' + message) : undefined,
     parseError: options.continueOnParseError && options.log !== identity
       ? (/** @type {string} */ message) => options.log('Warning: ' + message)
       : undefined,
