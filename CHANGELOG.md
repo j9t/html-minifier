@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed `continueOnParseError` processing tags that are never closed (e.g., `<a title="<img src=x onerror=alert(1)>`), and what follows them, which browsers drop but which could become tags in the output
 * Fixed processing time growing quadratically with the length of whitespace (anywhere in the input, by default, including in `srcset`, `style`, and script `type` values), of digits in viewport `meta` elements, of commas in `srcset` values, of no-break spaces (`collapseWhitespace`), of line breaks in scripts starting with `<!--` (`minifyJS`), and of repeated `url(` in CSS (`minifyCSS` with `minifyURLs`), which allowed denial of service through crafted input
 * Fixed `minifyURLs` breaking URLs with escapes in CSS (e.g., `url(https://example.com/a\(b\).png)`) by reading their backslashes as slashes; such URLs are now kept as written
+* Fixed stray end tags in deeply nested elements (e.g., `</b>` in many open `div` elements) taking quadratic time
 * Fixed `collapseWhitespace` taking quadratic time on deeply nested elements with whitespace before inline end tags, or with `preserveLineBreaks`, and on long runs of elements that don’t render (e.g., `script`)
 
 ## [5.6.0] - 2026-12-22

@@ -114,6 +114,22 @@ describe('HTML performance', () => {
     }
   });
 
+  test('Closes elements inside nested `noframes` elements in linear time', async () => {
+    await assertLinearGrowth(count => minify('<noframes>'.repeat(count) + '<b>x</b>'.repeat(count)), 20000, 'Closing elements');
+  });
+
+  test('Reads stray end tags in deeply nested elements in linear time', async () => {
+    // Not open, out of scope, behind a special element, and beyond a table
+    for (const [before, open, stray] of /** @type {Array<[string, string, string]>} */ ([
+      ['', '<div>', '</b>'],
+      ['<p><button>', '<div>', '</p>'],
+      ['<x-a><div>', '<span>', '</x-a><i></i>'],
+      ['<b><table><tr><td>', '<span>', '</b>']
+    ])) {
+      await assertLinearGrowth(count => minify(before + open.repeat(count) + stray.repeat(count)), 10000, `Reading \`${stray}\``);
+    }
+  });
+
   test('Collapses whitespace between elements that don’t render in linear time', async () => {
     for (const element of ['<script>x</script>', '<link rel="x">']) {
       await assertLinearGrowth(count => minify('<p>' + `${element} `.repeat(count) + 'x', { collapseWhitespace: true }), 4000, `Processing \`${element}\``);
