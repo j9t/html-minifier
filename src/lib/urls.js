@@ -16,6 +16,11 @@ const DIRECTORY_INDEXES = ['index.html', 'index.htm'];
 // or may once character references are decoded and custom fragments rendered
 const RE_PATH_NEEDS_HOST = /^\/(?:\/|&|u([0-9a-f]{32})\d+u\1)/;
 
+// HTTP(S) URLs without `//`, which browsers take as relative on pages of the same scheme;
+// the parser ignores tabs and line breaks anywhere as well as leading control characters,
+// and reads backslashes as slashes
+const RE_SCHEME_WITHOUT_HOST = /^[^a-z/\\]*https?:(?![/\\]{2})/i;
+
 /**
  * Remove directory index from the end of a pathname.
  * @param {string} pathname
@@ -72,6 +77,11 @@ export function createUrlMinifier(site) {
     }
 
     if (REJECTED_SCHEMES.has(targetUrl.protocol)) return url;
+
+    if (RE_SCHEME_WITHOUT_HOST.test(trimmed.replace(/[\t\n\r]/g, ''))) return url;
+
+    // Character references in the login or host may name another host once decoded
+    if ((targetUrl.username + targetUrl.password + targetUrl.host).includes('&')) return url;
 
     targetUrl.pathname = removeDirectoryIndex(targetUrl.pathname);
 

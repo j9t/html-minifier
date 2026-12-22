@@ -5224,6 +5224,44 @@ describe('HTML', () => {
     );
   });
 
+  test('Does not make URLs name another origin or run as scripts', async () => {
+    const sites = ['https://example.com/', 'https://example.com/a/b/'];
+    /** @type {[string, string][]} */
+    const cases = [
+      // A path that reads as a scheme when written without its slash
+      ['https://example.com/javascript:alert(1)', '/javascript:alert(1)'],
+      ['https://example.com/\tjavascript:alert(1)', '/javascript:alert(1)'],
+      ['https://example.com/&#106;avascript:alert(1)', '//example.com/&#106;avascript:alert(1)'],
+      ['https://example.com/&Tab;javascript:alert(1)', '//example.com/&Tab;javascript:alert(1)'],
+      // Relative to pages of the same scheme
+      ['https:b.example/c', 'https:b.example/c'],
+      ['https:/b.example/c', 'https:/b.example/c'],
+      ['HTTPS:\\b.example/c', 'HTTPS:\\b.example/c'],
+      ['ht\ttps:\n/b.example/c', 'ht\ttps:\n/b.example/c'],
+      ['\u0001https:b.example/c', '\u0001https:b.example/c'],
+      ['\u0001 \u001fhttps:/b.example/c', '\u0001 \u001fhttps:/b.example/c'],
+      // Character references in the host or login, including those that parsing brings about
+      ['https://b.example%26sol%3B.example.com/', 'https://b.example%26sol%3B.example.com/'],
+      ['https://b.example&SOL;.example.com/', 'https://b.example&SOL;.example.com/'],
+      ['https://example.com&sol;@b.example/', 'https://example.com&sol;@b.example/'],
+      ['https://a:&sol;@b.example/', 'https://a:&sol;@b.example/'],
+      // Absolute, if unusually written
+      ['https:\\\\b.example/c', '//b.example/c']
+    ];
+
+    for (const site of sites) {
+      for (const [url, expected] of cases) {
+        assert.strictEqual(await minify(`<a href="${url}">a</a>`, { minifyURLs: site }), `<a href="${expected}">a</a>`);
+      }
+    }
+
+    // Without a site, URLs are normalized all the same
+    for (const url of ['https:b.example/c', 'https://b.example%26sol%3B.example.com/', 'https://example.com&sol;@b.example/']) {
+      const input = `<a href="${url}">a</a>`;
+      assert.strictEqual(await minify(input, { minifyURLs: true }), input);
+    }
+  });
+
   test('Handles an attribute value that needs asynchronous work', async () => {
     // With `decodeEntities`, a value holding a character reference is decoded through a
     // lazily imported module, which makes normalizing it—and so writing out the start
