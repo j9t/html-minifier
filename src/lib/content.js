@@ -133,7 +133,7 @@ function hasJsonScriptType(attrs) {
 }
 
 // Whether content would end the `script` or `style` element holding it, or,
-// by way of `<!--` and `<script`, keep a `script` element from ending at its end tag
+// by way of `<script` after an open `<!--`, keep a `script` element from ending at its end tag
 // https://html.spec.whatwg.org/multipage/scripting.html#restrictions-for-contents-of-script-elements
 /**
  * @param {string} content
@@ -146,8 +146,19 @@ function breaksRawText(content, tag) {
   if (content.search(RE_SCRIPT_END) !== -1) {
     return true;
   }
-  const commentStart = content.indexOf('<!--');
-  return commentStart !== -1 && /<script[\s/>]/i.test(content.slice(commentStart));
+  let start = 0;
+  while ((start = content.indexOf('<!--', start)) !== -1) {
+    // The dashes of `<!--` may be those of `-->`, too (`<!-->`)
+    const end = content.indexOf('-->', start + 2);
+    if (/<script[\s/>]/i.test(content.slice(start, end === -1 ? undefined : end))) {
+      return true;
+    }
+    if (end === -1) {
+      return false;
+    }
+    start = end + 3;
+  }
+  return false;
 }
 
 /**

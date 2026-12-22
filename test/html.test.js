@@ -6332,6 +6332,7 @@ describe('HTML', () => {
       // `<!--<script>` makes the parser skip the next `</script>`
       ['<p title="&lt;!--&lt;script&gt;">a</p>', { decodeEntities: true }],
       ['<style>p::after { content: "\\3c!--\\3cscript>" }</style>', { minifyCSS: true }],
+      ['<!--a--><p title="&lt;!--&lt;script&gt;">a</p>', { decodeEntities: true }],
       ['<p title="&lt;/style&gt;&lt;img src=x onerror=alert(1)&gt;">a</p>', { decodeEntities: true }, 'style'],
       ['<textarea>&lt;/style&gt;</textarea>', { decodeEntities: true }, 'style']
     ];
@@ -6345,6 +6346,12 @@ describe('HTML', () => {
       await minify(wrap('<p title="&lt;/style&gt;&lt;/scripts&gt;&lt;script&gt;">a</p>'), { decodeEntities: true, processScripts }),
       wrap('<p title="</style></scripts><script>">a</p>')
     );
+    for (const comment of ['<!--a-->', '<!-->', '<!--->']) {
+      assert.strictEqual(
+        await minify(wrap(`<p title="${comment}&lt;script&gt;">a</p>`), { decodeEntities: true, processScripts }),
+        wrap(`<p title="${comment}<script>">a</p>`)
+      );
+    }
     assert.strictEqual(
       await minify(wrap('<p title="&lt;/script&gt;">a</p>', 'style'), { decodeEntities: true, processScripts }),
       wrap('<p title="</script>">a</p>', 'style')
