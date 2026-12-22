@@ -478,10 +478,14 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         if (options.minifyURLs !== identity) {
           text = await replaceAsync(
             text,
-            /(url\s*\(\s*)(?:"([^"]*)"|'([^']*)'|([^\s()]+))(\s*\))/ig,
+            /(url\s*\(\s*)(?:"([^"]*)"|'([^']*)'|((?:[^\s()\\]|\\\S)+))(\s*\))/ig,
             async function (/** @type {string} */ match, /** @type {string} */ prefix, /** @type {string | undefined} */ dq, /** @type {string | undefined} */ sq, /** @type {string | undefined} */ unq, /** @type {string} */ suffix) {
               const quote = dq != null ? '"' : (sq != null ? "'" : '');
               const url = dq ?? sq ?? unq ?? '';
+              // The built-in URL minifier would read CSS escapes as slashes
+              if (typeof effectiveInput.minifyURLs !== 'function' && url.indexOf('\\') !== -1) {
+                return match;
+              }
               try {
                 const out = await options.minifyURLs(url);
                 return prefix + quote + (typeof out === 'string' ? out : url) + quote + suffix;

@@ -7552,6 +7552,10 @@ describe('HTML', () => {
       }
     }
 
+    // An end tag that partial markup keeps closes no other element
+    const partial = '<noframes></noscript><script>a( "\\x3c/noframes>" )</script>';
+    assert.strictEqual(await minify(partial, { minifyJS: true, partialMarkup: true }), partial);
+
     // Templates are minified apart from the element around them
     const template = '<script type="text/x-t"><script>a( "\\x3c/noscript>" )</script>';
     const optionsTemplate = { minifyJS: true, processScripts: ['text/x-t'] };

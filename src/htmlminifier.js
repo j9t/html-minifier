@@ -1101,8 +1101,9 @@ async function minifyHTML(value, options, partialMarkup) {
   /** @type {MergeRecord | null} */
   let mergeRecord = null;
   let inertDepth = 0;
-  // How deep parsing is in elements whose end tag, in a script, ends them (see `RE_FALLBACK_END`)
-  let fallbackDepth = 0;
+  // The open elements whose end tag, in a script, ends them (see `RE_FALLBACK_END`)
+  /** @type {string[]} */
+  const fallbacksOpen = [];
   /** @type {string} */
   let charsPrevTag = '';
   let currentChars = '';
@@ -2923,7 +2924,7 @@ async function minifyHTML(value, options, partialMarkup) {
         svgKeepsTypes = type !== undefined && (lowerTag === 'style' ? !isStyleLinkTypeAttribute(type.value) : isScriptTypeChangedBySVGO(type.value));
       }
 
-      if (!unary && fallbackElements.has(lowerTag || tag)) fallbackDepth++;
+      if (!unary && fallbackElements.has(lowerTag || tag)) fallbacksOpen.push(lowerTag || tag);
 
       const openTag = '<' + tagOut;
       // SVGO reads the whole SVG block as XML, where an element closes itself or not, so
@@ -3075,7 +3076,11 @@ async function minifyHTML(value, options, partialMarkup) {
       } else if (options.collapseWhitespace) {
         squashTrailingWhitespace('/' + (lowerTag || tag));
       }
-      if (fallbackDepth && fallbackElements.has(lowerTag || tag)) fallbackDepth--;
+      if (fallbacksOpen.length) {
+        // An end tag that partial markup keeps may close none of them
+        const index = fallbacksOpen.lastIndexOf(lowerTag || tag);
+        if (index !== -1) fallbacksOpen.splice(index, 1);
+      }
       if (transparentDepth && inlineElementsTransparent.has(lowerTag || tag)) {
         transparentDepth--;
       }
@@ -3316,7 +3321,7 @@ async function minifyHTML(value, options, partialMarkup) {
         }
         text = charsCollapse(text);
         if (needsProcessScript) {
-          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0);
+          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbacksOpen.length > 0);
         }
         if (needsMinifyJS || needsMinifyCSS) {
           text = replaceNUL(text);
@@ -3325,7 +3330,7 @@ async function minifyHTML(value, options, partialMarkup) {
           const prewarmed = jsPrewarmed?.get((isModuleScript ? 'm|' : '|') + text);
           const minified = prewarmed ? await prewarmed : await options.minifyJS(text, false, isModuleScript);
           // Minifying decodes escapes, which may write an end tag that ends a `noscript` element
-          if (!fallbackDepth || typeof minified !== 'string' || minified.search(RE_FALLBACK_END) === -1) text = minified;
+          if (!fallbacksOpen.length || typeof minified !== 'string' || minified.search(RE_FALLBACK_END) === -1) text = minified;
         }
         if (needsMinifyCSS) {
           // Style sheets that may be merged are minified once that is known, by run; except
