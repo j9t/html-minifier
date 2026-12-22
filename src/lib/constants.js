@@ -5,7 +5,6 @@
 // Patterns that need a run to end somewhere look behind for its start, as trying each position
 // of a run that doesn’t end there takes quadratic time
 const RE_WS_START = /^[ \n\r\t\f]+/;
-const RE_WS_END = /(?<![ \n\r\t\f])[ \n\r\t\f]+$/;
 const RE_WS_ONLY = /^[ \n\r\t\f]+$/;
 const RE_WS_NBSP_END = /[ \n\r\t\f\xA0]$/;
 const RE_ALL_WS_NBSP = /[ \n\r\t\f\xA0]+/g;
@@ -443,7 +442,6 @@ const namesForeignMixedCase = new Map([
 export {
   // Regex patterns
   RE_WS_START,
-  RE_WS_END,
   RE_WS_ONLY,
   RE_WS_NBSP_END,
   RE_ALL_WS_NBSP,

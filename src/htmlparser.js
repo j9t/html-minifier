@@ -186,9 +186,9 @@ const impliedEndTagElements = new Set(['dd', 'dt', 'li', 'optgroup', 'option', '
 const isSpecialOrBoundary = (/** @type {string} */ lowerTag) => specialElements.has(lowerTag) || formattingScopeBoundaries.has(lowerTag);
 
 // A tag name ends at whitespace, a slash, or the closing bracket, so `</scriptx>` names a
-// different element and does not end this one
-const endsTagName = (/** @type {string} */ character) =>
-  character === '' || /[ \t\n\f\r/>]/.test(character);
+// different element and does not end this one. (`NaN` past the end of the input.)
+const endsTagName = (/** @type {number} */ code) =>
+  code === 62 || code === 32 || code === 47 || code === 10 || code === 9 || code === 13 || code === 12 || code !== code;
 
 // Fast path for tag names
 /**
@@ -244,7 +244,7 @@ function findRawTextEnd(text, tag) {
   }
   const nameEnd = tag.length + 2;
   for (let candidate = text.indexOf('</'); candidate !== -1; candidate = text.indexOf('</', candidate + 2)) {
-    if (text.slice(candidate + 2, candidate + nameEnd).toLowerCase() !== tag || !endsTagName(text.charAt(candidate + nameEnd))) {
+    if (text.slice(candidate + 2, candidate + nameEnd).toLowerCase() !== tag || !endsTagName(text.charCodeAt(candidate + nameEnd))) {
       continue;
     }
     // What follows the name is not part of it, and the tag ends at the next bracket outside
@@ -1091,7 +1091,7 @@ export class HTMLParser {
         nameEnd = tagNameY.lastIndex;
       }
       // Browsers take in all that follows but these characters (`<noscript@x>` is no `noscript`)
-      while (!endsTagName(fullHtml.charAt(nameEnd))) nameEnd++;
+      while (!endsTagName(fullHtml.charCodeAt(nameEnd))) nameEnd++;
       return fullHtml.slice(nameStart, nameEnd);
     }
 
@@ -1105,7 +1105,8 @@ export class HTMLParser {
       if (!name) {
         return null;
       }
-      const close = findEndTagClose(fullHtml, startPos);
+      const nameEnd = startPos + 2 + name.length;
+      const close = fullHtml.charCodeAt(nameEnd) === 62 /* > */ ? nameEnd : findEndTagClose(fullHtml, startPos);
       return close === -1 ? null : { text: fullHtml.slice(startPos, close + 1), name };
     }
 
