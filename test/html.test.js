@@ -3592,7 +3592,7 @@ describe('HTML', () => {
 
     input = 'foo <WC@bar> baz moo </WC@bar> loo';
     assert.strictEqual(await minify(input, { collapseWhitespace: true, ignoreCustomFragments: [/<(WC@[\s\S]*?)>(.*?)<\/\1>/] }), input);
-    output = 'foo<wc @bar>baz moo</wc>loo';
+    output = 'foo<wc@bar>baz moo</wc@bar>loo';
     assert.strictEqual(await minify(input, { collapseWhitespace: true }), output);
 
     input = '<link href="<?php echo \'http://foo/\' ?>">';
@@ -7610,8 +7610,25 @@ describe('HTML', () => {
     ]) {
       assert.strictEqual(await minify(input, options), input.trimEnd());
     }
-    // Only a quote right after a `=` opens a value
-    assert.strictEqual(await minify('<a "<b>c</b>  <!-- d --> e', options), '&lt;a "<b>c</b> e');
+  });
+
+  test('Keeps everything as written from a tag, comment, or doctype it can’t read', async () => {
+    const options = { collapseWhitespace: true, continueOnParseError: true, decodeEntities: true, removeComments: true };
+    const code = '<img src=x onerror=alert(1)>';
+
+    for (const input of [
+      `<a title="${code}"=>b</a>  <!-- c -->`,
+      '<a "<b>c</b>  <!-- d --> e',
+      // Browsers read this as text, but not the parser
+      `<textarea a="b"=><p title="&lt;/textarea>&lt;img src=x onerror=alert(1)>">b</p></textarea>`,
+      `<!-- a ${code}  <b>c</b>`,
+      `<!doctype html ${code}  <b>c</b>`
+    ]) {
+      /** @type {string[]} */
+      const messages = [];
+      assert.strictEqual(await minify(`<p>a  b</p>  ${input}`, { ...options, log: message => { messages.push(message); } }), `<p>a b</p>${input}`);
+      assert.ok(messages.some(message => /Kept everything from here as written/.test(message)), input);
+    }
   });
 
   test('Reads `<!` without a comment or doctype as a comment, as browsers do', async () => {
@@ -7623,7 +7640,7 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<!-<img src=x onerror=alert(1)>a', { ...options, removeComments: true }), 'a');
     // Within a tag, it’s part of that tag
     assert.strictEqual(await minify('<a <!-<p title="-->b">c', { ...options, removeComments: true }), '<a <!-<p title="-->b">c');
-    // What is left open or broken stays text
+    // What is left open or broken stays as written
     assert.strictEqual(await minify('<!-- a<p>b</p>', { ...options, removeComments: true }), '<!-- a<p>b</p>');
     assert.strictEqual(await minify('<!doctype html <p>a</p>', { ...options, removeComments: true }), '<!doctype html <p>a</p>');
     await assert.rejects(minify('<!x>a'), /Parse error/);
@@ -7637,7 +7654,7 @@ describe('HTML', () => {
       assert.strictEqual(await minify(`<p>a<${node}${rest}`, options), `<p>a&lt;${rest}`, node);
     }
     assert.strictEqual(await minify(`<body>a<</body>${rest}`, options), `a&lt;${rest}`);
-    assert.strictEqual(await minify('<im<!-- -->g src=x onerror=alert(1)>', options), `&lt;${rest}`);
+    assert.strictEqual(await minify('<im<!-- -->g src=x onerror=alert(1)>', options), '<im<!-- -->g src=x onerror=alert(1)>');
     assert.strictEqual(await minify(`a<<!-- htmlmin:ignore -->${rest}<!-- htmlmin:ignore -->`, options), `a&lt;${rest}`);
     assert.strictEqual(await minify('a <<!-- htmlmin:ignore --> b<!-- htmlmin:ignore -->', options), 'a < b');
 
@@ -7645,6 +7662,38 @@ describe('HTML', () => {
     assert.strictEqual(await minify('a < b<!-- -->c', options), 'a < bc');
     assert.strictEqual(await minify('a <<!-- -->1', options), 'a <1');
     assert.strictEqual(await minify('a <<!-- --><b>c</b>', options), 'a <<b>c</b>');
+  });
+
+  test('Keeps `htmlmin:ignore` comments from joining text to a tag', async () => {
+    const marker = '<!-- htmlmin:ignore -->';
+    const code = 'img src=x onerror=alert(1)>';
+
+    // Browsers read the comments as such, or as part of the tag name, so they stay
+    for (const input of [
+      `${marker}<${marker}${code}`,
+      `${marker}a<b${marker}${code}`,
+      `<b${marker}${marker}${code}`,
+      `<b${marker}${code}${marker}`,
+      `${marker}<b ${marker}${code}`,
+      `${marker}<b title="c"${marker}${code}`
+    ]) {
+      const output = await minify(input, { continueOnParseError: true });
+      assert.ok(output.includes(marker) && !output.includes(`<${code}`) && !/<b[^>]*img src/.test(output), output);
+    }
+    // Where comments are removed, the `<` is escaped
+    assert.strictEqual(await minify(`${marker}<${marker}${code}`, { continueOnParseError: true, removeComments: true }), `&lt;${code}`);
+
+    assert.strictEqual(await minify(`<</textarea>${marker}${code}${marker}`, { continueOnParseError: true }), `&lt;${code}`);
+
+    // Elsewhere, only the block is kept
+    for (const [input, output] of [
+      [`<p>a</p>${marker}<b>  c</b>${marker}<i>d</i>`, '<p>a</p><b>  c</b><i>d</i>'],
+      [`<a title="b ${marker}c  d${marker}">e</a>`, '<a title="b c  d">e</a>'],
+      [`${marker}<a title="b  c${marker} d">e</a>`, '<a title="b  c d">e</a>'],
+      [`<div ${marker}class="a  b"${marker} id="c">d</div>`, '<div class="a  b" id="c">d</div>']
+    ]) {
+      assert.strictEqual(await minify(/** @type {string} */ (input), { collapseWhitespace: true, continueOnParseError: true }), output);
+    }
   });
 
   test('Keeps carriage returns encoded with `decodeEntities`, which HTML reads as line feeds when raw', async () => {
@@ -8997,15 +9046,38 @@ describe('HTML', () => {
       assert.strictEqual(await minify(`<${tag}>a</${tag} foo="x>y">b`), `<${tag}>a</${tag}>b`, tag);
     }
 
-    // Without a closing quote the tag has no end of its own, and ends at the first `>`
-    assert.strictEqual(await minify('<div>a</div foo="x>y'), '<div>a</div>y');
-    assert.strictEqual(await minify('<textarea>a</textarea foo="x>y'), '<textarea>a</textarea>y');
+    // A value can hold tags, which must not come to life
+    const code = '<img src=x onerror=alert(1)>';
+    for (const tag of ['div', 'textarea', 'title', 'script', 'style', 'iframe', 'xmp', 'noscript']) {
+      assert.strictEqual(await minify(`<${tag}>a</${tag} foo=">${code}">b`), `<${tag}>a</${tag}>b`, tag);
+      assert.strictEqual(await minify(`<${tag}>a</${tag} foo = '>${code}'>b`), `<${tag}>a</${tag}>b`, tag);
+    }
+    assert.strictEqual(await minify(`a</b foo=">${code}">b`), 'a</b>b');
 
-    // The search for that bracket stops at the next `<`, which bounds what one tag costs
-    // and keeps the scans of consecutive tags from overlapping, so a `<` inside a value
-    // leaves the first bracket as the end
-    assert.strictEqual(await minify('<div>a</div foo="a<b>c">d'), '<div>a</div>c">d');
-    assert.strictEqual(await minify('<textarea>a</textarea foo="a<b>c">d'), '<textarea>a</textarea>c">d');
+    // Only a quote right after a `=` opens a value
+    assert.strictEqual(await minify('<div>a</div "x>y">b'), '<div>a</div>y">b');
+
+    // Without a closing quote, browsers drop the tag with all that follows
+    for (const tag of ['div', 'textarea', 'title', 'script', 'style', 'iframe', 'xmp', 'noscript']) {
+      const input = `<${tag}>a</${tag} foo=">&quot;>${code}  <!-- b -->`;
+      assert.strictEqual(await minify(input, { collapseWhitespace: true, decodeEntities: true, removeComments: true }), input, tag);
+    }
+  });
+
+  test('Reads tag names up to where browsers end them', async () => {
+    const code = '<img src=x onerror=alert(1)>';
+    for (const tag of ['noscript', 'noframes', 'noembed', 'textarea', 'title', 'iframe', 'xmp', 'style', 'script']) {
+      for (const char of ['@', '<', '"', '\u00A0']) {
+        // Another element than the one the name starts with, so its content is markup
+        let input = `<${tag}${char}x><p title="</${tag}>${code}">x</p></${tag}${char}x>`;
+        assert.strictEqual((await minify(input)).replace('&lt;', '<'), input);
+
+        // Not the end of the element, so its content goes on
+        input = `<${tag}>x</${tag}${char}x><p title="">${code}</p></${tag}>`;
+        const output = await minify(input);
+        assert.ok(!output.includes(`</${tag}><p`) && output.endsWith(`</${tag}>`), output);
+      }
+    }
   });
 
   test('Reads an attribute reaching past the parser’s window whole', async () => {

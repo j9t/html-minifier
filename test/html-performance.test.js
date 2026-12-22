@@ -118,6 +118,19 @@ describe('HTML performance', () => {
     await assertLinearGrowth(count => minify('<noframes>'.repeat(count) + '<b>x</b>'.repeat(count)), 20000, 'Closing elements');
   });
 
+  test('Reads end tags with quoted values in linear time', async () => {
+    for (const run of ['</b a="<">', '</b a=">', "</b a='<b>\"", '</b "<', '</b a="']) {
+      await assertLinearGrowth(count => minify(run.repeat(count)).catch(() => {}), 10000, `Reading \`${run}\``);
+      await assertLinearGrowth(count => minify('<textarea>' + run.repeat(count)).catch(() => {}), 10000, `Reading \`${run}\` in \`textarea\``);
+    }
+  });
+
+  test('Reads text before `htmlmin:ignore` comments in linear time', async () => {
+    for (const run of ['a', '<', 'a<!-- htmlmin:ignore -->', '<a b= ']) {
+      await assertLinearGrowth(count => minify(run.repeat(count) + '<!-- htmlmin:ignore -->' + run.repeat(count) + '<!-- htmlmin:ignore -->', { continueOnParseError: true }), 10000, `Reading \`${run}\``);
+    }
+  });
+
   test('Reads stray end tags in deeply nested elements in linear time', async () => {
     // Not open, out of scope, behind a special element, and beyond a table
     for (const [before, open, stray] of /** @type {Array<[string, string, string]>} */ ([

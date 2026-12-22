@@ -1044,6 +1044,17 @@ function keepsEdgeWhitespace(options) {
 }
 
 /**
+ * @param {string} text
+ * @param {number} pos
+ * @returns {boolean} Whether a `<` or an unfinished tag name stands right before `pos`
+ */
+function splitsTag(text, pos) {
+  let start = pos;
+  while (start > 0 && !/[\s>]/.test(text.charAt(start - 1))) start--;
+  return /<(?:[a-z/!?]|$)/i.test(text.slice(start, pos));
+}
+
+/**
  * @param {string} value
  * @param {ProcessedOptions} options
  * @param {boolean} [partialMarkup] - Whether treating input as partial markup
@@ -1241,6 +1252,12 @@ async function minifyHTML(value, options, partialMarkup) {
       const ignoreEnd = value.indexOf(ignoreMarker, ignoreStart + ignoreMarkerLen);
       if (ignoreEnd === -1) { ignoreResult += value.slice(ignoreStart); break; }
       const group1 = value.slice(ignoreStart + ignoreMarkerLen, ignoreEnd);
+      // Without a comment that splits a tag, what stands around it would become one
+      if (splitsTag(value, ignoreStart) || splitsTag(value, ignoreEnd) || RE_TAG_OPEN.test(group1.slice(group1.lastIndexOf('>') + 1))) {
+        ignoreResult += value.slice(ignoreStart, ignoreEnd + ignoreMarkerLen);
+        ignorePos = ignoreEnd + ignoreMarkerLen;
+        continue;
+      }
       if (!uidIgnore) {
         uidIgnore = uniqueId(value);
         const pattern = new RegExp('^' + uidIgnore + '([0-9]+)$');
