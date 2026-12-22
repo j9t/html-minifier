@@ -250,9 +250,6 @@ function findRawTextEnd(text, tag) {
     // What follows the name is not part of it, and the tag ends at the next bracket outside
     // its attribute values
     const end = findEndTagClose(text, candidate);
-    if (end === -1 && text.indexOf('>', candidate) === -1) {
-      return null;
-    }
     return { content: text.slice(0, candidate), length: end === -1 ? -1 : end + 1 };
   }
   return null;
@@ -294,9 +291,6 @@ function findScriptEnd(text) {
       state = ESCAPED;
     } else {
       const end = findEndTagClose(text, match.index);
-      if (end === -1 && text.indexOf('>', match.index) === -1) {
-        return null;
-      }
       return { content: text.slice(0, match.index), length: end === -1 ? -1 : end + 1 };
     }
   }
