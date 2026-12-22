@@ -5,8 +5,8 @@
  * http://erik.eae.net/simplehtmlparser/simplehtmlparser.js
  */
 
-import { isThenable, isQuirksDoctype, isWhitespaceCode, embedSource, findTagEnd } from './lib/utils.js';
-import { endlessRawTextElements, escapableRawTextElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_WS_ONLY } from './lib/constants.js';
+import { isThenable, isQuirksDoctype, isWhitespaceCode, embedSource } from './lib/utils.js';
+import { endlessRawTextElements, escapableRawTextElements, fallbackElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_WS_ONLY } from './lib/constants.js';
 
 /** @import { HTMLAttribute } from './lib/attributes.js' */
 
@@ -25,6 +25,7 @@ import { endlessRawTextElements, escapableRawTextElements, formattingElements, g
  *   processingInstruction?: Function,
  *   doctype?: Function,
  *   strayEnd?: Function,
+ *   warn?: Function | undefined,
  *   parseError?: Function | undefined,
  *   continueOnParseError?: boolean | undefined,
  *   partialMarkup?: boolean | undefined,
@@ -83,8 +84,48 @@ const qnameCapture = (function () {
   const ncname = '[' + letter + '_][' + letter + digit + '\\.\\-_' + combiningChar + extender + ']*';
   return '((?:' + ncname + '\\:)?' + ncname + ')';
 })();
-const startTagOpen = new RegExp('^<' + qnameCapture);
-const endTagOpen = new RegExp('^</' + qnameCapture);
+// A `<` browsers read as the start of a start or end tag
+const RE_TAG_START = /^<\/?[a-z]/i;
+// …or of a tag, comment, or doctype
+const RE_MARKUP_START = /^<(?:\/?[a-z]|!)/i;
+const RE_ATTR_NAME_END = /[ \t\n\f\r/>=]/;
+
+/**
+ * Find the `>` that ends a start or end tag for browsers, where only a quote right after a `=`
+ * opens a value
+ * https://html.spec.whatwg.org/multipage/parsing.html#before-attribute-name-state
+ * @param {string} html
+ * @param {number} pos - Position of the `<`
+ * @returns {number} -1 if nothing ends it
+ */
+function findTagTextEnd(html, pos) {
+  const { length } = html;
+  const skip = (/** @type {RegExp} */ pattern, /** @type {boolean} */ matching) => {
+    while (pos < length && pattern.test(html[pos] ?? '') === matching) pos++;
+  };
+  pos += 2;
+  skip(/[ \t\n\f\r/>]/, false);
+  while (pos < length) {
+    skip(/[ \t\n\f\r/]/, true);
+    if (html[pos] === '>') return pos;
+    // A name may start with a `=`
+    pos++;
+    skip(RE_ATTR_NAME_END, false);
+    skip(/[ \t\n\f\r]/, true);
+    if (html[pos] !== '=') continue;
+    pos++;
+    skip(/[ \t\n\f\r]/, true);
+    const quote = html[pos];
+    if (quote === '"' || quote === "'") {
+      const end = html.indexOf(quote, pos + 1);
+      if (end === -1) return -1;
+      pos = end + 1;
+    } else {
+      skip(/[ \t\n\f\r>]/, false);
+    }
+  }
+  return -1;
+}
 
 const RE_COMMENT_END = /--!?>/g;
 
@@ -145,9 +186,9 @@ const impliedEndTagElements = new Set(['dd', 'dt', 'li', 'optgroup', 'option', '
 const isSpecialOrBoundary = (/** @type {string} */ lowerTag) => specialElements.has(lowerTag) || formattingScopeBoundaries.has(lowerTag);
 
 // A tag name ends at whitespace, a slash, or the closing bracket, so `</scriptx>` names a
-// different element and does not end this one
-const endsTagName = (/** @type {string} */ character) =>
-  character === '' || character === '/' || character === '>' || /\s/.test(character);
+// different element and does not end this one. (`NaN` past the end of the input.)
+const endsTagName = (/** @type {number} */ code) =>
+  code === 62 || code === 32 || code === 47 || code === 10 || code === 9 || code === 13 || code === 12 || code !== code;
 
 // Fast path for tag names
 /**
@@ -176,24 +217,16 @@ function scanAsciiTagName(html, start) {
 
 /**
  * @param {string} text - The input the tag stands in
- * @param {number} nameEnd - Position right after the tag name
- * @returns {number} Position of the `>` that ends the tag, or -1 where none follows
+ * @param {number} pos - Position of the `<`
+ * @returns {number} Position of the `>` that ends the tag, or -1 where none does
  */
-function findEndTagClose(text, nameEnd) {
-  const close = text.indexOf('>', nameEnd);
-  if (close === -1) {
-    return -1;
-  }
-  // A quoted attribute value can hold a `>` that does not end the tag it stands in, so a
-  // quote ahead of that bracket calls for a scan that knows about quoting. It stops at the
-  // next `<`, which no tag reaches past: The scans of consecutive tags then never overlap,
-  // and an unquoted value that spans one leaves the first bracket as the end, as `indexOf` does.
-  for (let index = nameEnd; index < close; index++) {
-    const character = text[index];
-    if (character === '"' || character === "'") {
-      const nextOpen = text.indexOf('<', nameEnd);
-      const quoted = findTagEnd(text, nameEnd, nextOpen === -1 ? text.length : nextOpen);
-      return quoted === -1 ? close : quoted;
+function findEndTagClose(text, pos) {
+  const close = text.indexOf('>', pos);
+  // Only a quoted attribute value can hold a `>` that doesn’t end the tag
+  for (let index = pos; index < close; index++) {
+    const code = text.charCodeAt(index);
+    if (code === 34 || code === 39) {
+      return findTagTextEnd(text, pos);
     }
   }
   return close;
@@ -203,7 +236,7 @@ function findEndTagClose(text, nameEnd) {
  * @param {string} text - The input from the start of the content on
  * @param {string} tag - Lowercase element name
  * @returns {{content: string, length: number} | null} What the element holds and how far it
- *   reaches, or `null` where no end tag of its own follows
+ *   reaches (-1 where its end tag is never closed), or `null` where no end tag of its own follows
  */
 function findRawTextEnd(text, tag) {
   if (tag === 'script') {
@@ -211,20 +244,20 @@ function findRawTextEnd(text, tag) {
   }
   const nameEnd = tag.length + 2;
   for (let candidate = text.indexOf('</'); candidate !== -1; candidate = text.indexOf('</', candidate + 2)) {
-    if (text.slice(candidate + 2, candidate + nameEnd).toLowerCase() !== tag || !endsTagName(text.charAt(candidate + nameEnd))) {
+    if (text.slice(candidate + 2, candidate + nameEnd).toLowerCase() !== tag || !endsTagName(text.charCodeAt(candidate + nameEnd))) {
       continue;
     }
     // What follows the name is not part of it, and the tag ends at the next bracket outside
-    // its attribute values—where none follows, no later end tag can be complete, either
-    const end = findEndTagClose(text, candidate + nameEnd);
-    return end === -1 ? null : { content: text.slice(0, candidate), length: end + 1 };
+    // its attribute values
+    const end = findEndTagClose(text, candidate);
+    return { content: text.slice(0, candidate), length: end === -1 ? -1 : end + 1 };
   }
   return null;
 }
 
 // What changes the state script content is read in; a tag name ends as in `endsTagName`,
 // and `--!>` is left out as it only ends comments, not these states
-const RE_SCRIPT_STATE = /<!--|-->|<\/?script(?=[\s/>])/gi;
+const RE_SCRIPT_STATE = /<!--|-->|<\/?script(?=[ \t\n\f\r/>])/gi;
 
 /**
  * Browsers read `<!--` in a script as opening an escaped state, in which
@@ -232,7 +265,7 @@ const RE_SCRIPT_STATE = /<!--|-->|<\/?script(?=[\s/>])/gi;
  * https://html.spec.whatwg.org/multipage/parsing.html#script-data-escaped-state
  * @param {string} text - The input from the start of the content on
  * @returns {{content: string, length: number} | null} What the element holds and how far it
- *   reaches, or `null` where no end tag of its own follows
+ *   reaches (-1 where its end tag is never closed), or `null` where no end tag of its own follows
  */
 function findScriptEnd(text) {
   const DATA = 0;
@@ -257,8 +290,8 @@ function findScriptEnd(text) {
     } else if (state === DOUBLE_ESCAPED) {
       state = ESCAPED;
     } else {
-      const end = findEndTagClose(text, match.index + token.length);
-      return end === -1 ? null : { content: text.slice(0, match.index), length: end + 1 };
+      const end = findEndTagClose(text, match.index);
+      return { content: text.slice(0, match.index), length: end === -1 ? -1 : end + 1 };
     }
   }
   return null;
@@ -352,8 +385,11 @@ export class HTMLParser {
 
     // `pScope` is the index of the `p` a start tag would close from within the entry, or -1
     // A `table` entry’s `impliedRow` and `impliedSection` say what is open without a start tag
-    /** @type {Array<{tag: string, lowerTag: string, attrs: HTMLAttribute[], namespace: string, pScope: number, impliedRow?: boolean, impliedSection?: boolean}>} */
+    /** @type {Array<{tag: string, lowerTag: string, attrs: HTMLAttribute[], namespace: string, pScope: number, index: number, indexed?: boolean, impliedRow?: boolean, impliedSection?: boolean}>} */
     const stack = [];
+    // The entries by tag name and by kind (see `indexEntry`), for `findOpen`
+    /** @type {Map<string, typeof stack>} */
+    const entriesOpen = new Map();
     /** @type {string} */
     let lastTag = '';
     // The document mode, which only the first doctype sets, and only after
@@ -391,11 +427,11 @@ export class HTMLParser {
     let nextAttrs = emptyAttrs;
 
     // Sticky regex versions for position-based matching (avoids string slicing)
-    const startTagOpenY = new RegExp(startTagOpen.source.slice(1), 'y');
-    const endTagOpenY = new RegExp(endTagOpen.source.slice(1), 'y');
+    const tagNameY = new RegExp(qnameCapture, 'y');
     const doctypeY = /<!DOCTYPE[^<>]*>/iy;
     const commentTestY = /<!--/y;
     const conditionalTestY = /<!\[/y;
+    const markupTextY = /<!(?:--|doctype)/iy;
     const processingInstructionY = /<\?([A-Za-z_][\w-]*)[\t\n\f\r ?>]/y;
 
     // Cached next-tag from lookahead (avoids re-parsing the same tag)
@@ -470,7 +506,52 @@ export class HTMLParser {
       return match ? { dataEnd: match.index, end: match.index + match[0].length } : null;
     };
 
-    const advance = (/** @type {number} */ n) => { pos += n; };
+    const advance = (/** @type {number} */ n) => {
+      pos += n;
+      // An end tag within a start tag is escaped in the output, so the next one counts
+      if (pos > fallbackEnd && pos - n < fallbackEnd) {
+        fallbackEnd = findFallbackEnd();
+      }
+    };
+
+    // Where browsers end the `noscript`, `noframes`, or `noembed` element last entered: at the
+    // first end tag of that name, also within nested raw text or comments (-1 before the first)
+    let fallbackEnd = -1;
+    let fallbackTag = '';
+    const findFallbackEnd = () => {
+      const pattern = new RegExp('</' + fallbackTag + '[ \\t\\n\\f\\r/>]', 'gi');
+      pattern.lastIndex = pos;
+      return pattern.exec(fullHtml)?.index ?? fullLength;
+    };
+
+    // Browsers drop an end tag that is never closed with all that follows
+    const warnUnclosed = (/** @type {number} */ tagPos) => {
+      if (!handler.warn) return;
+      const { line, column } = getLineColumn(tagPos);
+      handler.warn(`Kept everything from line ${line}, column ${column} as written, as the end tag there is never closed`);
+    };
+
+    // Keeps the rest of the input as written, without end tags for what is open
+    const keepRest = () => {
+      if (handler.processingInstruction) handler.processingInstruction(fullHtml.slice(pos), true /* Rest of the input */);
+      pos = fullLength;
+      stack.length = 0;
+      stackVersion++;
+      lastTag = '';
+      lastTagLower = '';
+    };
+
+    // Where markup up to `end` that isn’t a tag holds the end tag browsers go by, they read what
+    // follows in another place than the parser does, so that only the source is safe to write
+    const keepsRest = (/** @type {number} */ end) => {
+      if (end <= fallbackEnd || pos > fallbackEnd) return false;
+      if (handler.warn) {
+        const { line, column } = getLineColumn(fallbackEnd);
+        handler.warn(`Kept everything from line ${line}, column ${column} as written, as browsers end the \`${fallbackTag}\` element there`);
+      }
+      keepRest();
+      return true;
+    };
 
     // An end tag that is dropped leaves no tag for the whitespace around it to go by
     let endTagDropped = false;
@@ -646,6 +727,7 @@ export class HTMLParser {
               if (!comment) commentEndAhead = false;
 
               if (comment) {
+                if (keepsRest(comment.end)) continue;
                 if (handler.comment) {
                   const result = handler.comment(fullHtml.substring(pos + 4, comment.dataEnd));
                   if (isThenable(result)) await result;
@@ -664,6 +746,7 @@ export class HTMLParser {
               if (conditionalEnd === -1) conditionalEndAhead = false;
 
               if (conditionalEnd >= 0) {
+                if (keepsRest(conditionalEnd + 2)) continue;
                 if (handler.comment) {
                   const result = handler.comment(fullHtml.substring(pos + 2, conditionalEnd + 1), true /* Non-standard */);
                   if (isThenable(result)) await result;
@@ -678,6 +761,7 @@ export class HTMLParser {
             doctypeY.lastIndex = pos;
             const doctypeMatch = doctypeY.exec(fullHtml);
             if (doctypeMatch) {
+              if (keepsRest(pos + doctypeMatch[0].length)) continue;
               const setsMode = docModeSettable;
               if (setsMode) {
                 docMode = handler.noQuirksMode || !isQuirksDoctype(doctypeMatch[0]) ? 'no-quirks' : 'quirks';
@@ -692,9 +776,27 @@ export class HTMLParser {
               prevAttrs = emptyAttrs;
               continue;
             }
+
+            // Browsers read any other `<!` as a bogus comment up to the next `>` (comments that are
+            // never closed and broken doctypes stay as written, with what follows)
+            markupTextY.lastIndex = pos;
+            if (handler.continueOnParseError && !markupTextY.test(fullHtml) && !(fullHtml[pos + 2] === '[' && inForeignContent())) {
+              const bogusEnd = hasCloseAtOrAfter(pos + 2) ? nextGtPos : fullLength;
+              if (keepsRest(bogusEnd)) continue;
+              reportParseError(pos, 'Read `<!` without a comment or doctype as comment');
+              if (handler.comment) {
+                const result = handler.comment(fullHtml.substring(pos + 2, bogusEnd), false, fullHtml.substring(pos, bogusEnd + 1));
+                if (isThenable(result)) await result;
+              }
+              advance(Math.min(bogusEnd + 1, fullLength) - pos);
+              prevTag = '';
+              prevAttrs = emptyAttrs;
+              continue;
+            }
           } else if (nextCode === 63) { // `?`
             const processingInstructionEnd = matchProcessingInstruction(pos);
             if (processingInstructionEnd !== -1) {
+              if (keepsRest(processingInstructionEnd)) continue;
               docHasInstruction = true;
               if (handler.processingInstruction) {
                 handler.processingInstruction(fullHtml.substring(pos, processingInstructionEnd));
@@ -706,6 +808,7 @@ export class HTMLParser {
             }
             if (handler.continueOnParseError) {
               const { end, dropped } = matchBogusProcessingInstruction(pos);
+              if (keepsRest(end)) continue;
               reportParseError(pos, dropped ? 'Dropped processing instruction without `>`' : 'Read `<?` without a processing instruction target as comment');
               if (!dropped && handler.comment) {
                 // The data starts with the `?`, and the markup stays as written
@@ -729,14 +832,22 @@ export class HTMLParser {
                 prevAttrs = emptyAttrs;
                 continue;
               }
+              if (RE_TAG_START.test(fullHtml.slice(pos, pos + 3))) {
+                warnUnclosed(pos);
+                keepRest();
+                continue;
+              }
             }
             // Without a letter for a name, browsers drop `</>` and read anything else up to
             // the next `>` (or the end of the input) as a bogus comment, never as text
             const nameCode = fullHtml.charCodeAt(pos + 2) | 32;
             if (handler.continueOnParseError && pos + 2 < fullLength && !(nameCode >= 97 && nameCode <= 122)) {
               const bogusEnd = hasCloseAtOrAfter(pos + 2) ? nextGtPos : fullLength;
+              if (keepsRest(bogusEnd)) continue;
               reportParseError(pos, bogusEnd === pos + 2 ? 'Dropped end tag without a name' : 'Read end tag without a name as comment');
-              if (bogusEnd > pos + 2 && handler.comment) {
+              if (bogusEnd === pos + 2) {
+                handler.strayEnd?.();
+              } else if (handler.comment) {
                 const result = handler.comment(fullHtml.substring(pos + 2, bogusEnd));
                 if (isThenable(result)) await result;
               }
@@ -757,6 +868,8 @@ export class HTMLParser {
           // Otherwise, the `<` is read as text
         }
 
+        // Text only holds an end tag within CDATA sections
+        if (keepsRest(textEnd >= 0 ? textEnd : fullLength)) continue;
         let text;
         if (textEnd >= 0) {
           text = fullHtml.substring(pos, textEnd);
@@ -829,6 +942,12 @@ export class HTMLParser {
         const remaining = sliceFromPos(pos);
         // Where the raw text has no end, no end tag of its own ends the element either
         const rawText = endlessRawTextElements.has(stackedTag) ? null : findRawTextEnd(remaining, stackedTag);
+        if (keepsRest(rawText ? pos + rawText.content.length : fullLength)) continue;
+        if (rawText?.length === -1) {
+          warnUnclosed(pos + rawText.content.length);
+          keepRest();
+          continue;
+        }
         if (rawText) {
           const text = rawText.content;
           if (handler.chars) {
@@ -870,6 +989,13 @@ export class HTMLParser {
         if (handler.continueOnParseError) {
           // Keep the problematic character as text and move on
           docModeSettable = false;
+          // Changing what follows a `<` that browsers read as markup, or writing that `<` as
+          // text, could bring to life what they read as part of it
+          if (RE_MARKUP_START.test(fullHtml.slice(pos, pos + 3))) {
+            reportParseError(pos, 'Kept everything from here as written');
+            keepRest();
+            continue;
+          }
           reportParseError(pos, `Kept \`${fullHtml[pos]}\` as text`);
           if (handler.chars) {
             const result = handler.chars(fullHtml[pos], prevTag, '', prevAttrs, []);
@@ -945,27 +1071,36 @@ export class HTMLParser {
     }
 
     /**
+     * @param {number} nameStart
+     * @returns {string} The tag name standing there, or an empty string
+     */
+    function readTagName(nameStart) {
+      const scanned = scanAsciiTagName(fullHtml, nameStart);
+      let nameEnd = nameStart + scanned;
+      if (scanned === -1) {
+        tagNameY.lastIndex = nameStart;
+        if (!tagNameY.test(fullHtml)) {
+          return '';
+        }
+        nameEnd = tagNameY.lastIndex;
+      }
+      // Browsers take in all that follows but these characters (`<noscript@x>` is no `noscript`)
+      while (!endsTagName(fullHtml.charCodeAt(nameEnd))) nameEnd++;
+      return fullHtml.slice(nameStart, nameEnd);
+    }
+
+    /**
      * @param {number} startPos
      * @returns {{text: string, name: string} | null} The end tag standing there, or `null`
      *   where none is complete
      */
     function matchEndTag(startPos) {
-      let name;
-      let nameEnd;
-      const scanned = scanAsciiTagName(fullHtml, startPos + 2);
-      if (scanned !== -1) {
-        nameEnd = startPos + 2 + scanned;
-        name = fullHtml.slice(startPos + 2, nameEnd);
-      } else {
-        endTagOpenY.lastIndex = startPos;
-        const open = endTagOpenY.exec(fullHtml);
-        if (!open) {
-          return null;
-        }
-        nameEnd = startPos + open[0].length;
-        name = open[1] ?? '';
+      const name = readTagName(startPos + 2);
+      if (!name) {
+        return null;
       }
-      const close = findEndTagClose(fullHtml, nameEnd);
+      const nameEnd = startPos + 2 + name.length;
+      const close = fullHtml.charCodeAt(nameEnd) === 62 /* > */ ? nameEnd : findEndTagClose(fullHtml, startPos);
       return close === -1 ? null : { text: fullHtml.slice(startPos, close + 1), name };
     }
 
@@ -988,20 +1123,9 @@ export class HTMLParser {
     }
 
     function parseStartTag(/** @type {number} */ startPos) {
-      let tagName;
-      let consumed;
-      const scanned = scanAsciiTagName(fullHtml, startPos + 1);
-      if (scanned !== -1) {
-        tagName = fullHtml.slice(startPos + 1, startPos + 1 + scanned);
-        consumed = 1 + scanned;
-      } else {
-        startTagOpenY.lastIndex = startPos;
-        const start = startTagOpenY.exec(fullHtml);
-        if (!start) {
-          return undefined;
-        }
-        tagName = start[1] ?? '';
-        consumed = start[0].length;
+      const tagName = readTagName(startPos + 1);
+      if (!tagName) {
+        return undefined;
       }
       /** @type {{tagName: string, lowerTagName: string, attrs: Array<Array<string|undefined>>, advance: number, unarySlash?: string}} */
       const match = {
@@ -1011,6 +1135,7 @@ export class HTMLParser {
         attrs: [],
         advance: 0
       };
+      let consumed = 1 + tagName.length;
       let currentPos = startPos + consumed;
       let close, attr;
 
@@ -1108,18 +1233,8 @@ export class HTMLParser {
 
     // `needle` must already be lowercase
     function findTagInCurrentTable(/** @type {string} */ needle) {
-      let stackIndex;
-      for (stackIndex = stack.length - 1; stackIndex >= 0; stackIndex--) {
-        const entry = stack[stackIndex];
-        const currentTag = entry?.lowerTag;
-        if (currentTag === needle) {
-          return stackIndex;
-        }
-        if (currentTag === 'table') {
-          break;
-        }
-      }
-      return -1;
+      const stackIndex = findTag(needle);
+      return stackIndex >= findTag('table') ? stackIndex : -1;
     }
 
     function parseEndTagAt(/** @type {number} */ stackIndex, autoGenerated = true) {
@@ -1360,20 +1475,76 @@ export class HTMLParser {
       if (lowerTag === 'form' && !namespace && findTag('template') < 0) {
         formPointer = true;
       }
-      stack.push({ tag, lowerTag, attrs, namespace, pScope });
+      if (!namespace && pos > fallbackEnd && fallbackElements.has(lowerTag)) {
+        fallbackTag = lowerTag;
+        fallbackEnd = findFallbackEnd();
+      }
+      stack.push({ tag, lowerTag, attrs, namespace, pScope, index: stack.length });
       stackVersion++;
       return namespace;
     }
 
     // `needle` must already be lowercase
     function findTag(/** @type {string} */ needle) {
-      let stackIndex;
-      for (stackIndex = stack.length - 1; stackIndex >= 0; stackIndex--) {
-        if (stack[stackIndex]?.lowerTag === needle) {
-          break;
-        }
+      // The element opened last is the likeliest match
+      const top = stack.length - 1;
+      return stack[top]?.lowerTag === needle ? top : findOpen(needle);
+    }
+
+    // The index of the innermost open element of a name or kind, or `-1`; walking down the stack
+    // instead would take quadratic time on stray end tags in deeply nested elements.
+    // Entries are indexed once searched for, and those closed since are only taken out here.
+    function findOpen(/** @type {string} */ key) {
+      let i = stack.length;
+      while (i && !stack[i - 1]?.indexed) {
+        i--;
       }
-      return stackIndex;
+      for (; i < stack.length; i++) {
+        indexEntry(/** @type {NonNullable<(typeof stack)[number]>} */ (stack[i]));
+      }
+      const entries = entriesOpen.get(key);
+      return entries ? dropClosed(entries) : -1;
+    }
+
+    function dropClosed(/** @type {typeof stack} */ entries) {
+      let last = entries[entries.length - 1];
+      while (last && stack[last.index] !== last) {
+        entries.pop();
+        last = entries[entries.length - 1];
+      }
+      return last ? last.index : -1;
+    }
+
+    // Kinds start with a slash, which no tag name holds; each but `/form` takes in
+    // all foreign elements, as these end every search for a scope
+    function indexEntry(/** @type {NonNullable<(typeof stack)[number]>} */ entry) {
+      const { lowerTag, namespace } = entry;
+      entry.indexed = true;
+      addOpen(lowerTag, entry);
+      if (namespace || isSpecialOrBoundary(lowerTag)) {
+        addOpen('/special', entry);
+      }
+      if (namespace || formattingScopeBoundaries.has(lowerTag)) {
+        addOpen('/formatting', entry);
+      }
+      if (namespace || endTagScopeBoundaries.has(lowerTag)) {
+        addOpen('/scope', entry);
+      }
+      if (namespace === 'svg' ? svgIntegrationPoints.has(lowerTag)
+        : namespace ? mathIntegrationPoints.has(lowerTag) || lowerTag === 'annotation-xml'
+          : endTagScopeBoundaries.has(lowerTag)) {
+        addOpen('/form', entry);
+      }
+    }
+
+    function addOpen(/** @type {string} */ key, /** @type {NonNullable<(typeof stack)[number]>} */ entry) {
+      const entries = entriesOpen.get(key);
+      if (entries) {
+        dropClosed(entries);
+        entries.push(entry);
+      } else {
+        entriesOpen.set(key, [entry]);
+      }
     }
 
     // Closes the foreign elements open down to the nearest HTML element or
@@ -1393,18 +1564,11 @@ export class HTMLParser {
     //
     // @@ Reopen formatting on whitespace (`<p><a><div></div> <div>` should stay as is)
     function readFormattingScope(/** @type {number} */ stackIndex) {
-      let hasSpecial = false;
-      for (let i = stack.length - 1; i > stackIndex; i--) {
-        const entry = /** @type {NonNullable<(typeof stack)[number]>} */ (stack[i]);
-        if (entry.namespace) {
-          return 'foreign';
-        }
-        if (formattingScopeBoundaries.has(entry.lowerTag)) {
-          return 'boundary';
-        }
-        hasSpecial ||= specialElements.has(entry.lowerTag);
+      const boundary = findOpen('/formatting');
+      if (boundary > stackIndex) {
+        return stack[boundary]?.namespace ? 'foreign' : 'boundary';
       }
-      return hasSpecial ? 'special' : '';
+      return findOpen('/special') > stackIndex ? 'special' : '';
     }
 
     // A formatting element’s end tag leaves open the first special element in it, and is ignored
@@ -1432,14 +1596,8 @@ export class HTMLParser {
       if (!inTemplate && !formPointer) {
         return 'drop';
       }
-      for (let i = stack.length - 1; i > stackIndex; i--) {
-        const entry = /** @type {NonNullable<(typeof stack)[number]>} */ (stack[i]);
-        const isBoundary = entry.namespace === 'svg' ? svgIntegrationPoints.has(entry.lowerTag)
-          : entry.namespace ? mathIntegrationPoints.has(entry.lowerTag) || entry.lowerTag === 'annotation-xml'
-            : endTagScopeBoundaries.has(entry.lowerTag);
-        if (isBoundary) {
-          return inTemplate ? 'drop' : 'keep';
-        }
+      if (findOpen('/form') > stackIndex) {
+        return inTemplate ? 'drop' : 'keep';
       }
       return '';
     }
@@ -1489,6 +1647,7 @@ export class HTMLParser {
         if (above.pScope > stackIndex) {
           above.pScope--;
         }
+        above.index--;
       }
       stackVersion++;
     }
@@ -1500,16 +1659,8 @@ export class HTMLParser {
       if (target.namespace || isSpecialOrBoundary(target.lowerTag) || formattingElements.has(target.lowerTag) || tablePartElements.has(target.lowerTag) || ['dialog', 'math', 'svg'].includes(target.lowerTag)) {
         return false;
       }
-      for (let i = stack.length - 1; i > stackIndex; i--) {
-        const entry = /** @type {NonNullable<(typeof stack)[number]>} */ (stack[i]);
-        if (entry.namespace) {
-          return false;
-        }
-        if (isSpecialOrBoundary(entry.lowerTag)) {
-          return true;
-        }
-      }
-      return false;
+      const boundary = findOpen('/special');
+      return boundary > stackIndex && !stack[boundary]?.namespace;
     }
 
     // An end tag for a row or section whose start tag is implied by the cell or row open in it;
@@ -1571,16 +1722,12 @@ export class HTMLParser {
       if (!scopedEndTagElements.has(lowerTagName) || stack[stackIndex]?.namespace) {
         return false;
       }
-      for (let i = stack.length - 1; i > stackIndex; i--) {
-        const entry = /** @type {NonNullable<(typeof stack)[number]>} */ (stack[i]);
-        if (entry.namespace) {
-          return false;
-        }
-        if (endTagScopeBoundaries.has(entry.lowerTag) || (lowerTagName === 'p' && entry.lowerTag === 'button') || (lowerTagName === 'li' && (entry.lowerTag === 'ol' || entry.lowerTag === 'ul'))) {
-          return true;
-        }
-      }
-      return false;
+      const boundary = Math.max(
+        findOpen('/scope'),
+        lowerTagName === 'p' ? findTag('button') : -1,
+        lowerTagName === 'li' ? Math.max(findTag('ol'), findTag('ul')) : -1
+      );
+      return boundary > stackIndex && !stack[boundary]?.namespace;
     }
 
     function parseEndTag(/** @type {string} */ tag, /** @type {string} */ tagName) {

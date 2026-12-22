@@ -2,7 +2,8 @@
  * Script and style merging
  */
 
-import { RE_WS_END, RE_WS_START } from './constants.js';
+import { RE_WS_START } from './constants.js';
+import { trimWhitespaceEnd } from './whitespace.js';
 import { isAngularServerStyle, isClassicScriptType, isScriptLanguageAttribute, isStyleLinkTypeAttribute } from './attributes.js';
 
 // Rules that only work at the start of a style sheet, and those that apply to the rest of it,
@@ -315,7 +316,7 @@ function joinStyleSheets(parts) {
   const last = parts.length - 1;
   return parts.map((part, i) => {
     if (i > 0) part = part.replace(RE_WS_START, '');
-    return i < last ? part.replace(RE_WS_END, '') : part;
+    return i < last ? trimWhitespaceEnd(part) : part;
   }).join('');
 }
 

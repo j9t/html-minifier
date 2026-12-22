@@ -143,6 +143,22 @@ describe('CSS', () => {
     assert.ok(result.includes('screen'), 'Media type should be preserved');
   });
 
+  test('Keeps escapes in CSS URLs with `minifyURLs`', async () => {
+    const toStyle = (/** @type {string} */ url) => `<style>a{background:url(${url})}</style>`;
+    const options = { minifyCSS: true, minifyURLs: 'https://example.com/' };
+
+    assert.strictEqual(await minify(toStyle('https://example.com/a.png'), options), toStyle('/a.png'));
+    for (const url of ['https://example.com/a\\(b\\).png', '"https://example.com/a\\(b\\).png"']) {
+      assert.strictEqual(await minify(toStyle(url), options), toStyle('https://example.com/a\\(b\\).png'));
+
+      // A function gets the URL as written, and whole
+      /** @type {string[]} */
+      const urls = [];
+      await minify(toStyle(url), { minifyCSS: true, minifyURLs: text => { urls.push(text); return text; } });
+      assert.deepStrictEqual(urls, ['https://example.com/a\\(b\\).png']);
+    }
+  });
+
   test('Keeps CSS-escaped `</style` from ending `style` elements', async () => {
     const cases = [
       ['a::before{content:"\\3c /style>\\3c script>x()\\3c /script>"}', 'a:before{content:"\\3c /style><script>x()</script>"}'],

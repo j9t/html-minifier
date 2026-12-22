@@ -4,6 +4,7 @@
 
 import {
   RE_ESCAPE_LT,
+  RE_FALLBACK_END,
   RE_STYLE_END,
   jsonScriptTypes
 } from './constants.js';
@@ -42,7 +43,7 @@ function unwrapCSS(text, type) {
       matches = text.match(/^\*\{([\s\S]*)\}$/);
       break;
     case 'media':
-      matches = text.match(/^@media ([\s\S]*?)\s*{[\s\S]*}$/);
+      matches = text.match(/^@media ([\s\S]*?)(?<!\s)\s*{[\s\S]*}$/);
       break;
   }
   return matches ? matches[1] ?? text : text;
@@ -132,8 +133,9 @@ function hasJsonScriptType(attrs) {
   return false;
 }
 
-// Whether content would end the `script` or `style` element holding it, or,
-// by way of `<script` after an open `<!--`, keep a `script` element from ending at its end tag
+// Whether content would end the `script` or `style` element holding it (or, for `style`,
+// a fallback element like `noscript` around it), or, by way of `<script` after an open
+// `<!--`, keep a `script` element from ending at its end tag
 // https://html.spec.whatwg.org/multipage/scripting.html#restrictions-for-contents-of-script-elements
 /**
  * @param {string} content
@@ -167,8 +169,9 @@ function breaksRawText(content, tag) {
  * @param {string} tag
  * @param {Array<{name: string, value?: string | undefined}>} currentAttrs
  * @param {Function} minifyHTML
+ * @param {boolean} insideFallback - Whether an element around it, like `noscript`, ends at its end tag here, too
  */
-async function processScript(text, options, tag, currentAttrs, minifyHTML) {
+async function processScript(text, options, tag, currentAttrs, minifyHTML, insideFallback) {
   for (const attr of currentAttrs) {
     const attrName = attr.name.toLowerCase();
     if (attrName === 'type') {
@@ -180,7 +183,7 @@ async function processScript(text, options, tag, currentAttrs, minifyHTML) {
       if (options.processScripts && rawValue && options.processScripts.indexOf(rawValue) > -1) {
         // Minifying may decode what the template escapes for the element around it
         const minified = await minifyHTML(text, options);
-        return breaksRawText(minified, tag) ? text : minified;
+        return breaksRawText(minified, tag) || (insideFallback && minified.search(RE_FALLBACK_END) !== -1) ? text : minified;
       }
     }
   }

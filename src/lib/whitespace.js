@@ -39,6 +39,14 @@ const trimWhitespace = str => {
   return start === 0 && end === str.length ? str : str.slice(start, end);
 };
 
+// A loop, as an end-anchored pattern tries every whitespace run in the string
+/** @param {string} str */
+const trimWhitespaceEnd = str => {
+  let end = str.length;
+  while (end > 0 && isAsciiWhitespace(str.charCodeAt(end - 1))) end--;
+  return end === str.length ? str : str.slice(0, end);
+};
+
 /** @param {number} code */
 function isAsciiWhitespace(code) {
   return code === 32 || code === 10 || code === 13 || code === 9 || code === 12;
@@ -420,6 +428,7 @@ export {
   endsWithWhitespace,
   isAsciiWhitespace,
   trimWhitespace,
+  trimWhitespaceEnd,
   collapseWhitespaceAll,
   collapseNoBreakSpaces,
   collapseWhitespace,

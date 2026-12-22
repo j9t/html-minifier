@@ -11,15 +11,16 @@ import {
   RE_LINE_BREAK_CR,
   RE_ESCAPE_LT,
   RE_ESCAPE_LT_RAW_TEXT,
+  RE_FALLBACK_END,
   RE_STYLE_END,
   RE_HTML_ENCODING,
   RE_WS_START,
-  RE_WS_END,
   RE_WS_ONLY,
   RE_WS_NBSP_END,
   RE_STYLE_ELEMENT,
   RE_ENDS_COLLAPSIBLE,
   RE_DOCTYPE_SEGMENT,
+  fallbackElements,
   formattingElements,
   inlineElementsToKeepWhitespace,
   inlineElementsToKeepWhitespaceAround,
@@ -50,6 +51,7 @@ import {
   endsWithWhitespace,
   isAsciiWhitespace,
   trimWhitespace,
+  trimWhitespaceEnd,
   collapseWhitespaceAll,
   collapseNoBreakSpaces,
   collapseWhitespace,
@@ -727,6 +729,11 @@ const cacheStatsOrEmpty = (cache) => cache ? cache.stats() : { gets: 0, hits: 0,
 // Patterns for buffer scanning
 const RE_START_TAG = /^<[^/!]/;
 const RE_UNQUOTED_VALUE_END = /=[^\s"'=<>`]+$/;
+// Text whose first `<` that browsers read as the start of a tag or the like leaves no attribute
+// value or comment open, which would take in more than what is up to the next `>`
+const RE_TAG_OPEN = /^(?:[^<]|<(?![a-z!/?]))*<(?=[a-z!/?])(?!!--)(?:[^=]|=\s*(?:"[^"]*"|'[^']*')|=(?!\s*["']))*$/i;
+// Text that would become markup right after a `<`
+const RE_JOINS_LT = /^[a-z!/?]/i;
 const RE_START_TAG_NAME = /^<([^\s/>]+)/;
 const RE_LEADING_WHITESPACE = /^[ \t\n\r\f]/;
 const RE_END_TAG = /^<\//;
@@ -1037,6 +1044,17 @@ function keepsEdgeWhitespace(options) {
 }
 
 /**
+ * @param {string} text
+ * @param {number} pos
+ * @returns {boolean} Whether a `<` or an unfinished tag name stands right before `pos`
+ */
+function splitsTag(text, pos) {
+  let start = pos;
+  while (start > 0 && !/[\s>]/.test(text.charAt(start - 1))) start--;
+  return /<(?:[a-z/!?]|$)/i.test(text.slice(start, pos));
+}
+
+/**
  * @param {string} value
  * @param {ProcessedOptions} options
  * @param {boolean} [partialMarkup] - Whether treating input as partial markup
@@ -1050,6 +1068,8 @@ async function minifyHTML(value, options, partialMarkup) {
 
   const keepsEdges = keepsEdgeWhitespace(options);
 
+  // Whitespace the input ends in, which goes unless that end is kept as written
+  const inputEnd = value.slice(trimWhitespaceEnd(value).length);
   if (options.collapseWhitespace && !keepsEdges) {
     value = collapseWhitespace(value, options, true, true);
   }
@@ -1065,6 +1085,12 @@ async function minifyHTML(value, options, partialMarkup) {
   // Where the last trim walk began that came to text it couldn’t trim, past end tags alone: A
   // later walk that gets there finds the same, until an entry up to there changes
   let trimSettledIndex = -1;
+  // Likewise, but where the walk came to whitespace that inline end tags and the like keep
+  let trimKeptIndex = -1;
+  // Likewise for `precedesTransparentRun`, with its result and the parameter that goes for
+  let transparentRunIndex = -1;
+  let transparentRunResult = false;
+  let transparentRunSkips = false;
   // Runs of entries that walks back through `buffer` step over, empty ones and empty ones or
   // comments—where the last such walk began and the entry it stopped at, so a later walk that
   // gets there can skip them, until one of those changes
@@ -1088,6 +1114,11 @@ async function minifyHTML(value, options, partialMarkup) {
   /** @type {MergeRecord | null} */
   let mergeRecord = null;
   let inertDepth = 0;
+  // How many elements are open whose end tag, in a script, ends them (see `RE_FALLBACK_END`),
+  // in all and by name
+  let fallbackDepth = 0;
+  /** @type {Map<string, number>} */
+  const fallbackCounts = new Map();
   /** @type {string} */
   let charsPrevTag = '';
   let currentChars = '';
@@ -1147,8 +1178,14 @@ async function minifyHTML(value, options, partialMarkup) {
   let optionalEndTagEmitted = false;
   // Whether a node was removed since the last output
   let removed = false;
+  // Under `continueOnParseError`, the first text entry that may hold a `<` kept as text without a
+  // `>` after it, for `escapeOpenLt`
+  let openLtIndex = -1;
+  let openLtChecked = false;
   // Whether the latest text was kept verbatim, as in `pre` or `script`
   let textVerbatim = false;
+  // Whether the end of the input was kept as written, where whitespace may be content
+  let restKept = false;
   /** @type {string[]} */
   const ignoredMarkupChunks = [];
   // Placeholders of `htmlmin:ignore` blocks where whitespace collapses, each followed
@@ -1219,6 +1256,12 @@ async function minifyHTML(value, options, partialMarkup) {
       const ignoreEnd = value.indexOf(ignoreMarker, ignoreStart + ignoreMarkerLen);
       if (ignoreEnd === -1) { ignoreResult += value.slice(ignoreStart); break; }
       const group1 = value.slice(ignoreStart + ignoreMarkerLen, ignoreEnd);
+      // Without a comment that splits a tag, what stands around it would become one
+      if (splitsTag(value, ignoreStart) || splitsTag(value, ignoreEnd) || RE_TAG_OPEN.test(group1.slice(group1.lastIndexOf('>') + 1))) {
+        ignoreResult += value.slice(ignoreStart, ignoreEnd + ignoreMarkerLen);
+        ignorePos = ignoreEnd + ignoreMarkerLen;
+        continue;
+      }
       if (!uidIgnore) {
         uidIgnore = uniqueId(value);
         const pattern = new RegExp('^' + uidIgnore + '([0-9]+)$');
@@ -1251,7 +1294,7 @@ async function minifyHTML(value, options, partialMarkup) {
     const replaceFragment = function (/** @type {string} */ match) {
       if (!uidAttr) {
         uidAttr = uniqueId(value);
-        uidPattern = new RegExp('(\\s*)' + uidAttr + '([0-9]+)' + uidAttr + '(\\s*)', 'g');
+        uidPattern = new RegExp('((?<!\\s)\\s+|)' + uidAttr + '([0-9]+)' + uidAttr + '(\\s*)', 'g');
         uidAttrLeadingPattern = new RegExp('^\\s*' + uidAttr + '(\\d+)' + uidAttr);
         uidAttrTrailingPattern = new RegExp(uidAttr + '(\\d+)' + uidAttr + '\\s*$');
         uidAttrExactPattern = new RegExp('^' + uidAttr + '(\\d+)' + uidAttr + '$');
@@ -1404,6 +1447,14 @@ async function minifyHTML(value, options, partialMarkup) {
 
   function bufferPush(/** @type {string} */ entry, /** @type {boolean} */ isTag) {
     textTrimmedEndIndex = -1;
+    if (entry && options.continueOnParseError) {
+      if (removed) escapeOpenLt(entry);
+      if (!isTag) {
+        openLtChecked = false;
+        // `indexOf` settles most text, and is much faster than `lastIndexOf`
+        if (openLtIndex === -1 && entry.indexOf('<') !== -1 && entry.lastIndexOf('<') > entry.lastIndexOf('>')) openLtIndex = buffer.length;
+      }
+    }
     buffer.push(entry);
     bufferTags?.push(isTag);
     if (entry) {
@@ -1412,10 +1463,43 @@ async function minifyHTML(value, options, partialMarkup) {
     }
   }
 
+  // Where a node was removed after a `<` kept as text, `next` moves up to it and would make it a
+  // tag (`<<!---->img>`), or become part of one, so such a `<` is written as a reference
+  // (browsers read what was removed as the end of the tag, and `next` as text)
+  function escapeOpenLt(/** @type {string} */ next) {
+    if (openLtIndex === -1) return;
+    // A tag or comment may be removed yet, so for text after it, the `<` still counts; for
+    // another one right after it, there is nothing new to check
+    const isMarkup = next.length > 1 && next.charCodeAt(0) === 60 /* < */;
+    if (isMarkup && openLtChecked) return;
+    let index = buffer.length - 1;
+    let text = '';
+    for (; index >= openLtIndex; index--) {
+      const entry = buffer[index] ?? '';
+      const end = entry.lastIndexOf('>') + 1;
+      text = entry.slice(end) + text;
+      if (end) break;
+    }
+    if (RE_TAG_OPEN.test(text + next.charAt(0))) {
+      for (let i = Math.max(index, openLtIndex); i < buffer.length; i++) {
+        const entry = buffer[i] ?? '';
+        const end = entry.lastIndexOf('>') + 1;
+        if (entry.indexOf('<', end) !== -1) bufferSet(i, entry.slice(0, end) + entry.slice(end).replace(RE_ESCAPE_LT, '&lt;'));
+      }
+    } else if (isMarkup) {
+      openLtChecked = true;
+      return;
+    }
+    openLtIndex = -1;
+  }
+
   function bufferSet(/** @type {number} */ index, /** @type {string} */ entry) {
     trimsRecorded?.push([index, buffer[index] ?? '']);
+    if (buffer[index] === entry) return;
     buffer[index] = entry;
     if (index <= trimSettledIndex) trimSettledIndex = -1;
+    if (index <= trimKeptIndex) trimKeptIndex = -1;
+    if (index <= transparentRunIndex) transparentRunIndex = -1;
     for (const run of runsSkipped) {
       if (index <= run.top && (index === run.bottom ? run.skips(entry) : index > run.bottom && !run.skips(entry))) run.top = -1;
     }
@@ -1425,7 +1509,11 @@ async function minifyHTML(value, options, partialMarkup) {
   function bufferRemove(/** @type {number} */ index) {
     buffer.splice(index, 1);
     bufferTags?.splice(index, 1);
+    if (index < openLtIndex) openLtIndex--;
+    else escapeOpenLt('');
     if (index <= trimSettledIndex) trimSettledIndex = -1;
+    if (index <= trimKeptIndex) trimKeptIndex = -1;
+    if (index <= transparentRunIndex) transparentRunIndex = -1;
     if (index <= preLineEndIndex) preLineEndIndex = index === preLineEndIndex ? -1 : preLineEndIndex - 1;
     // Past an empty entry removed from the run, the run is one shorter
     for (const run of runsSkipped) {
@@ -1454,6 +1542,9 @@ async function minifyHTML(value, options, partialMarkup) {
   function bufferTruncate(/** @type {number} */ length) {
     buffer.length = Math.max(0, length);
     if (length <= trimSettledIndex) trimSettledIndex = -1;
+    if (length <= trimKeptIndex) trimKeptIndex = -1;
+    if (length <= transparentRunIndex) transparentRunIndex = -1;
+    if (length <= openLtIndex) openLtIndex = -1;
     for (const run of runsSkipped) {
       if (length <= run.top) run.top = length > run.bottom + 1 ? length - 1 : -1;
     }
@@ -1627,7 +1718,7 @@ async function minifyHTML(value, options, partialMarkup) {
         const [, after] = findNeighbors(last.end + 1);
         const textBefore = buffer[before] ?? '';
         const textAfter = buffer[after] ?? '';
-        if ((!keepsEdges && (before < 0 || after >= buffer.length)) || RE_WS_END.test(textBefore) || RE_WS_START.test(textAfter)) {
+        if ((!keepsEdges && (before < 0 || after >= buffer.length)) || trimWhitespaceEnd(textBefore) !== textBefore || RE_WS_START.test(textAfter)) {
           for (let i = gapFrom; i < gapTo; i++) bufferSet(i, '');
         }
       }
@@ -1705,13 +1796,13 @@ async function minifyHTML(value, options, partialMarkup) {
       return;
     }
     // Tags start with `<` and end with `>`, so whitespace at either end belongs to text
-    if (!textVerbatim) {
+    if (!textVerbatim && !restKept) {
       let index = buffer.length - 1;
       while (index >= 0 && (buffer[index] === '' || RE_WS_ONLY.test(buffer[index] ?? ''))) {
         bufferSet(index--, '');
       }
       if (index >= 0) {
-        bufferSet(index, (buffer[index] ?? '').replace(RE_WS_END, ''));
+        bufferSet(index, trimWhitespaceEnd(buffer[index] ?? ''));
       }
     }
     let index = 0;
@@ -1872,7 +1963,7 @@ async function minifyHTML(value, options, partialMarkup) {
     // A line break the run already carries outranks the whitespace ahead of it; trimming
     // the other side takes ASCII whitespace only, so a no-break space stays as is
     if (options.preserveLineBreaks && /[\n\r]/.test((next.match(RE_WS_START) ?? [''])[0])) {
-      bufferSet(before, prev.replace(RE_WS_END, ''));
+      bufferSet(before, trimWhitespaceEnd(prev));
     } else {
       bufferSet(after, next.replace(RE_WS_START, ''));
     }
@@ -1911,11 +2002,16 @@ async function minifyHTML(value, options, partialMarkup) {
     // change—unless preserved line breaks bring the leading run into play, too
     const trailingOnly = !options.preserveLineBreaks;
     const indexStart = index;
+    const keepsTrailing = (inlineSets.withinEnd.has(nextTag) || inlineElementsToKeepWhitespace.has(nextTag)) && !stackNoCollapseWhitespace.length;
     let prevTag = '';
     let prevTagLower = '';
     for (; index > noTrimEndIndex && canTrimWhitespace(prevTagLower, prevTag, emptyAttrs); index--) {
       if (index === trimSettledIndex) {
         trimSettledIndex = indexStart;
+        return;
+      }
+      if (keepsTrailing && index === trimKeptIndex) {
+        trimKeptIndex = indexStart;
         return;
       }
       // Pending whitespace waits for what follows the elements that don’t render
@@ -1926,7 +2022,7 @@ async function minifyHTML(value, options, partialMarkup) {
       if (!str) {
         // Up to an entry the checks above stop at
         const indexTo = skipRun(runEmpty, index);
-        if (indexTo < index - 1 && !(trimSettledIndex > indexTo && trimSettledIndex < index) && !(transparentGapIndex > indexTo && transparentGapIndex < index)) {
+        if (indexTo < index - 1 && !(trimSettledIndex > indexTo && trimSettledIndex < index) && !(trimKeptIndex > indexTo && trimKeptIndex < index) && !(transparentGapIndex > indexTo && transparentGapIndex < index)) {
           index = indexTo + 1;
         }
         continue;
@@ -1946,6 +2042,8 @@ async function minifyHTML(value, options, partialMarkup) {
       }
       bufferSet(index, collapseWhitespaceSmart(str, '', nextTag, emptyAttrs, emptyAttrs, options, inlineSets, !stackNoCollapseWhitespace.length && index > noCollapseEndIndex));
       if (buffer[index]) {
+        if (!stackNoCollapseWhitespace.length && !endsWithWhitespace(buffer[index] ?? '')) trimSettledIndex = indexStart;
+        else if (keepsTrailing) trimKeptIndex = indexStart;
         break;
       }
     }
@@ -2051,7 +2149,15 @@ async function minifyHTML(value, options, partialMarkup) {
   // a start tag’s attributes and says yes, as stepping over them on every
   // call makes the scan quadratic over long runs
   function precedesTransparentRun(/** @type {boolean} */ skipAttributes = false) {
+    transparentRunResult = scanTransparentRun(skipAttributes);
+    transparentRunIndex = buffer.length - 1;
+    transparentRunSkips = skipAttributes;
+    return transparentRunResult;
+  }
+
+  function scanTransparentRun(/** @type {boolean} */ skipAttributes) {
     for (let index = buffer.length - 1; index >= 0; index--) {
+      if (index === transparentRunIndex && skipAttributes === transparentRunSkips) return transparentRunResult;
       let str = buffer[index] ?? '';
       if (!str) continue;
       if (str.charCodeAt(0) !== 60 /* < */) {
@@ -2145,11 +2251,11 @@ async function minifyHTML(value, options, partialMarkup) {
             // Past comments removed before, and leaving pending whitespace where it is
             const charsIndex = skipRun(runEmpty, buffer.length - 2);
             if (charsIndex >= 0 && charsIndex !== transparentGapIndex && (!prevComment || (!options.conservativeCollapse && / $/.test(currentChars)))) {
-              bufferSet(charsIndex, (buffer[charsIndex] ?? '').replace(/\s+$/, function (trailingSpaces) {
+              bufferSet(charsIndex, (buffer[charsIndex] ?? '').replace(/(?<!\s)\s+$/, function (trailingSpaces) {
                 text = trailingSpaces + text;
                 // It moved, and is judged again as part of this text; what is left before it
                 // doesn’t end in whitespace anymore
-                currentChars = currentChars.replace(/\s+$/, '');
+                currentChars = currentChars.trimEnd();
                 return '';
               }));
             }
@@ -2358,6 +2464,14 @@ async function minifyHTML(value, options, partialMarkup) {
 
   // Comment finalization (sync): Optional tags, `htmlmin:ignore` whitespace, buffer push
   function commentFinalize(/** @type {string} */ comment) {
+    // The markers of an `htmlmin:ignore` block go, so a `<` kept as text would join what it holds
+    if (openLtIndex !== -1 && uidIgnorePlaceholderPattern) {
+      const match = uidIgnorePlaceholderPattern.exec(comment);
+      const index = match && RE_JOINS_LT.test(ignoredMarkupChunks[+(match[1] ?? 0)] ?? '') ? skipRun(runEmpty, buffer.length - 1) : -1;
+      const text = buffer[index] ?? '';
+      if (text.endsWith('<')) bufferSet(index, text.slice(0, -1) + '&lt;');
+    }
+
     if (options.removeOptionalTags && comment) {
       if (uidIgnorePlaceholderPattern) {
         const match = uidIgnorePlaceholderPattern.exec(comment);
@@ -2635,6 +2749,7 @@ async function minifyHTML(value, options, partialMarkup) {
     noQuirksMode: options.useShortDoctype,
     continueOnParseError: options.continueOnParseError,
     // Recovered errors would have aborted without the option, so they are worth knowing about
+    warn: options.log !== identity ? (/** @type {string} */ message) => options.log('Warning: ' + message) : undefined,
     parseError: options.continueOnParseError && options.log !== identity
       ? (/** @type {string} */ message) => options.log('Warning: ' + message)
       : undefined,
@@ -2834,6 +2949,11 @@ async function minifyHTML(value, options, partialMarkup) {
         svgKeepsTypes = type !== undefined && (lowerTag === 'style' ? !isStyleLinkTypeAttribute(type.value) : isScriptTypeChangedBySVGO(type.value));
       }
 
+      if (!unary && fallbackElements.has(lowerTag || tag)) {
+        fallbackDepth++;
+        fallbackCounts.set(lowerTag || tag, (fallbackCounts.get(lowerTag || tag) ?? 0) + 1);
+      }
+
       const openTag = '<' + tagOut;
       // SVGO reads the whole SVG block as XML, where an element closes itself or not, so
       // every unary element in there is written with a slash
@@ -2983,6 +3103,14 @@ async function minifyHTML(value, options, partialMarkup) {
         }
       } else if (options.collapseWhitespace) {
         squashTrailingWhitespace('/' + (lowerTag || tag));
+      }
+      if (fallbackDepth) {
+        // An end tag that partial markup keeps may close none of them
+        const count = fallbackCounts.get(lowerTag || tag);
+        if (count) {
+          fallbackDepth--;
+          fallbackCounts.set(lowerTag || tag, count - 1);
+        }
       }
       if (transparentDepth && inlineElementsTransparent.has(lowerTag || tag)) {
         transparentDepth--;
@@ -3224,14 +3352,16 @@ async function minifyHTML(value, options, partialMarkup) {
         }
         text = charsCollapse(text);
         if (needsProcessScript) {
-          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML);
+          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0);
         }
         if (needsMinifyJS || needsMinifyCSS) {
           text = replaceNUL(text);
         }
         if (needsMinifyJS) {
           const prewarmed = jsPrewarmed?.get((isModuleScript ? 'm|' : '|') + text);
-          text = prewarmed ? await prewarmed : await options.minifyJS(text, false, isModuleScript);
+          const minified = prewarmed ? await prewarmed : await options.minifyJS(text, false, isModuleScript);
+          // Minifying decodes escapes, which may write an end tag that ends a `noscript` element
+          if (!fallbackDepth || typeof minified !== 'string' || minified.search(RE_FALLBACK_END) === -1) text = minified;
         }
         if (needsMinifyCSS) {
           // Style sheets that may be merged are minified once that is known, by run; except
@@ -3260,11 +3390,13 @@ async function minifyHTML(value, options, partialMarkup) {
       }
       commentFinalize(text);
     },
-    // Kept as written, as content may be inserted at one (`<template for>`)
-    processingInstruction: function (/** @type {string} */ text) {
+    // Kept as written, as content may be inserted at one (`<template for>`);
+    // so is a tag that is never closed, with what follows
+    processingInstruction: function (/** @type {string} */ text, /** @type {boolean | undefined} */ isRest) {
       hasChars = true;
+      restKept = Boolean(isRest);
       markOpenElementFilled();
-      commentFinalize(text);
+      commentFinalize(restKept ? trimWhitespaceEnd(text) + inputEnd : text);
     },
     strayEnd: function () {
       removed = true;
@@ -3364,12 +3496,12 @@ async function minifyHTML(value, options, partialMarkup) {
   }
   // Collapsing also trims whitespace before trailing inline end tags; trimming the output
   // catches what it leaves at either end, like a space after a removed leading comment
-  if (options.collapseWhitespace && !keepsEdges) {
+  if (options.collapseWhitespace && !keepsEdges && !restKept) {
     squashTrailingWhitespace('br');
   }
   trimOutputWhitespace();
 
-  return joinResultSegments(buffer, bufferTags ?? [], markers, options, uidPattern
+  return joinResultSegments(buffer, bufferTags ?? [], markers, options, restKept, uidPattern
     ? function (/** @type {string} */ str) {
       return str.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ match, /** @type {string} */ prefix, /** @type {string} */ index, /** @type {string} */ suffix, /** @type {number} */ offset, /** @type {string} */ string) {
         const chunks = ignoredCustomMarkupChunks[+index];
@@ -3409,10 +3541,11 @@ async function minifyHTML(value, options, partialMarkup) {
  * @param {boolean[]} resultTags Whether each result belongs to a start or end tag
  * @param {string[]} markers Custom fragment and `htmlmin:ignore` placeholder markers
  * @param {ProcessedOptions} options
+ * @param {boolean} keepsEnd - Whether whitespace at the end stays
  * @param {Function} restoreCustom
  * @param {Function} restoreIgnore
  */
-function joinResultSegments(results, resultTags, markers, options, restoreCustom, restoreIgnore) {
+function joinResultSegments(results, resultTags, markers, options, keepsEnd, restoreCustom, restoreIgnore) {
   let str;
   const maxLineLength = options.maxLineLength;
 
@@ -3481,7 +3614,7 @@ function joinResultSegments(results, resultTags, markers, options, restoreCustom
     return str;
   }
   const trims = !keepsEdgeWhitespace(options);
-  return collapseWhitespace(str, options, trims, trims);
+  return collapseWhitespace(str, options, trims, trims && !keepsEnd, false, keepsEnd);
 }
 
 /**

@@ -95,6 +95,68 @@ describe('HTML performance', () => {
     }, 20000, 'Scanning ignored content');
   });
 
+  test('Avoids ReDoS on long runs that a pattern matches in part', async () => {
+    for (const [label, char, toInput, options] of /** @type {Array<[string, string, (run: string) => string, object]>} */ ([
+      ['text', ' ', run => `a${run}b`, {}],
+      ['comment', ' ', run => `<!--a${run}b-->`, {}],
+      ['attribute', ' ', run => `<p title="a${run}b">x</p>`, {}],
+      ['text beside a custom fragment', ' ', run => `<p>a${run}b<?php c ?></p>`, {}],
+      ['`srcset` whitespace', ' ', run => `<img srcset="a${run}b">`, {}],
+      ['`srcset` commas', ',', run => `<img srcset="a${run}b, c">`, {}],
+      ['script `type`', ' ', run => `<script type="a${run}b"></script>`, {}],
+      ['`style` attribute', ' ', run => `<p style="a:b${run}c;">x</p>`, {}],
+      ['viewport `meta`', '1', run => `<meta name="viewport" content="${run}">`, {}],
+      ['no-break spaces', '\xA0', run => `<p>a${run}b</p>`, { collapseWhitespace: true }],
+      ['script in a comment', '\n', run => `<script><!--${run}a()</script>`, { minifyJS: true }],
+      ['CSS `url()`', 'url(', run => `<style>a{b:${run}}</style>`, { continueOnMinifyError: true, minifyCSS: true, minifyURLs: true }]
+    ])) {
+      await assertLinearGrowth(count => minify(toInput(char.repeat(count)), options), 20000, `Processing ${label}`);
+    }
+  });
+
+  test('Closes elements inside nested `noframes` elements in linear time', async () => {
+    await assertLinearGrowth(count => minify('<noframes>'.repeat(count) + '<b>x</b>'.repeat(count)), 20000, 'Closing elements');
+  });
+
+  test('Reads end tags with quoted values in linear time', async () => {
+    for (const run of ['</b a="<">', '</b a=">', "</b a='<b>\"", '</b "<', '</b a="']) {
+      await assertLinearGrowth(count => minify(run.repeat(count)).catch(() => {}), 10000, `Reading \`${run}\``);
+      await assertLinearGrowth(count => minify('<textarea>' + run.repeat(count)).catch(() => {}), 10000, `Reading \`${run}\` in \`textarea\``);
+    }
+  });
+
+  test('Reads text before `htmlmin:ignore` comments in linear time', async () => {
+    for (const run of ['a', '<', 'a<!-- htmlmin:ignore -->', '<a b= ']) {
+      await assertLinearGrowth(count => minify(run.repeat(count) + '<!-- htmlmin:ignore -->' + run.repeat(count) + '<!-- htmlmin:ignore -->', { continueOnParseError: true }), 10000, `Reading \`${run}\``);
+    }
+  });
+
+  test('Reads stray end tags in deeply nested elements in linear time', async () => {
+    // Not open, out of scope, behind a special element, and beyond a table
+    for (const [before, open, stray] of /** @type {Array<[string, string, string]>} */ ([
+      ['', '<div>', '</b>'],
+      ['<p><button>', '<div>', '</p>'],
+      ['<x-a><div>', '<span>', '</x-a><i></i>'],
+      ['<b><table><tr><td>', '<span>', '</b>']
+    ])) {
+      await assertLinearGrowth(count => minify(before + open.repeat(count) + stray.repeat(count)), 10000, `Reading \`${stray}\``);
+    }
+  });
+
+  test('Collapses whitespace between elements that don’t render in linear time', async () => {
+    for (const element of ['<script>x</script>', '<link rel="x">']) {
+      await assertLinearGrowth(count => minify('<p>' + `${element} `.repeat(count) + 'x', { collapseWhitespace: true }), 4000, `Processing \`${element}\``);
+    }
+  });
+
+  test('Trims whitespace before nested inline end tags in linear time', async () => {
+    for (const options of [{ collapseWhitespace: true }, { collapseWhitespace: true, preserveLineBreaks: true }]) {
+      await assertLinearGrowth(depth => minify('<b>'.repeat(depth) + 'x' + ' </b>'.repeat(depth), options), 4000, 'Minifying');
+    }
+    await assertLinearGrowth(depth => minify('<b>'.repeat(depth) + 'x' + ' <!-- --></b>'.repeat(depth), { collapseWhitespace: true, removeComments: true }), 4000, 'Minifying');
+    await assertLinearGrowth(depth => minify('<div>'.repeat(depth) + 'x' + '</div>'.repeat(depth), { collapseWhitespace: true, preserveLineBreaks: true }), 4000, 'Minifying');
+  });
+
   test('Trims trailing whitespace in linear time on deeply nested markup', async () => {
     // Each end tag walked back over all those before it
     await assertLinearGrowth(depth => minify('<div> a '.repeat(depth) + 'x' + ' </div>'.repeat(depth), { collapseWhitespace: true }), 2000, 'Minifying');

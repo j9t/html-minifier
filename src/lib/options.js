@@ -4,7 +4,7 @@
 
 import { createUrlMinifier } from './urls.js';
 import { LRU, MAX_CACHE_ENTRY_SIZE, stableStringify, hashContent, identity, isThenable, lowercase, paramCase, replaceAsync, parseRegExp, describeQuantifierRisk, lostFlag, findTagEnd } from './utils.js';
-import { RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, svgoPluginsInline, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
+import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, svgoPluginsInline, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
 import { canCollapseWhitespace, canTrimWhitespace } from './whitespace.js';
 import { wrapCSS, unwrapCSS } from './content.js';
 import { createSelectorPruner, findUnusedSymbols, normalizeUnusedCSSOptions } from './unused-css.js';
@@ -102,20 +102,30 @@ const pluginNamespacesHTML = {
   })
 };
 
-// SVGO writes CDATA sections as they are, so one that holds a `]]>` (from a style sheet’s
-// strings) is written as text instead
+// SVGO writes CDATA sections as they are, so one that holds a `]]>` or an end tag that ends a
+// `noscript` element around the SVG (from a style sheet’s strings) is written as text instead
 const pluginCDATAEnd = {
   name: 'escapeCDATAEnd',
   fn: () => ({
     cdata: {
       enter: (/** @type {{type: string, value: string}} */ node) => {
-        if (node.value.includes(']]>')) {
+        if (node.value.includes(']]>') || node.value.search(RE_FALLBACK_END) !== -1) {
           node.type = 'text';
         }
       }
     }
   })
 };
+
+// Remove the `-->` on a last line of its own that hid a script from old browsers
+/** @param {string} code */
+function removeCommentEnd(code) {
+  const trimmed = code.trimEnd();
+  if (!trimmed.endsWith('-->')) return code;
+  const rest = trimmed.slice(0, -3);
+  const body = rest.trimEnd();
+  return rest.indexOf('\n', body.length) === -1 ? code : body;
+}
 
 /** @param {ProcessedOptions} options */
 function shouldMinifyInnerHTML(options) {
@@ -468,10 +478,14 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         if (options.minifyURLs !== identity) {
           text = await replaceAsync(
             text,
-            /(url\s*\(\s*)(?:"([^"]*)"|'([^']*)'|([^\s)]+))(\s*\))/ig,
+            /(url\s*\(\s*)(?:"([^"]*)"|'([^']*)'|((?:[^\s()\\]|\\\S)+))(\s*\))/ig,
             async function (/** @type {string} */ match, /** @type {string} */ prefix, /** @type {string | undefined} */ dq, /** @type {string | undefined} */ sq, /** @type {string | undefined} */ unq, /** @type {string} */ suffix) {
               const quote = dq != null ? '"' : (sq != null ? "'" : '');
               const url = dq ?? sq ?? unq ?? '';
+              // The built-in URL minifier would read CSS escapes as slashes
+              if (typeof effectiveInput.minifyURLs !== 'function' && url.indexOf('\\') !== -1) {
+                return match;
+              }
               try {
                 const out = await options.minifyURLs(url);
                 return prefix + quote + (typeof out === 'string' ? out : url) + quote + suffix;
@@ -603,7 +617,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
 
       options.minifyJS = async function (/** @type {string} */ text, /** @type {boolean | undefined} */ inline, /** @type {boolean | undefined} */ isModule) {
         const start = text.match(/^\s*<!--.*/);
-        const code = start ? text.slice(start[0].length).replace(/\n\s*-->\s*$/, '') : text;
+        const code = start ? removeCommentEnd(text.slice(start[0].length)) : text;
 
         // Fast path: Avoid invoking minifier for empty/whitespace-only content
         if (!code || !code.trim()) {

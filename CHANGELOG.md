@@ -4,6 +4,23 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.6.1] - 2026-12-22
+
+### Fixed
+
+* Fixed `decodeEntities`, `minifyCSS`, `minifyJS`, and the minification of `srcdoc` attributes writing character references and escapes they decoded into markup that ends `noscript`, `noframes`, and `noembed` elements, which allowed cross-site scripting where pages put untrusted values, though escaped, into these elements
+* Fixed cross-site scripting where `noscript`, `noframes`, and `noembed` elements hold their own end tag within a comment, script, style sheet, or similar—browsers end the element there, so everything from there on is now kept as written, and reported through `log`
+* Fixed `continueOnParseError` joining an unescaped `<` with the text after comments, elements, and tags the minifier removed, which could make that text a tag (e.g., `<<!-- -->img src=x onerror=alert(1)>`)
+* Fixed `continueOnParseError` keeping `<!` that starts neither a comment nor a doctype (e.g., `<!x>`) as text, when browsers read it as a comment up to the next `>`
+* Fixed end tags ending at a `>` in a quoted attribute value with a `<` in it (e.g., `</b a="><img src=x onerror=alert(1)>">`), which allowed cross-site scripting, by default; end tags that are never closed are now kept as written, with everything that follows, and reported through `log`
+* Fixed tag names ending at characters that browsers read as part of them (e.g., `<textarea@x>`, read as `textarea`), which allowed cross-site scripting, by default
+* Fixed `htmlmin:ignore` comments that split a tag (e.g., after its `<`) joining it when removed, which allowed cross-site scripting; such comments now stay, and what they enclose is minified as usual
+* Fixed `continueOnParseError` processing what follows tags, comments, and doctypes that are never closed or can’t be parsed (e.g., `<a title="<img src=x onerror=alert(1)>`, or `<!-- <img src=x onerror=alert(1)>` with `decodeEntities`), which could become tags in the output; everything from there on is now kept as written
+* Fixed processing time growing quadratically with the length of whitespace (anywhere in the input, by default, including in `srcset`, `style`, and script `type` values), of digits in viewport `meta` elements, of commas in `srcset` values, of no-break spaces (`collapseWhitespace`), of line breaks in scripts starting with `<!--` (`minifyJS`), and of repeated `url(` in CSS (`minifyCSS` with `minifyURLs`), which allowed denial of service through crafted input
+* Fixed `minifyURLs` breaking URLs with escapes in CSS (e.g., `url(https://example.com/a\(b\).png)`) by reading their backslashes as slashes; such URLs are now kept as written
+* Fixed stray end tags in deeply nested elements (e.g., `</b>` in many open `div` elements) taking quadratic time
+* Fixed `collapseWhitespace` taking quadratic time on deeply nested elements with whitespace before inline end tags, or with `preserveLineBreaks`, and on long runs of elements that don’t render (e.g., `script`)
+
 ## [5.6.0] - 2026-12-22
 
 ### Fixed
