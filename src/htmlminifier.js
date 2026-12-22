@@ -15,7 +15,6 @@ import {
   RE_STYLE_END,
   RE_HTML_ENCODING,
   RE_WS_START,
-  RE_WS_END,
   RE_WS_ONLY,
   RE_WS_NBSP_END,
   RE_STYLE_ELEMENT,
@@ -52,6 +51,7 @@ import {
   endsWithWhitespace,
   isAsciiWhitespace,
   trimWhitespace,
+  trimWhitespaceEnd,
   collapseWhitespaceAll,
   collapseNoBreakSpaces,
   collapseWhitespace,
@@ -1069,7 +1069,7 @@ async function minifyHTML(value, options, partialMarkup) {
   const keepsEdges = keepsEdgeWhitespace(options);
 
   // Whitespace the input ends in, which goes unless that end is kept as written
-  const inputEnd = RE_WS_END.exec(value)?.[0] ?? '';
+  const inputEnd = value.slice(trimWhitespaceEnd(value).length);
   if (options.collapseWhitespace && !keepsEdges) {
     value = collapseWhitespace(value, options, true, true);
   }
@@ -1451,7 +1451,8 @@ async function minifyHTML(value, options, partialMarkup) {
       if (removed) escapeOpenLt(entry);
       if (!isTag) {
         openLtChecked = false;
-        if (openLtIndex === -1 && entry.lastIndexOf('<') > entry.lastIndexOf('>')) openLtIndex = buffer.length;
+        // `indexOf` settles most text, and is much faster than `lastIndexOf`
+        if (openLtIndex === -1 && entry.indexOf('<') !== -1 && entry.lastIndexOf('<') > entry.lastIndexOf('>')) openLtIndex = buffer.length;
       }
     }
     buffer.push(entry);
@@ -1717,7 +1718,7 @@ async function minifyHTML(value, options, partialMarkup) {
         const [, after] = findNeighbors(last.end + 1);
         const textBefore = buffer[before] ?? '';
         const textAfter = buffer[after] ?? '';
-        if ((!keepsEdges && (before < 0 || after >= buffer.length)) || RE_WS_END.test(textBefore) || RE_WS_START.test(textAfter)) {
+        if ((!keepsEdges && (before < 0 || after >= buffer.length)) || trimWhitespaceEnd(textBefore) !== textBefore || RE_WS_START.test(textAfter)) {
           for (let i = gapFrom; i < gapTo; i++) bufferSet(i, '');
         }
       }
@@ -1801,7 +1802,7 @@ async function minifyHTML(value, options, partialMarkup) {
         bufferSet(index--, '');
       }
       if (index >= 0) {
-        bufferSet(index, (buffer[index] ?? '').replace(RE_WS_END, ''));
+        bufferSet(index, trimWhitespaceEnd(buffer[index] ?? ''));
       }
     }
     let index = 0;
@@ -1962,7 +1963,7 @@ async function minifyHTML(value, options, partialMarkup) {
     // A line break the run already carries outranks the whitespace ahead of it; trimming
     // the other side takes ASCII whitespace only, so a no-break space stays as is
     if (options.preserveLineBreaks && /[\n\r]/.test((next.match(RE_WS_START) ?? [''])[0])) {
-      bufferSet(before, prev.replace(RE_WS_END, ''));
+      bufferSet(before, trimWhitespaceEnd(prev));
     } else {
       bufferSet(after, next.replace(RE_WS_START, ''));
     }
@@ -3395,7 +3396,7 @@ async function minifyHTML(value, options, partialMarkup) {
       hasChars = true;
       restKept = Boolean(isRest);
       markOpenElementFilled();
-      commentFinalize(restKept ? text.replace(RE_WS_END, '') + inputEnd : text);
+      commentFinalize(restKept ? trimWhitespaceEnd(text) + inputEnd : text);
     },
     strayEnd: function () {
       removed = true;
