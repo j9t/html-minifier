@@ -83,6 +83,8 @@ const qnameCapture = (function () {
   const ncname = '[' + letter + '_][' + letter + digit + '\\.\\-_' + combiningChar + extender + ']*';
   return '((?:' + ncname + '\\:)?' + ncname + ')';
 })();
+// A `<` browsers read as the start of a start or end tag
+const RE_TAG_START = /^<\/?[a-z]/i;
 const startTagOpen = new RegExp('^<' + qnameCapture);
 const endTagOpen = new RegExp('^</' + qnameCapture);
 
@@ -396,6 +398,7 @@ export class HTMLParser {
     const doctypeY = /<!DOCTYPE[^<>]*>/iy;
     const commentTestY = /<!--/y;
     const conditionalTestY = /<!\[/y;
+    const markupTextY = /<!(?:--|doctype)/iy;
     const processingInstructionY = /<\?([A-Za-z_][\w-]*)[\t\n\f\r ?>]/y;
 
     // Cached next-tag from lookahead (avoids re-parsing the same tag)
@@ -430,6 +433,9 @@ export class HTMLParser {
     // O(n), where searching again at every opener rescans the rest of the input each time.
     let commentEndAhead = true;
     let conditionalEndAhead = true;
+    // The `>` that for browsers ends the last start or end tag kept as text,
+    // before which `<!` doesn’t open a comment
+    let tagTextEnd = -1;
 
     // The end of the processing instruction at `p`, or -1 where there is none: `xml` and
     // `xml-stylesheet` open a bogus comment instead, and one without a `>` is dropped
@@ -692,6 +698,22 @@ export class HTMLParser {
               prevAttrs = emptyAttrs;
               continue;
             }
+
+            // Browsers read any other `<!` as a bogus comment up to the next `>` (comments that are
+            // never closed and broken doctypes stay text, to not lose what follows or the mode)
+            markupTextY.lastIndex = pos;
+            if (handler.continueOnParseError && pos > tagTextEnd && !markupTextY.test(fullHtml) && !(fullHtml[pos + 2] === '[' && inForeignContent())) {
+              const bogusEnd = hasCloseAtOrAfter(pos + 2) ? nextGtPos : fullLength;
+              reportParseError(pos, 'Read `<!` without a comment or doctype as comment');
+              if (handler.comment) {
+                const result = handler.comment(fullHtml.substring(pos + 2, bogusEnd), false, fullHtml.substring(pos, bogusEnd + 1));
+                if (isThenable(result)) await result;
+              }
+              advance(Math.min(bogusEnd + 1, fullLength) - pos);
+              prevTag = '';
+              prevAttrs = emptyAttrs;
+              continue;
+            }
           } else if (nextCode === 63) { // `?`
             const processingInstructionEnd = matchProcessingInstruction(pos);
             if (processingInstructionEnd !== -1) {
@@ -871,6 +893,9 @@ export class HTMLParser {
           // Keep the problematic character as text and move on
           docModeSettable = false;
           reportParseError(pos, `Kept \`${fullHtml[pos]}\` as text`);
+          if (pos > tagTextEnd && RE_TAG_START.test(fullHtml.slice(pos, pos + 3))) {
+            tagTextEnd = hasCloseAtOrAfter(pos) ? nextGtPos : fullLength;
+          }
           if (handler.chars) {
             const result = handler.chars(fullHtml[pos], prevTag, '', prevAttrs, []);
             if (isThenable(result)) await result;

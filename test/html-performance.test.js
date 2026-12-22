@@ -114,10 +114,17 @@ describe('HTML performance', () => {
     }
   });
 
+  test('Collapses whitespace between elements that don’t render in linear time', async () => {
+    for (const element of ['<script>x</script>', '<link rel="x">']) {
+      await assertLinearGrowth(count => minify('<p>' + `${element} `.repeat(count) + 'x', { collapseWhitespace: true }), 4000, `Processing \`${element}\``);
+    }
+  });
+
   test('Trims whitespace before nested inline end tags in linear time', async () => {
     for (const options of [{ collapseWhitespace: true }, { collapseWhitespace: true, preserveLineBreaks: true }]) {
       await assertLinearGrowth(depth => minify('<b>'.repeat(depth) + 'x' + ' </b>'.repeat(depth), options), 4000, 'Minifying');
     }
+    await assertLinearGrowth(depth => minify('<b>'.repeat(depth) + 'x' + ' <!-- --></b>'.repeat(depth), { collapseWhitespace: true, removeComments: true }), 4000, 'Minifying');
     await assertLinearGrowth(depth => minify('<div>'.repeat(depth) + 'x' + '</div>'.repeat(depth), { collapseWhitespace: true, preserveLineBreaks: true }), 4000, 'Minifying');
   });
 

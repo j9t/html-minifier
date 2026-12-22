@@ -10,8 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 * Fixed `decodeEntities`, `minifyCSS`, `minifyJS`, and the minification of `srcdoc` attributes writing character references and escapes they decoded into markup that ends `noscript`, `noframes`, and `noembed` elements, which allowed cross-site scripting where pages put untrusted values, though escaped, into these elements
 * Fixed `continueOnParseError` joining an unescaped `<` with the text after comments, elements, and tags the minifier removed, which could make that text a tag (e.g., `<<!-- -->img src=x onerror=alert(1)>`)
+* Fixed `continueOnParseError` keeping `<!` that starts neither a comment nor a doctype (e.g., `<!x>`) as text, when browsers read it as a comment up to the next `>`
 * Fixed processing time growing quadratically with the length of whitespace (anywhere in the input, by default, including in `srcset`, `style`, and script `type` values), of digits in viewport `meta` elements, of commas in `srcset` values, of no-break spaces (`collapseWhitespace`), of line breaks in scripts starting with `<!--` (`minifyJS`), and of repeated `url(` in CSS (`minifyCSS` with `minifyURLs`), which allowed denial of service through crafted input
-* Fixed `collapseWhitespace` taking quadratic time on deeply nested elements with whitespace before inline end tags, or with `preserveLineBreaks`
+* Fixed `collapseWhitespace` taking quadratic time on deeply nested elements with whitespace before inline end tags, or with `preserveLineBreaks`, and on long runs of elements that don’t render (e.g., `script`)
 
 ## [5.6.0] - 2026-12-22
 

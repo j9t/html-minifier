@@ -7557,6 +7557,21 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<p title="</noscript>">x</p>', { decodeEntities: true }), '<p title="</noscript>">x</p>');
   });
 
+  test('Reads `<!` without a comment or doctype as a comment, as browsers do', async () => {
+    const options = { continueOnParseError: true };
+
+    for (const input of ['<!x>a', '<!-<img src=x onerror=alert(1)>a', '<!>a', 'a<!x']) {
+      assert.strictEqual(await minify(input, { ...options, decodeEntities: true }), input);
+    }
+    assert.strictEqual(await minify('<!-<img src=x onerror=alert(1)>a', { ...options, removeComments: true }), 'a');
+    // Within a tag, it’s part of that tag
+    assert.strictEqual(await minify('<a <!-<p title="-->b">c', { ...options, removeComments: true }), '<a <!-<p title="-->b">c');
+    // What is left open or broken stays text
+    assert.strictEqual(await minify('<!-- a<p>b</p>', { ...options, removeComments: true }), '<!-- a<p>b</p>');
+    assert.strictEqual(await minify('<!doctype html <p>a</p>', { ...options, removeComments: true }), '<!doctype html <p>a</p>');
+    await assert.rejects(minify('<!x>a'), /Parse error/);
+  });
+
   test('Keeps text from becoming tags where nodes after a `<` are removed', async () => {
     const options = { continueOnParseError: true, removeComments: true, removeEmptyElements: true, removeOptionalTags: true };
     const rest = 'img src=x onerror=alert(1)>';
@@ -7566,6 +7581,8 @@ describe('HTML', () => {
     }
     assert.strictEqual(await minify(`<body>a<</body>${rest}`, options), `a&lt;${rest}`);
     assert.strictEqual(await minify('<im<!-- -->g src=x onerror=alert(1)>', options), `&lt;${rest}`);
+    assert.strictEqual(await minify(`a<<!-- htmlmin:ignore -->${rest}<!-- htmlmin:ignore -->`, options), `a&lt;${rest}`);
+    assert.strictEqual(await minify('a <<!-- htmlmin:ignore --> b<!-- htmlmin:ignore -->', options), 'a < b');
 
     // Where the `<` starts no tag, or did so before, it stays as is
     assert.strictEqual(await minify('a < b<!-- -->c', options), 'a < bc');

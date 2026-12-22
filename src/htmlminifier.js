@@ -732,6 +732,8 @@ const RE_UNQUOTED_VALUE_END = /=[^\s"'=<>`]+$/;
 // Text whose first `<` that browsers read as the start of a tag or the like leaves no attribute
 // value or comment open, which would take in more than what is up to the next `>`
 const RE_TAG_OPEN = /^(?:[^<]|<(?![a-z!/?]))*<(?=[a-z!/?])(?!!--)(?:[^=]|=\s*(?:"[^"]*"|'[^']*')|=(?!\s*["']))*$/i;
+// Text that would become markup right after a `<`
+const RE_JOINS_LT = /^[a-z!/?]/i;
 const RE_START_TAG_NAME = /^<([^\s/>]+)/;
 const RE_LEADING_WHITESPACE = /^[ \t\n\r\f]/;
 const RE_END_TAG = /^<\//;
@@ -1070,8 +1072,12 @@ async function minifyHTML(value, options, partialMarkup) {
   // Where the last trim walk began that came to text it couldn’t trim, past end tags alone: A
   // later walk that gets there finds the same, until an entry up to there changes
   let trimSettledIndex = -1;
-  // Likewise, but where the walk came to whitespace that inline end tags keep, for those tags
+  // Likewise, but where the walk came to whitespace that inline end tags and the like keep
   let trimKeptIndex = -1;
+  // Likewise for `precedesTransparentRun`, with its result and the parameter that goes for
+  let transparentRunIndex = -1;
+  let transparentRunResult = false;
+  let transparentRunSkips = false;
   // Runs of entries that walks back through `buffer` step over, empty ones and empty ones or
   // comments—where the last such walk began and the entry it stopped at, so a later walk that
   // gets there can skip them, until one of those changes
@@ -1468,6 +1474,7 @@ async function minifyHTML(value, options, partialMarkup) {
     buffer[index] = entry;
     if (index <= trimSettledIndex) trimSettledIndex = -1;
     if (index <= trimKeptIndex) trimKeptIndex = -1;
+    if (index <= transparentRunIndex) transparentRunIndex = -1;
     for (const run of runsSkipped) {
       if (index <= run.top && (index === run.bottom ? run.skips(entry) : index > run.bottom && !run.skips(entry))) run.top = -1;
     }
@@ -1481,6 +1488,7 @@ async function minifyHTML(value, options, partialMarkup) {
     else escapeOpenLt('');
     if (index <= trimSettledIndex) trimSettledIndex = -1;
     if (index <= trimKeptIndex) trimKeptIndex = -1;
+    if (index <= transparentRunIndex) transparentRunIndex = -1;
     if (index <= preLineEndIndex) preLineEndIndex = index === preLineEndIndex ? -1 : preLineEndIndex - 1;
     // Past an empty entry removed from the run, the run is one shorter
     for (const run of runsSkipped) {
@@ -1510,6 +1518,7 @@ async function minifyHTML(value, options, partialMarkup) {
     buffer.length = Math.max(0, length);
     if (length <= trimSettledIndex) trimSettledIndex = -1;
     if (length <= trimKeptIndex) trimKeptIndex = -1;
+    if (length <= transparentRunIndex) transparentRunIndex = -1;
     if (length <= openLtIndex) openLtIndex = -1;
     for (const run of runsSkipped) {
       if (length <= run.top) run.top = length > run.bottom + 1 ? length - 1 : -1;
@@ -1968,7 +1977,7 @@ async function minifyHTML(value, options, partialMarkup) {
     // change—unless preserved line breaks bring the leading run into play, too
     const trailingOnly = !options.preserveLineBreaks;
     const indexStart = index;
-    const keepsTrailing = inlineSets.withinEnd.has(nextTag) && !stackNoCollapseWhitespace.length;
+    const keepsTrailing = (inlineSets.withinEnd.has(nextTag) || inlineElementsToKeepWhitespace.has(nextTag)) && !stackNoCollapseWhitespace.length;
     let prevTag = '';
     let prevTagLower = '';
     for (; index > noTrimEndIndex && canTrimWhitespace(prevTagLower, prevTag, emptyAttrs); index--) {
@@ -2115,7 +2124,15 @@ async function minifyHTML(value, options, partialMarkup) {
   // a start tag’s attributes and says yes, as stepping over them on every
   // call makes the scan quadratic over long runs
   function precedesTransparentRun(/** @type {boolean} */ skipAttributes = false) {
+    transparentRunResult = scanTransparentRun(skipAttributes);
+    transparentRunIndex = buffer.length - 1;
+    transparentRunSkips = skipAttributes;
+    return transparentRunResult;
+  }
+
+  function scanTransparentRun(/** @type {boolean} */ skipAttributes) {
     for (let index = buffer.length - 1; index >= 0; index--) {
+      if (index === transparentRunIndex && skipAttributes === transparentRunSkips) return transparentRunResult;
       let str = buffer[index] ?? '';
       if (!str) continue;
       if (str.charCodeAt(0) !== 60 /* < */) {
@@ -2422,6 +2439,14 @@ async function minifyHTML(value, options, partialMarkup) {
 
   // Comment finalization (sync): Optional tags, `htmlmin:ignore` whitespace, buffer push
   function commentFinalize(/** @type {string} */ comment) {
+    // The markers of an `htmlmin:ignore` block go, so a `<` kept as text would join what it holds
+    if (openLtIndex !== -1 && uidIgnorePlaceholderPattern) {
+      const match = uidIgnorePlaceholderPattern.exec(comment);
+      const index = match && RE_JOINS_LT.test(ignoredMarkupChunks[+(match[1] ?? 0)] ?? '') ? skipRun(runEmpty, buffer.length - 1) : -1;
+      const text = buffer[index] ?? '';
+      if (text.endsWith('<')) bufferSet(index, text.slice(0, -1) + '&lt;');
+    }
+
     if (options.removeOptionalTags && comment) {
       if (uidIgnorePlaceholderPattern) {
         const match = uidIgnorePlaceholderPattern.exec(comment);
