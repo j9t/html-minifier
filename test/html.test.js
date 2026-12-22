@@ -5238,6 +5238,8 @@ describe('HTML', () => {
       ['https:/b.example/c', 'https:/b.example/c'],
       ['HTTPS:\\b.example/c', 'HTTPS:\\b.example/c'],
       ['ht\ttps:\n/b.example/c', 'ht\ttps:\n/b.example/c'],
+      ['\u0001https:b.example/c', '\u0001https:b.example/c'],
+      ['\u0001 \u001fhttps:/b.example/c', '\u0001 \u001fhttps:/b.example/c'],
       // Character references in the host or login, including those that parsing brings about
       ['https://b.example%26sol%3B.example.com/', 'https://b.example%26sol%3B.example.com/'],
       ['https://b.example&SOL;.example.com/', 'https://b.example&SOL;.example.com/'],

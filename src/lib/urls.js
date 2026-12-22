@@ -17,8 +17,9 @@ const DIRECTORY_INDEXES = ['index.html', 'index.htm'];
 const RE_PATH_NEEDS_HOST = /^\/(?:\/|&|u([0-9a-f]{32})\d+u\1)/;
 
 // HTTP(S) URLs without `//`, which browsers take as relative on pages of the same scheme;
-// the parser ignores tabs and line breaks anywhere, and reads backslashes as slashes
-const RE_SCHEME_WITHOUT_HOST = /^https?:(?![/\\]{2})/i;
+// the parser ignores tabs and line breaks anywhere as well as leading control characters,
+// and reads backslashes as slashes
+const RE_SCHEME_WITHOUT_HOST = /^[^a-z/\\]*https?:(?![/\\]{2})/i;
 
 /**
  * Remove directory index from the end of a pathname.
