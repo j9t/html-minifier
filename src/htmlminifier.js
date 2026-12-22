@@ -3316,7 +3316,7 @@ async function minifyHTML(value, options, partialMarkup) {
         }
         text = charsCollapse(text);
         if (needsProcessScript) {
-          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML);
+          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0);
         }
         if (needsMinifyJS || needsMinifyCSS) {
           text = replaceNUL(text);
@@ -3354,7 +3354,8 @@ async function minifyHTML(value, options, partialMarkup) {
       }
       commentFinalize(text);
     },
-    // Kept as written, as content may be inserted at one (`<template for>`)
+    // Kept as written, as content may be inserted at one (`<template for>`);
+    // so is a tag that is never closed, with what follows
     processingInstruction: function (/** @type {string} */ text) {
       hasChars = true;
       markOpenElementFilled();

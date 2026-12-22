@@ -85,6 +85,45 @@ const qnameCapture = (function () {
 })();
 // A `<` browsers read as the start of a start or end tag
 const RE_TAG_START = /^<\/?[a-z]/i;
+const RE_ATTR_NAME_END = /[\s/>=]/;
+
+/**
+ * Find the `>` that ends a start or end tag for browsers, where only a quote right after a `=`
+ * opens a value
+ * https://html.spec.whatwg.org/multipage/parsing.html#before-attribute-name-state
+ * @param {string} html
+ * @param {number} pos - Position of the `<`
+ * @returns {number} -1 if nothing ends it
+ */
+function findTagTextEnd(html, pos) {
+  const { length } = html;
+  const skip = (/** @type {RegExp} */ pattern, /** @type {boolean} */ matching) => {
+    while (pos < length && pattern.test(html[pos] ?? '') === matching) pos++;
+  };
+  pos += 2;
+  skip(/[\s/>]/, false);
+  while (pos < length) {
+    skip(/[\s/]/, true);
+    if (html[pos] === '>') return pos;
+    // A name may start with a `=`
+    pos++;
+    skip(RE_ATTR_NAME_END, false);
+    skip(/\s/, true);
+    if (html[pos] !== '=') continue;
+    pos++;
+    skip(/\s/, true);
+    const quote = html[pos];
+    if (quote === '"' || quote === "'") {
+      const end = html.indexOf(quote, pos + 1);
+      if (end === -1) return -1;
+      pos = end + 1;
+    } else {
+      skip(/[\s>]/, false);
+    }
+  }
+  return -1;
+}
+
 const startTagOpen = new RegExp('^<' + qnameCapture);
 const endTagOpen = new RegExp('^</' + qnameCapture);
 
@@ -758,7 +797,9 @@ export class HTMLParser {
             if (handler.continueOnParseError && pos + 2 < fullLength && !(nameCode >= 97 && nameCode <= 122)) {
               const bogusEnd = hasCloseAtOrAfter(pos + 2) ? nextGtPos : fullLength;
               reportParseError(pos, bogusEnd === pos + 2 ? 'Dropped end tag without a name' : 'Read end tag without a name as comment');
-              if (bogusEnd > pos + 2 && handler.comment) {
+              if (bogusEnd === pos + 2) {
+                handler.strayEnd?.();
+              } else if (handler.comment) {
                 const result = handler.comment(fullHtml.substring(pos + 2, bogusEnd));
                 if (isThenable(result)) await result;
               }
@@ -894,7 +935,18 @@ export class HTMLParser {
           docModeSettable = false;
           reportParseError(pos, `Kept \`${fullHtml[pos]}\` as text`);
           if (pos > tagTextEnd && RE_TAG_START.test(fullHtml.slice(pos, pos + 3))) {
-            tagTextEnd = hasCloseAtOrAfter(pos) ? nextGtPos : fullLength;
+            tagTextEnd = findTagTextEnd(fullHtml, pos);
+            if (tagTextEnd === -1) {
+              // Browsers drop a tag that is never closed with all that follows, which anything
+              // changed or written after it could bring back
+              if (handler.processingInstruction) handler.processingInstruction(fullHtml.slice(pos));
+              advance(fullLength - pos);
+              stack.length = 0;
+              stackVersion++;
+              lastTag = '';
+              lastTagLower = '';
+              continue;
+            }
           }
           if (handler.chars) {
             const result = handler.chars(fullHtml[pos], prevTag, '', prevAttrs, []);

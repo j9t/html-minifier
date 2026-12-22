@@ -4,6 +4,7 @@
 
 import {
   RE_ESCAPE_LT,
+  RE_FALLBACK_END,
   RE_STYLE_END,
   jsonScriptTypes
 } from './constants.js';
@@ -168,8 +169,9 @@ function breaksRawText(content, tag) {
  * @param {string} tag
  * @param {Array<{name: string, value?: string | undefined}>} currentAttrs
  * @param {Function} minifyHTML
+ * @param {boolean} insideFallback - Whether an element around it, like `noscript`, ends at its end tag here, too
  */
-async function processScript(text, options, tag, currentAttrs, minifyHTML) {
+async function processScript(text, options, tag, currentAttrs, minifyHTML, insideFallback) {
   for (const attr of currentAttrs) {
     const attrName = attr.name.toLowerCase();
     if (attrName === 'type') {
@@ -181,7 +183,7 @@ async function processScript(text, options, tag, currentAttrs, minifyHTML) {
       if (options.processScripts && rawValue && options.processScripts.indexOf(rawValue) > -1) {
         // Minifying may decode what the template escapes for the element around it
         const minified = await minifyHTML(text, options);
-        return breaksRawText(minified, tag) ? text : minified;
+        return breaksRawText(minified, tag) || (insideFallback && minified.search(RE_FALLBACK_END) !== -1) ? text : minified;
       }
     }
   }
