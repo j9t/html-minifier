@@ -95,6 +95,32 @@ describe('HTML performance', () => {
     }, 20000, 'Scanning ignored content');
   });
 
+  test('Avoids ReDoS on long runs that a pattern matches in part', async () => {
+    for (const [label, char, toInput, options] of /** @type {Array<[string, string, (run: string) => string, object]>} */ ([
+      ['text', ' ', run => `a${run}b`, {}],
+      ['comment', ' ', run => `<!--a${run}b-->`, {}],
+      ['attribute', ' ', run => `<p title="a${run}b">x</p>`, {}],
+      ['text beside a custom fragment', ' ', run => `<p>a${run}b<?php c ?></p>`, {}],
+      ['`srcset` whitespace', ' ', run => `<img srcset="a${run}b">`, {}],
+      ['`srcset` commas', ',', run => `<img srcset="a${run}b, c">`, {}],
+      ['script `type`', ' ', run => `<script type="a${run}b"></script>`, {}],
+      ['`style` attribute', ' ', run => `<p style="a:b${run}c;">x</p>`, {}],
+      ['viewport `meta`', '1', run => `<meta name="viewport" content="${run}">`, {}],
+      ['no-break spaces', '\xA0', run => `<p>a${run}b</p>`, { collapseWhitespace: true }],
+      ['script in a comment', '\n', run => `<script><!--${run}a()</script>`, { minifyJS: true }],
+      ['CSS `url()`', 'url(', run => `<style>a{b:${run}}</style>`, { continueOnMinifyError: true, minifyCSS: true, minifyURLs: true }]
+    ])) {
+      await assertLinearGrowth(count => minify(toInput(char.repeat(count)), options), 20000, `Processing ${label}`);
+    }
+  });
+
+  test('Trims whitespace before nested inline end tags in linear time', async () => {
+    for (const options of [{ collapseWhitespace: true }, { collapseWhitespace: true, preserveLineBreaks: true }]) {
+      await assertLinearGrowth(depth => minify('<b>'.repeat(depth) + 'x' + ' </b>'.repeat(depth), options), 4000, 'Minifying');
+    }
+    await assertLinearGrowth(depth => minify('<div>'.repeat(depth) + 'x' + '</div>'.repeat(depth), { collapseWhitespace: true, preserveLineBreaks: true }), 4000, 'Minifying');
+  });
+
   test('Trims trailing whitespace in linear time on deeply nested markup', async () => {
     // Each end tag walked back over all those before it
     await assertLinearGrowth(depth => minify('<div> a '.repeat(depth) + 'x' + ' </div>'.repeat(depth), { collapseWhitespace: true }), 2000, 'Minifying');

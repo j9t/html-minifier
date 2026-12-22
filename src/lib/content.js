@@ -42,7 +42,7 @@ function unwrapCSS(text, type) {
       matches = text.match(/^\*\{([\s\S]*)\}$/);
       break;
     case 'media':
-      matches = text.match(/^@media ([\s\S]*?)\s*{[\s\S]*}$/);
+      matches = text.match(/^@media ([\s\S]*?)(?<!\s)\s*{[\s\S]*}$/);
       break;
   }
   return matches ? matches[1] ?? text : text;
@@ -132,8 +132,9 @@ function hasJsonScriptType(attrs) {
   return false;
 }
 
-// Whether content would end the `script` or `style` element holding it, or,
-// by way of `<script` after an open `<!--`, keep a `script` element from ending at its end tag
+// Whether content would end the `script` or `style` element holding it (or, for `style`,
+// a fallback element like `noscript` around it), or, by way of `<script` after an open
+// `<!--`, keep a `script` element from ending at its end tag
 // https://html.spec.whatwg.org/multipage/scripting.html#restrictions-for-contents-of-script-elements
 /**
  * @param {string} content

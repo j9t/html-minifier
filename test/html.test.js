@@ -7529,6 +7529,51 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<a href="?a&copy=1&copyb">x</a>', options), '<a href="?a&copy=1&copyb">x</a>');
   });
 
+  test('Keeps decoded end tags from ending `noscript`, `noframes`, and `noembed` elements', async () => {
+    const code = 'img src=x onerror=alert(1)';
+    for (const tag of ['noscript', 'noframes', 'noembed']) {
+      const payload = `&lt;/${tag}&gt;&lt;${code}&gt;`;
+      const css = `\\3c/${tag}\\3e\\3c${code}\\3e`;
+      const js = `\\x3c/${tag}>\\x3c${code}>`;
+
+      for (const [content, output, options] of /** @type {Array<[string, string, object]>} */ ([
+        [`<img alt="${payload}">`, `<img alt="&lt;/${tag}><${code}>">`, { decodeEntities: true }],
+        [`<textarea>${payload}</textarea>`, `<textarea>&lt;/${tag}><${code}></textarea>`, { decodeEntities: true }],
+        [`<title>${payload}</title>`, `<title>&lt;/${tag}><${code}></title>`, { decodeEntities: true }],
+        [`<iframe srcdoc="<p title='${payload}'> x</p>"></iframe>`, `<iframe srcdoc="<p title='&lt;/${tag}><${code}>'>x</p>"></iframe>`, { collapseWhitespace: true }],
+        [`<p style='content:"${css}"'>x</p>`, `<p style='content:"&lt;/${tag}><${code}>"'>x</p>`, { minifyCSS: true }],
+        [`<style>a{content:"${css}"}</style>`, `<style>a{content:"\\3c /${tag}><${code}>"}</style>`, { minifyCSS: true }],
+        [`<svg><style>a{content:"${css}"}</style></svg>`, `<svg><style>a{content:&quot;&lt;/${tag}&gt;&lt;${code}&gt;&quot;}</style></svg>`, { minifyCSS: true, minifySVG: true }],
+        [`<a onclick='a("${js}")'>x</a>`, `<a onclick='a("&lt;/${tag}><${code}>")'>x</a>`, { minifyJS: true }],
+        // Scripts have no escape that is safe anywhere, so they stay as written
+        [`<script>a( "${js}" )</script>`, `<script>a( "${js}" )</script>`, { minifyJS: true }]
+      ])) {
+        assert.strictEqual(await minify(`<${tag}>${content}</${tag}>`, options), `<${tag}>${output}</${tag}>`);
+      }
+    }
+
+    // Elsewhere, scripts are minified all the same, and what the source holds stays
+    assert.strictEqual(await minify('<noscript>x</noscript><script>a( "<\\/noscript>" )</script>', { minifyJS: true }), '<noscript>x</noscript><script>a("</noscript>")</script>');
+    assert.strictEqual(await minify('<p title="</noscript>">x</p>', { decodeEntities: true }), '<p title="</noscript>">x</p>');
+  });
+
+  test('Keeps text from becoming tags where nodes after a `<` are removed', async () => {
+    const options = { continueOnParseError: true, removeComments: true, removeEmptyElements: true, removeOptionalTags: true };
+    const rest = 'img src=x onerror=alert(1)>';
+
+    for (const node of ['<!-- -->', '<b></b>', '<b></b><!-- --><i></i>', '</foo>']) {
+      assert.strictEqual(await minify(`<p>a<${node}${rest}`, options), `<p>a&lt;${rest}`, node);
+    }
+    assert.strictEqual(await minify(`<body>a<</body>${rest}`, options), `a&lt;${rest}`);
+    assert.strictEqual(await minify('<im<!-- -->g src=x onerror=alert(1)>', options), `&lt;${rest}`);
+
+    // Where the `<` starts no tag, or did so before, it stays as is
+    assert.strictEqual(await minify('a < b<!-- -->c', options), 'a < bc');
+    assert.strictEqual(await minify('a <<!-- -->1', options), 'a <1');
+    assert.strictEqual(await minify('a <<!-- --><b>c</b>', options), 'a <<b>c</b>');
+    assert.strictEqual(await minify(`<a x="<!-- --><${rest}`, options), `<a x="<${rest}`);
+  });
+
   test('Keeps carriage returns encoded with `decodeEntities`, which HTML reads as line feeds when raw', async () => {
     const options = { decodeEntities: true };
     assert.strictEqual(await minify('<p title="a&#13;b">x&#13;y</p>', options), '<p title="a&#13;b">x&#13;y</p>');
@@ -9547,6 +9592,15 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<p><b><math><mi>a</mi></math></b> Z</p>', options), '<p><b><math><mi>a</mi></math></b> Z</p>');
     assert.strictEqual(await minify('<p><span><select><option>a</select></span> Z</p>', options), '<p><span><select><option>a</select></span> Z</p>');
     assert.strictEqual(await minify('<div> <a><svg></svg></a> </div>', options), '<div><a><svg></svg></a></div>');
+  });
+
+  test('Drops the comment end that hid a script from old browsers', async () => {
+    const options = { minifyJS: true };
+
+    assert.strictEqual(await minify('<script><!--\na()\n  --> \n</script>', options), '<script>a()</script>');
+    assert.strictEqual(await minify('<script><!--\na()\n//-->\n</script>', options), '<script>a()</script>');
+    // On the line of the code, it’s an operator
+    assert.strictEqual(await minify('<script><!--\nfor(;b-->0;)a()</script>', options), '<script>for(;b-- >0;)a()</script>');
   });
 
   test('Decides on optional tags anew after removing the empty element that followed them', async () => {

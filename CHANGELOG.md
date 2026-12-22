@@ -4,6 +4,15 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.6.1] - 2026-12-22
+
+### Fixed
+
+* Fixed `decodeEntities`, `minifyCSS`, `minifyJS`, and the minification of `srcdoc` attributes writing character references and escapes they decoded into markup that ends `noscript`, `noframes`, and `noembed` elements, which allowed cross-site scripting where pages put untrusted values, though escaped, into these elements
+* Fixed `continueOnParseError` joining an unescaped `<` with the text after comments, elements, and tags the minifier removed, which could make that text a tag (e.g., `<<!-- -->img src=x onerror=alert(1)>`)
+* Fixed processing time growing quadratically with the length of whitespace (anywhere in the input, by default, including in `srcset`, `style`, and script `type` values), of digits in viewport `meta` elements, of commas in `srcset` values, of no-break spaces (`collapseWhitespace`), of line breaks in scripts starting with `<!--` (`minifyJS`), and of repeated `url(` in CSS (`minifyCSS` with `minifyURLs`), which allowed denial of service through crafted input
+* Fixed `collapseWhitespace` taking quadratic time on deeply nested elements with whitespace before inline end tags, or with `preserveLineBreaks`
+
 ## [5.6.0] - 2026-12-22
 
 ### Fixed

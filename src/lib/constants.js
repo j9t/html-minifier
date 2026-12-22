@@ -2,15 +2,17 @@
  * Regex patterns, element sets, and default configuration
  */
 
+// Patterns that need a run to end somewhere look behind for its start, as trying each position
+// of a run that doesn’t end there takes quadratic time
 const RE_WS_START = /^[ \n\r\t\f]+/;
-const RE_WS_END = /[ \n\r\t\f]+$/;
+const RE_WS_END = /(?<![ \n\r\t\f])[ \n\r\t\f]+$/;
 const RE_WS_ONLY = /^[ \n\r\t\f]+$/;
 const RE_WS_NBSP_END = /[ \n\r\t\f\xA0]$/;
 const RE_ALL_WS_NBSP = /[ \n\r\t\f\xA0]+/g;
-const RE_NBSP_LEADING_GROUP = /(^|\xA0+)[^\xA0]+/g;
-const RE_NBSP_LEAD_GROUP = /(\xA0+)[^\xA0]+/g;
-const RE_NBSP_TRAILING_GROUP = /[^\xA0]+(\xA0+)/g;
-const RE_NBSP_TRAILING_STRIP = /[^\xA0]+$/;
+const RE_NBSP_LEADING_GROUP = /(^|(?<!\xA0)\xA0+)[^\xA0]+/g;
+const RE_NBSP_LEAD_GROUP = /(?<!\xA0)(\xA0+)[^\xA0]+/g;
+const RE_NBSP_TRAILING_GROUP = /(?<![^\xA0])[^\xA0]+(\xA0+)/g;
+const RE_NBSP_TRAILING_STRIP = /(?<![^\xA0])[^\xA0]+$/;
 const RE_EVENT_ATTR_DEFAULT = /^on[a-z]{3,}$/;
 const RE_CAN_REMOVE_ATTR_QUOTES = /^[^ \t\n\f\r"'`=<>]+$/;
 const RE_TRAILING_SEMICOLON = /;$/;
@@ -32,16 +34,20 @@ const RE_BASE_ELEMENT = /(?:<|&lt;?|&#0*60;?|&#x0*3c;?)base[\s/>]|(["'`])base\1/
 // line breaks and tabs XML normalizes (quotes are left to attribute quoting)
 const RE_XML_ESCAPE_TEXT = /[&<\r]|]]>/g;
 const RE_XML_ESCAPE_ATTR = /[&<\t\n\r]/g;
-// In escapable raw text only the element’s own end tag ends the element, so nothing else
-// that `decodeEntities` decoded to a `<` needs escaping there
+// The `<` of an end tag of `fallbackElements`, whose content is markup to the minifier but
+// raw text to browsers, which end the element at that tag even within an attribute value
+const RE_FALLBACK_END = /<(?=\/(?:noscript|noframes|noembed)[\s/>])/gi;
+// In escapable raw text only the element’s own end tag ends the element (or that of a fallback
+// element around it), so nothing else that `decodeEntities` decoded to a `<` needs escaping there
 // (the record has no prototype, so a tag named after an inherited property—`constructor`,
 // `__proto__`—finds nothing here and falls back to escaping every `<`)
 const RE_ESCAPE_LT_RAW_TEXT = /** @type {Record<string, RegExp>} */ (Object.assign(Object.create(null), {
-  textarea: /<(?=\/textarea[\s/>])/gi,
-  title: /<(?=\/title[\s/>])/gi
+  textarea: /<(?=\/(?:textarea|noscript|noframes|noembed)[\s/>])/gi,
+  title: /<(?=\/(?:title|noscript|noframes|noembed)[\s/>])/gi
 }));
-// The `<` of a `style` end tag in CSS, which only decoded escapes can have put there
-const RE_STYLE_END = /<(?=\/style[\s/>])/gi;
+// The `<` of an end tag in CSS that ends the `style` element, or a fallback element around it,
+// which only decoded escapes can have put there
+const RE_STYLE_END = /<(?=\/(?:style|noscript|noframes|noembed)[\s/>])/gi;
 // Encodings that make an `annotation-xml` element hold HTML rather than MathML
 // https://html.spec.whatwg.org/multipage/parsing.html#html-integration-point
 const RE_HTML_ENCODING = /^(text\/html|application\/xhtml\+xml)$/i;
@@ -370,6 +376,7 @@ const specialContentElements = new Set(['script', 'style']);
 // hold is markup to the UA that displays it—one without scripting or frames—so minifying it
 // as markup keeps what that UA sees)
 const genericRawTextElements = new Set(['iframe', 'plaintext', 'xmp']);
+const fallbackElements = new Set(['noembed', 'noframes', 'noscript']);
 
 // `plaintext` is the one element among these whose content has no end: The text runs to the
 // end of the document, `</plaintext>` and all, as nothing switches the parser back to markup
@@ -456,6 +463,7 @@ export {
   RE_ENDS_COLLAPSIBLE,
   RE_BASE_ELEMENT,
   RE_ESCAPE_LT_RAW_TEXT,
+  RE_FALLBACK_END,
   RE_STYLE_END,
   RE_XML_ESCAPE_TEXT,
   RE_XML_ESCAPE_ATTR,
@@ -542,6 +550,7 @@ export {
 
   // Special content elements
   specialContentElements,
+  fallbackElements,
   genericRawTextElements,
   endlessRawTextElements,
   escapableRawTextElements,

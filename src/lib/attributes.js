@@ -3,6 +3,7 @@
  */
 
 import {
+  RE_FALLBACK_END,
   RE_EVENT_ATTR_DEFAULT,
   RE_CAN_REMOVE_ATTR_QUOTES,
   RE_AMP_REFERENCE_ATTR,
@@ -995,7 +996,7 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
     attrValue = trimWhitespace(attrValue);
     if (attrValue) {
       if (attrValue.endsWith(';') && !/&#?[0-9a-zA-Z]+;$/.test(attrValue)) {
-        attrValue = attrValue.replace(/\s*;$/, ';');
+        attrValue = attrValue.slice(0, -1).trimEnd() + ';';
       }
       const originalAttrValue = attrValue;
       const cssResult = options.minifyCSS(attrValue, 'inline', options.cssContext);
@@ -1036,7 +1037,7 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
       while (pos < value.length && !isWsChar(value.charCodeAt(pos))) pos++;
       if (value.charAt(pos - 1) === ',') {
         // Trailing comma(s) end the candidate—a URL without descriptor
-        candidates.push(value.slice(start, pos).replace(/,+$/, ''));
+        candidates.push(value.slice(start, pos).replace(/(?<!,),+$/, ''));
         continue;
       }
       // Descriptor: everything up to the next comma outside parentheses
@@ -1053,7 +1054,7 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
     const processed = candidates.map(candidate => {
       let url = candidate;
       let descriptor = '';
-      const match = candidate.match(/\s+([1-9][0-9]*w|[0-9]+(?:\.[0-9]+)?x)$/);
+      const match = candidate.match(/(?<!\s)\s+([1-9][0-9]*w|[0-9]+(?:\.[0-9]+)?x)$/);
       if (match) {
         url = url.slice(0, -match[0].length);
         const group = match[1] ?? '';
@@ -1087,7 +1088,7 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
   }
 
   if (attrName === 'content' && isMetaViewport(tag, attrs)) {
-    return attrValue.replace(/\s+/g, '').replace(/[0-9]+\.[0-9]+/g, function (numString) {
+    return attrValue.replace(/\s+/g, '').replace(/(?<![0-9])[0-9]+\.[0-9]+/g, function (numString) {
       // 0.90000 → 0.9
       // 1.0 → 1
       // 1.0001 → 1.0001 (unchanged)
@@ -1104,7 +1105,7 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
   }
 
   if (tag === 'script' && attrName === 'type') {
-    return trimWhitespace(attrValue.replace(/\s*;\s*/g, ';'));
+    return trimWhitespace(attrValue.replace(/;\s+/g, ';').replace(/(?<!\s)\s+;/g, ';'));
   }
 
   if (isMediaQuery(tag, attrs, attrName)) {
@@ -1287,6 +1288,12 @@ function normalizeAttrFinish(attrName, attrNameOut, attrValue, attr, tag, tagOut
     if (attrValue.indexOf('\r') !== -1) {
       attrValue = attrValue.replace(RE_CR, '&#13;');
     }
+  }
+
+  // Decoding references or CSS and JavaScript escapes may have written the end tag
+  // of a `noscript` element around this one; one in the source is no different from before
+  if (attrValue && attrValue.indexOf('</') !== -1 && (attr.value ?? '').search(RE_FALLBACK_END) === -1) {
+    attrValue = attrValue.replace(RE_FALLBACK_END, '&lt;');
   }
 
   return {
