@@ -7540,7 +7540,7 @@ describe('HTML', () => {
         [`<img alt="${payload}">`, `<img alt="&lt;/${tag}><${code}>">`, { decodeEntities: true }],
         [`<textarea>${payload}</textarea>`, `<textarea>&lt;/${tag}><${code}></textarea>`, { decodeEntities: true }],
         [`<title>${payload}</title>`, `<title>&lt;/${tag}><${code}></title>`, { decodeEntities: true }],
-        [`<iframe srcdoc="<p title='${payload}'> x</p>"></iframe>`, `<iframe srcdoc="<p title='&lt;/${tag}><${code}>'>x</p>"></iframe>`, { collapseWhitespace: true }],
+        [`<iframe srcdoc="<p title='${payload}'> x</p>"></iframe>`, `<iframe srcdoc="<p title='&amp;lt;/${tag}><${code}>'>x</p>"></iframe>`, { collapseWhitespace: true }],
         [`<p style='content:"${css}"'>x</p>`, `<p style='content:"&lt;/${tag}><${code}>"'>x</p>`, { minifyCSS: true }],
         [`<style>a{content:"${css}"}</style>`, `<style>a{content:"\\3c /${tag}><${code}>"}</style>`, { minifyCSS: true }],
         [`<svg><style>a{content:"${css}"}</style></svg>`, `<svg><style>a{content:&quot;&lt;/${tag}&gt;&lt;${code}&gt;&quot;}</style></svg>`, { minifyCSS: true, minifySVG: true }],
@@ -7562,9 +7562,17 @@ describe('HTML', () => {
     assert.strictEqual(await minify(`<noscript>${template}</noscript>`, optionsTemplate), `<noscript>${template}</noscript>`);
     assert.strictEqual(await minify(template, optionsTemplate), '<script type="text/x-t"><script>a("</noscript>")</script>');
 
-    // Elsewhere, scripts are minified all the same, and what the source holds stays
+    // Elsewhere, scripts are minified all the same
     assert.strictEqual(await minify('<noscript>x</noscript><script>a( "<\\/noscript>" )</script>', { minifyJS: true }), '<noscript>x</noscript><script>a("</noscript>")</script>');
-    assert.strictEqual(await minify('<p title="</noscript>">x</p>', { decodeEntities: true }), '<p title="</noscript>">x</p>');
+
+    // An end tag in the source doesn’t let decoded markup through, there or in later attributes
+    for (const [input, output] of [
+      ['<a title="</noscript>&lt;/noframes><b>">x</a>', '<a title="&lt;/noscript>&lt;/noframes><b>">x</a>'],
+      ['<a title="</noframes>&lt;b>">x</a>', '<a title="&lt;/noframes><b>">x</a>'],
+      ['<a title="</noframes>" rel="&lt;b>">x</a>', '<a title="&lt;/noframes>" rel="<b>">x</a>']
+    ]) {
+      assert.strictEqual(await minify(`<noframes>${input}</noframes>`, { decodeEntities: true }), `<noframes>${output}</noframes>`);
+    }
   });
 
   test('Keeps a tag that is never closed as written, with what follows', async () => {

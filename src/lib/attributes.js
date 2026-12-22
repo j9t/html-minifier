@@ -1291,8 +1291,9 @@ function normalizeAttrFinish(attrName, attrNameOut, attrValue, attr, tag, tagOut
   }
 
   // Decoding references or CSS and JavaScript escapes may have written the end tag
-  // of a `noscript` element around this one; one in the source is no different from before
-  if (attrValue && attrValue.indexOf('</') !== -1 && (attr.value ?? '').search(RE_FALLBACK_END) === -1) {
+  // of a `noscript` element around this one. One in the source is escaped, too,
+  // as what is decoded after it, here or in later attributes, would be markup.
+  if (attrValue && attrValue.indexOf('</') !== -1) {
     attrValue = attrValue.replace(RE_FALLBACK_END, '&lt;');
   }
 
