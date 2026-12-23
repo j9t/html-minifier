@@ -143,6 +143,18 @@ describe('HTML performance', () => {
     }
   });
 
+  test('Closes elements from behind many open ones in linear time', async () => {
+    for (const [before, open, close, options] of /** @type {Array<[string, string, string, object]>} */ ([
+      ['', '<div>', '</b>', {}],
+      ['', '<div>', 'x </b>', { collapseWhitespace: true }],
+      ['', '<div>', '</b>', { removeEmptyElements: true }],
+      ['<pre>', '<div>', '</b>', { collapseWhitespace: true }],
+      ['', '<form><div>', '</b></form><form>', {}]
+    ])) {
+      await assertLinearGrowth(count => minify(before + '<b>'.repeat(count) + open.repeat(count) + close.repeat(count), options), 10000, `Closing \`${close}\` in \`${before}\` with ${JSON.stringify(options)}`);
+    }
+  });
+
   test('Collapses whitespace between elements that don’t render in linear time', async () => {
     for (const element of ['<script>x</script>', '<link rel="x">']) {
       await assertLinearGrowth(count => minify('<p>' + `${element} `.repeat(count) + 'x', { collapseWhitespace: true }), 4000, `Processing \`${element}\``);

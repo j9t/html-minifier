@@ -42,6 +42,80 @@ function stableStringify(obj) {
   return out + '}';
 }
 
+/**
+ * A stack of open elements that can close one below the top without searching
+ * or moving the others: Such an entry stays in place until those above it
+ * are closed, so the last is always open
+ * @template {{tag: string, closed?: boolean, indexed?: boolean}} T
+ */
+class OpenElementStack {
+  constructor() {
+    /** @type {T[]} */
+    this.entries = [];
+    // The entries by tag name, as far as a search below the top needed them
+    /** @type {Map<string, T[]>} */
+    this.entriesByTag = new Map();
+  }
+
+  // Zero only without open elements (not their count, as closed ones may be among them)
+  get length() {
+    return this.entries.length;
+  }
+
+  get top() {
+    return this.entries.length ? this.entries[this.entries.length - 1] : undefined;
+  }
+
+  /** @param {T} entry */
+  push(entry) {
+    this.entries.push(entry);
+  }
+
+  /**
+   * Close the innermost open element of a name
+   * @param {string} tag
+   * @param {boolean} belowTop - Whether it may have others open inside it
+   * @returns {T | undefined} The element, if there was one
+   */
+  close(tag, belowTop) {
+    const { entries, top } = this;
+    if (top?.tag !== tag) {
+      const entry = belowTop ? this.findBelowTop(tag) : undefined;
+      if (entry) entry.closed = true;
+      return entry;
+    }
+    top.closed = true;
+    do {
+      entries.pop();
+    } while (entries.length && entries[entries.length - 1]?.closed);
+    return top;
+  }
+
+  /** @param {string} tag */
+  findBelowTop(tag) {
+    const { entries, entriesByTag } = this;
+    let i = entries.length;
+    while (i && !entries[i - 1]?.indexed) {
+      i--;
+    }
+    for (; i < entries.length; i++) {
+      const entry = /** @type {T} */ (entries[i]);
+      entry.indexed = true;
+      const named = entriesByTag.get(entry.tag);
+      if (named) {
+        named.push(entry);
+      } else {
+        entriesByTag.set(entry.tag, [entry]);
+      }
+    }
+    const named = entriesByTag.get(tag);
+    while (named?.length && named[named.length - 1]?.closed) {
+      named.pop();
+    }
+    return named?.[named.length - 1];
+  }
+}
+
 // LRU cache for strings and promises
 
 class LRU {
@@ -1025,6 +1099,7 @@ export {
   stableStringify,
   findTagEnd,
   LRU,
+  OpenElementStack,
   MAX_CACHE_ENTRY_SIZE,
   hashContent,
   uniqueId,
