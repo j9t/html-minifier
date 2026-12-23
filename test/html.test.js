@@ -9754,7 +9754,7 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<script>a()</script><script>/* x */b()</script>', options), '<script>a();/* x */b()</script>');
   });
 
-  test('Doesn’t merge scripts where `<!--` in one would make `<script` in the next keep the element open', async () => {
+  test('Does not merge scripts where `<!--` in one would make `<script` in the next keep the element open', async () => {
     const options = { mergeScripts: true };
 
     assert.strictEqual(await minify('<script>a="<!--"</script><script>b="<script>"</script><p>x</p>', options), '<script>a="<!--"</script><script>b="<script>"</script><p>x</p>');
