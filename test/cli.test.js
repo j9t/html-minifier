@@ -283,6 +283,21 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.strictEqual(cliMinifiedHTML, minifiedHTML);
   });
 
+  test('Reads a file name after a flag with an optional value as input', async () => {
+    const input = await readFixture('default.html');
+
+    for (const [flag, minifyOptions] of /** @type {[string, object][]} */ ([
+      ['--minify-css', { minifyCSS: true }],
+      ['--minify-js', { minifyJS: true }],
+      ['--minify-svg', { minifySVG: true }],
+      ['--minify-urls', { minifyURLs: true }],
+      ['--remove-unused-css', { minifyCSS: true, removeUnusedCSS: true }]
+    ])) {
+      const args = flag === '--remove-unused-css' ? ['--minify-css', flag, 'default.html'] : [flag, 'default.html'];
+      assert.strictEqual(await execCli(args), await minify(input, minifyOptions), flag);
+    }
+  });
+
   // Parsing string inputs
   test('Sets the quote character', async () => {
     const input = await readFixture('fragment-quote-char.html');

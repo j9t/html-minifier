@@ -9,6 +9,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Fixed
 
 * Fixed end tags that close elements from behind many open ones (e.g., `</b>` for many `b` elements with many open `div` elements in them) taking quadratic time, by default, and more so with `removeEmptyElements`
+* Fixed `removeEmptyElements` removing empty elements whose `src`, `srcdoc`, `data`, or `code` attributes are written in uppercase or mixed case (e.g., `<script SRC="a.js"></script>`), and `removeEmptyElementsExcept` not matching such attributes
+* Fixed the CLI taking a file name after `--minify-svg` or `--remove-unused-css` as the option’s value instead of as input (e.g., `--minify-svg index.html`)
+
+### Changed
+
+* Improved performance by choosing attribute quotes and minifying URLs (`minifyURLs`) with less work
+* Removed unreachable code, and simplified attribute lookups and the handling of `htmlmin:ignore` comments
 
 ## [5.6.1] - 2026-12-22
 

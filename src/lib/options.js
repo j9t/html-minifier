@@ -33,7 +33,7 @@ import { optionDefinitions, optionDefaults } from './option-definitions.js';
  * the lib/ helpers; normalization guarantees that the function-valued options
  * below are always present (defaulting to identity/built-in functions), and
  * minification adds writable internal state on top of the public options
- * (set on prototype-chain forks during SVG/MathML namespace transitions)
+ * (set on copies during SVG/MathML namespace transitions)
  *
  * @typedef {Omit<MinifierOptions, 'preset' | 'canCollapseWhitespace' | 'canTrimWhitespace' | 'ignoreCustomComments' | 'log' | 'minifyCSS' | 'minifyJS' | 'minifyURLs' | 'minifySVG' | 'removeUnusedCSS'> & {
  *   name: (name: string) => string,

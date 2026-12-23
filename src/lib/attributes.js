@@ -38,7 +38,7 @@ import {
 import { trimWhitespace, collapseWhitespaceAll } from './whitespace.js';
 import { shouldMinifyInnerHTML } from './options.js';
 import { collectUsage } from './unused-css.js';
-import { escapeXML, identity, isThenable, lowercase } from './utils.js';
+import { escapeXML, findAttr, identity, isThenable, lowercase } from './utils.js';
 
 /** @import { ProcessedOptions } from './options.js' */
 
@@ -110,19 +110,6 @@ function isEventAttribute(attrName, options, attrNameOut = attrName) {
 function canRemoveAttributeQuotes(value) {
   // https://mathiasbynens.be/notes/unquoted-attribute-values
   return RE_CAN_REMOVE_ATTR_QUOTES.test(value);
-}
-
-/**
- * @param {HTMLAttribute[]} attributes
- * @param {string} attribute
- */
-function attributesInclude(attributes, attribute) {
-  for (const attr of attributes) {
-    if (attr.name.toLowerCase() === attribute) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -366,7 +353,7 @@ function isAttributeRedundant(tag, attrName, attrValue, attrs, options) {
 
   // As written, for browsers match fragments case-sensitively and without trimming
   if (tag === 'a' && attrName === 'name') {
-    const id = attrs.find(attr => attr.name.toLowerCase() === 'id');
+    const id = findAttr(attrs, 'id');
     const idValue = id?.value ?? '';
     // With `decodeEntities`, the name is decoded by now, the ID isn’t
     if (id === undefined || (options.decodeEntities && idValue.indexOf('&') !== -1)) {
@@ -390,10 +377,10 @@ function isAttributeRedundant(tag, attrName, attrValue, attrs, options) {
   // Value needs to be checked, so normalize it
   attrValue = attrValue ? trimWhitespace(attrValue.toLowerCase()) : '';
 
-  if (tag === 'script' && attrName === 'charset' && !attributesInclude(attrs, 'src')) {
+  if (tag === 'script' && attrName === 'charset' && !findAttr(attrs, 'src')) {
     return true;
   }
-  if (tag === 'ol' && attrName === 'start' && attributesInclude(attrs, 'reversed')) {
+  if (tag === 'ol' && attrName === 'start' && findAttr(attrs, 'reversed')) {
     return false;
   }
 
@@ -442,7 +429,7 @@ function isScriptLanguageAttribute(attrValue = '') {
  * @param {HTMLAttribute[]} attrs
  */
 function hasExecutableScriptLanguage(attrs) {
-  return isScriptLanguageAttribute(attrs.find(attr => attr.name.toLowerCase() === 'language')?.value);
+  return isScriptLanguageAttribute(findAttr(attrs, 'language')?.value);
 }
 
 function keepScriptTypeAttribute(attrValue = '') {
@@ -462,12 +449,8 @@ function isExecutableScript(tag, attrs) {
   if (tag !== 'script') {
     return false;
   }
-  for (const attr of attrs) {
-    if (attr.name.toLowerCase() === 'type') {
-      return isScriptTypeAttribute(attr.value);
-    }
-  }
-  return hasExecutableScriptLanguage(attrs);
+  const type = findAttr(attrs, 'type');
+  return type ? isScriptTypeAttribute(type.value) : hasExecutableScriptLanguage(attrs);
 }
 
 // A `style` type is matched as written, a `link` type trimmed
@@ -486,7 +469,7 @@ function isStyleLinkTypeAttribute(attrValue = '', tag = 'style') {
  * @param {Array<{name: string}>} attrs
  */
 function isAngularServerStyle(attrs) {
-  return attrs.some(attr => attr.name.toLowerCase() === 'ng-app-id');
+  return findAttr(attrs, 'ng-app-id') !== undefined;
 }
 
 /**
@@ -497,12 +480,7 @@ function isStyleElement(tag, attrs) {
   if (tag !== 'style') {
     return false;
   }
-  for (const attr of attrs) {
-    if (attr.name.toLowerCase() === 'type') {
-      return isStyleLinkTypeAttribute(attr.value);
-    }
-  }
-  return true;
+  return isStyleLinkTypeAttribute(findAttr(attrs, 'type')?.value);
 }
 
 /**
@@ -605,18 +583,11 @@ function isNumberTypeAttribute(attrName, tag) {
 /**
  * @param {string} tag
  * @param {HTMLAttribute[]} attrs
- * @param {string} value
+ * @param {string} value - In lowercase
  */
 function isLinkType(tag, attrs, value) {
   if (tag !== 'link') return false;
-  const needle = String(value).toLowerCase();
-  for (const attr of attrs) {
-    if (attr.name.toLowerCase() === 'rel') {
-      const tokens = String(attr.value).toLowerCase().split(/\s+/);
-      if (tokens.includes(needle)) return true;
-    }
-  }
-  return false;
+  return (findAttr(attrs, 'rel')?.value ?? '').toLowerCase().split(/\s+/).includes(value);
 }
 
 /**
@@ -654,15 +625,7 @@ function isWsOrComma(code) {
  * @param {HTMLAttribute[]} attrs
  */
 function isMetaViewport(tag, attrs) {
-  if (tag !== 'meta') {
-    return false;
-  }
-  for (const attr of attrs) {
-    if (attr.name.toLowerCase() === 'name' && (attr.value || '').toLowerCase() === 'viewport') {
-      return true;
-    }
-  }
-  return false;
+  return tag === 'meta' && findAttr(attrs, 'name')?.value?.toLowerCase() === 'viewport';
 }
 
 /**
@@ -670,15 +633,7 @@ function isMetaViewport(tag, attrs) {
  * @param {HTMLAttribute[]} attrs
  */
 function isContentSecurityPolicy(tag, attrs) {
-  if (tag !== 'meta') {
-    return false;
-  }
-  for (const attr of attrs) {
-    if (attr.name.toLowerCase() === 'http-equiv' && (attr.value || '').toLowerCase() === 'content-security-policy') {
-      return true;
-    }
-  }
-  return false;
+  return tag === 'meta' && findAttr(attrs, 'http-equiv')?.value?.toLowerCase() === 'content-security-policy';
 }
 
 /**
@@ -741,8 +696,8 @@ function replaceContentTypePragma(attrs, markers) {
   if (attrs.length !== 2 || attrs.some(attr => attr.customOpen || attr.customClose)) {
     return;
   }
-  const httpEquiv = attrs.find(attr => attr.name.toLowerCase() === 'http-equiv');
-  const content = attrs.find(attr => attr.name.toLowerCase() === 'content');
+  const httpEquiv = findAttr(attrs, 'http-equiv');
+  const content = findAttr(attrs, 'content');
   if (!httpEquiv || !content || (httpEquiv.value ?? '').toLowerCase() !== 'content-type') {
     return;
   }
@@ -827,19 +782,6 @@ function removesEmptyAttribute(tag, attrName, attrValue, options, tagOut = tag, 
   return Boolean(options.removeEmptyAttributes) &&
     canDeleteEmptyAttribute(tag, attrName, attrValue, options, tagOut, attrNameOut) &&
     !isAttributeSelected(attrName, options);
-}
-
-/**
- * @param {string} name
- * @param {HTMLAttribute[]} attrs
- */
-function hasAttrName(name, attrs) {
-  for (const attr of attrs) {
-    if (attr.name === name) {
-      return true;
-    }
-  }
-  return false;
 }
 
 // Cleaners
@@ -1192,7 +1134,9 @@ function chooseAttributeQuote(attrValue, options) {
     return options.quoteCharacter === '\'' ? '\'' : '"';
   }
 
-  // Count quotes in a single pass
+  // Rarely does a value hold double quotes, which the count is only needed for
+  if (attrValue.indexOf('"') === -1) return '"';
+
   let apos = 0, quot = 0;
   for (let i = 0; i < attrValue.length; i++) {
     if (attrValue[i] === "'") apos++;
@@ -1317,7 +1261,7 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
   const attrName = normalized.name;
   let attrValue = normalized.value;
   const attr = normalized.attr;
-  let attrQuote = attr.quote;
+  let attrQuote = attr.quote ?? '';
   const readAsXML = Boolean(options.insideSVG) && Boolean(options.minifySVG);
 
   // SVGO reads the whole SVG block as XML, where every attribute carries a value
@@ -1327,12 +1271,12 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
 
   // An attribute written as its name alone skips the quoting work below
   if (typeof attrValue === 'undefined' ||
-      (options.collapseBooleanAttributes && !options.insideForeignContent && collapsesToBooleanName(options.namesAsWritten ? attrName.toLowerCase() : attrName, attrValue ?? '', tag, markers)) ||
+      (options.collapseBooleanAttributes && !options.insideForeignContent && collapsesToBooleanName(options.namesAsWritten ? attrName.toLowerCase() : attrName, attrValue, tag, markers)) ||
       (options.collapseEmptyAttributes && attrValue === '' && (attr.customAssign ?? '=') === '=')) {
     return attr.customOpen + attrName + (isLast ? '' : ' ') + attr.customClose;
   }
 
-  const shouldAddQuotes = typeof attrValue !== 'undefined' && (
+  const shouldAddQuotes = (
     // If `removeAttributeQuotes` is enabled, add quotes only if they can’t be removed
     (options.removeAttributeQuotes && ((uidAttr ? attrValue.indexOf(uidAttr) !== -1 : false) || !canRemoveAttributeQuotes(attrValue))) ||
     // If `removeAttributeQuotes` is not enabled, preserve original quote style, or add
@@ -1347,11 +1291,18 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
 
   let emittedAttrValue;
   if (shouldAddQuotes) {
-    attrValue = attrValue ?? '';
-    if (!options.preventAttributesEscaping) {
-      // Normal mode: Choose the quote type that minimizes escaping, unless the original quotes are
-      // kept and need no escaping
-      const needsEscaping = (attrQuote === '"' && attrValue.indexOf('"') !== -1) || (attrQuote === "'" && attrValue.indexOf("'") !== -1);
+    if (options.preventAttributesEscaping && !(attrValue.indexOf('"') !== -1 && attrValue.indexOf("'") !== -1)) {
+      // Choose the quote the value doesn’t hold, so that nothing needs escaping
+      if (typeof options.quoteCharacter !== 'undefined' || attrQuote === '') {
+        attrQuote = options.quoteCharacter === '\'' ? '\'' : '"';
+      }
+      if (attrValue.indexOf(attrQuote) !== -1) {
+        attrQuote = attrQuote === '"' ? "'" : '"';
+      }
+    } else {
+      // Choose the quote type that minimizes escaping, unless the original quotes are kept
+      // and need no escaping
+      const needsEscaping = attrQuote !== '' && attrValue.indexOf(attrQuote) !== -1;
 
       if (options.removeAttributeQuotes || typeof options.quoteCharacter !== 'undefined' || needsEscaping || attrQuote === '') {
         attrQuote = chooseAttributeQuote(attrValue, options);
@@ -1362,64 +1313,6 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
         if (attrValue.indexOf('"') !== -1) attrValue = attrValue.replace(/"/g, '&#34;');
       } else if (attrValue.indexOf("'") !== -1) {
         attrValue = attrValue.replace(/'/g, '&#39;');
-      }
-    } else {
-      // `preventAttributesEscaping` mode: Choose safe quotes but don’t escape
-      // except when both quote types are present—then escape to prevent invalid HTML
-      const hasDoubleQuote = attrValue.indexOf('"') !== -1;
-      const hasSingleQuote = attrValue.indexOf("'") !== -1;
-
-      // Both quote types present: Escaping is required to guarantee valid HTML delimiter matching
-      if (hasDoubleQuote && hasSingleQuote) {
-        attrQuote = chooseAttributeQuote(attrValue, options);
-        if (attrQuote === '"') {
-          attrValue = attrValue.replace(/"/g, '&#34;');
-        } else {
-          attrValue = attrValue.replace(/'/g, '&#39;');
-        }
-      // No `quoteCharacter` set: Prefer the quote type the value doesn’t hold, default to double
-      } else if (typeof options.quoteCharacter === 'undefined') {
-        if (attrQuote === '"' && hasDoubleQuote && !hasSingleQuote) {
-          attrQuote = "'";
-        } else if (attrQuote === "'" && hasSingleQuote && !hasDoubleQuote) {
-          attrQuote = '"';
-        // If no quote character yet (empty string), choose based on content
-        } else if (attrQuote === '') {
-          if (hasSingleQuote && !hasDoubleQuote) {
-            attrQuote = '"';
-          } else if (hasDoubleQuote && !hasSingleQuote) {
-            attrQuote = "'";
-          } else {
-            attrQuote = '"';
-          }
-        // Fallback for invalid/unsupported attrQuote values (not `"`, `'`, or empty string):
-        // Choose safe default based on value content
-        } else if (attrQuote !== '"' && attrQuote !== "'") {
-          if (hasSingleQuote && !hasDoubleQuote) {
-            attrQuote = '"';
-          } else if (hasDoubleQuote && !hasSingleQuote) {
-            attrQuote = "'";
-          } else {
-            attrQuote = '"';
-          }
-        }
-      } else {
-        // `quoteCharacter` is explicitly set
-        const preferredQuote = options.quoteCharacter === '\'' ? '\'' : '"';
-        // If the preferred quote conflicts with value content, switch to the opposite one
-        if ((preferredQuote === '"' && hasDoubleQuote && !hasSingleQuote) || (preferredQuote === "'" && hasSingleQuote && !hasDoubleQuote)) {
-          attrQuote = preferredQuote === '"' ? "'" : '"';
-        } else if ((preferredQuote === '"' && hasDoubleQuote && hasSingleQuote) || (preferredQuote === "'" && hasSingleQuote && hasDoubleQuote)) {
-          // Both quote types present: Fall back to escaping despite `preventAttributesEscaping`
-          attrQuote = preferredQuote;
-          if (attrQuote === '"') {
-            attrValue = attrValue.replace(/"/g, '&#34;');
-          } else {
-            attrValue = attrValue.replace(/'/g, '&#39;');
-          }
-        } else {
-          attrQuote = preferredQuote;
-        }
       }
     }
     emittedAttrValue = attrQuote + attrValue + attrQuote;
@@ -1448,7 +1341,6 @@ export {
   isStyleElement,
   isStyleLinkTypeAttribute,
   isMetaWithoutEffect,
-  hasAttrName,
   nameAttrOut,
   removesEmptyAttribute,
 

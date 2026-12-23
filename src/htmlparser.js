@@ -5,7 +5,7 @@
  * http://erik.eae.net/simplehtmlparser/simplehtmlparser.js
  */
 
-import { isThenable, isQuirksDoctype, isWhitespaceCode, embedSource } from './lib/utils.js';
+import { findAttr, isThenable, isQuirksDoctype, isWhitespaceCode, embedSource } from './lib/utils.js';
 import { endlessRawTextElements, escapableRawTextElements, fallbackElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_WS_ONLY } from './lib/constants.js';
 
 /** @import { HTMLAttribute } from './lib/attributes.js' */
@@ -604,12 +604,7 @@ export class HTMLParser {
     // `annotation-xml` holds HTML only where its `encoding` says so; with any other value,
     // and with none, its content stays MathML
     const annotationHoldsHTML = (/** @type {{attrs?: HTMLAttribute[]}} */ entry) => {
-      for (const attr of entry.attrs ?? []) {
-        if (attr.name.toLowerCase() === 'encoding') {
-          return RE_HTML_ENCODING.test(attr.value ?? '');
-        }
-      }
-      return false;
+      return RE_HTML_ENCODING.test(findAttr(entry.attrs ?? [], 'encoding')?.value ?? '');
     };
 
     // Escapable raw text is an HTML rule, so what decides it is the namespace the element sits
@@ -1145,7 +1140,6 @@ export class HTMLParser {
       const MAX_ATTR_PARSE_LENGTH = 20000; // 20 KB should be enough for any reasonable tag
 
       while (true) {
-        // Check for closing tag first (manual scan, regex only for the unusual)
         close = matchTagClose(currentPos);
         if (close) {
           break;
@@ -1220,10 +1214,6 @@ export class HTMLParser {
         match.attrs.push(attr);
       }
 
-      // Check for closing tag (manual scan, regex only for the unusual)
-      if (!close) {
-        close = matchTagClose(currentPos);
-      }
       if (close) {
         match.unarySlash = (close & 1) ? '/' : '';
         consumed += close >> 1;

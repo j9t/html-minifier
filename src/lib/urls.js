@@ -21,6 +21,21 @@ const RE_PATH_NEEDS_HOST = /^\/(?:\/|&|u([0-9a-f]{32})\d+u\1)/;
 // and reads backslashes as slashes
 const RE_SCHEME_WITHOUT_HOST = /^[^a-z/\\]*https?:(?![/\\]{2})/i;
 
+// @@ Use `URL.parse` directly once Chrome and Firefox <126 and Safari <18 don’t matter anymore
+/**
+ * @param {string} url
+ * @param {URL} [base]
+ * @returns {URL | null} Null when the URL can’t be parsed
+ */
+function parseURL(url, base) {
+  if (URL.parse) return URL.parse(url, base);
+  try {
+    return new URL(url, base);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Remove directory index from the end of a pathname.
  * @param {string} pathname
@@ -60,20 +75,13 @@ export function createUrlMinifier(site) {
     const trimmed = url.trim();
     if (trimmed[0] === '#' || trimmed[0] === '?') return url;
 
-    let targetUrl;
-    try {
-      targetUrl = new URL(url);
-    } catch {
+    let targetUrl = parseURL(url);
+    if (!targetUrl) {
       // Without the page’s URL, only what starts with a slash can be resolved
       if (baseUrl && trimmed[0] === '/') {
-        try {
-          targetUrl = new URL(url, baseUrl);
-        } catch {
-          return url;
-        }
-      } else {
-        return url;
+        targetUrl = parseURL(url, baseUrl);
       }
+      if (!targetUrl) return url;
     }
 
     if (REJECTED_SCHEMES.has(targetUrl.protocol)) return url;
@@ -83,7 +91,9 @@ export function createUrlMinifier(site) {
     // Character references in the login or host may name another host once decoded
     if ((targetUrl.username + targetUrl.password + targetUrl.host).includes('&')) return url;
 
-    targetUrl.pathname = removeDirectoryIndex(targetUrl.pathname);
+    // Setting a pathname parses it again, even an unchanged one
+    const pathname = removeDirectoryIndex(targetUrl.pathname);
+    if (pathname !== targetUrl.pathname) targetUrl.pathname = pathname;
 
     const suffix = targetUrl.search + targetUrl.hash;
 

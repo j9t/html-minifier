@@ -9,7 +9,7 @@ import {
   jsonScriptTypes
 } from './constants.js';
 import { isExecutableScript } from './attributes.js';
-import { findTagEnd } from './utils.js';
+import { findAttr, findTagEnd } from './utils.js';
 import { trimWhitespace } from './whitespace.js';
 
 /** @import { ProcessedOptions } from './options.js' */
@@ -120,17 +120,13 @@ function minifyJson(text, options) {
   }
 }
 
+function isJsonScriptType(attrValue = '') {
+  return jsonScriptTypes.has(trimWhitespace(attrValue.split(';', 1)[0] ?? '').toLowerCase());
+}
+
 /** @param {Array<{name: string, value?: string}>} attrs */
 function hasJsonScriptType(attrs) {
-  for (const attr of attrs) {
-    if (attr.name.toLowerCase() === 'type') {
-      const attrValue = trimWhitespace((attr.value || '').split(/;/, 2)[0] ?? '').toLowerCase();
-      if (jsonScriptTypes.has(attrValue)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return isJsonScriptType(findAttr(attrs, 'type')?.value);
 }
 
 // Whether content would end the `script` or `style` element holding it (or, for `style`,
@@ -172,20 +168,14 @@ function breaksRawText(content, tag) {
  * @param {boolean} insideFallback - Whether an element around it, like `noscript`, ends at its end tag here, too
  */
 async function processScript(text, options, tag, currentAttrs, minifyHTML, insideFallback) {
-  for (const attr of currentAttrs) {
-    const attrName = attr.name.toLowerCase();
-    if (attrName === 'type') {
-      const rawValue = attr.value;
-      const normalizedValue = trimWhitespace((rawValue || '').split(/;/, 2)[0] ?? '').toLowerCase();
-      if (tag === 'script' && jsonScriptTypes.has(normalizedValue)) {
-        return options.minifyJSON ? minifyJson(text, options) : text;
-      }
-      if (options.processScripts && rawValue && options.processScripts.indexOf(rawValue) > -1) {
-        // Minifying may decode what the template escapes for the element around it
-        const minified = await minifyHTML(text, options);
-        return breaksRawText(minified, tag) || (insideFallback && minified.search(RE_FALLBACK_END) !== -1) ? text : minified;
-      }
-    }
+  const type = findAttr(currentAttrs, 'type')?.value;
+  if (tag === 'script' && isJsonScriptType(type)) {
+    return options.minifyJSON ? minifyJson(text, options) : text;
+  }
+  if (options.processScripts && type && options.processScripts.indexOf(type) > -1) {
+    // Minifying may decode what the template escapes for the element around it
+    const minified = await minifyHTML(text, options);
+    return breaksRawText(minified, tag) || (insideFallback && minified.search(RE_FALLBACK_END) !== -1) ? text : minified;
   }
   return text;
 }

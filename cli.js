@@ -48,7 +48,6 @@ const commanderOptionKey = (key) => {
   return pc.startsWith('no-') ? camelCase(pc.slice(3)) : camelCase(pc);
 };
 
-// Lazy-load HM to reduce CLI cold-start overhead
 import { getPreset, getPresetNames } from './src/presets.js';
 import { paramCase, parseRegExp } from './src/lib/utils.js';
 import { optionDefinitions } from './src/lib/option-definitions.js';
@@ -385,10 +384,11 @@ program.helpOption('-h, --help', 'Display help for command');
 
   const programOptions = program.opts();
 
-  // A `parseJSON` option that consumed a filename as its value is `true`, and the
+  // An option with an optional value that consumed a filename as such is `true`, and the
   // file goes back on the list
-  const jsonOptionKeys = ['minifyCss', 'minifyJs', 'minifyUrls'];
-  for (const key of jsonOptionKeys) {
+  for (const [name, { type }] of Object.entries(optionDefinitions)) {
+    if (type !== 'json' && type !== 'jsonObject') continue;
+    const key = commanderOptionKey(name);
     const value = programOptions[key];
     if (typeof value === 'string' && /\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/i.test(value)) {
       programOptions[key] = true;
@@ -1127,7 +1127,7 @@ program.helpOption('-h, --help', 'Display help for command');
       fatal(describeFailure('Minification error', err));
     }
 
-    await reportAndWrite(program.args.length > 0 ? program.args.join(', ') : 'STDIN', content, minified);
+    await reportAndWrite('STDIN', content, minified);
   };
 
   const { inputDir, outputDir, fileExt, ignoreDir } = programOptions;

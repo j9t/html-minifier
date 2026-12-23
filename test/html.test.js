@@ -2483,6 +2483,21 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<div>x<table><tbody><tr><td></td></tr></tbody></table></div>', options), '<div>x</div>');
   });
 
+  test('Keeps empty elements whose attributes are in uppercase', async () => {
+    for (const [input, output] of [
+      ['<script SRC="a.js"></script>', '<script src="a.js"></script>'],
+      ['<iframe SRC="a.html"></iframe>', '<iframe src="a.html"></iframe>'],
+      ['<iframe SrcDoc="a"></iframe>', '<iframe srcdoc="a"></iframe>'],
+      ['<video Src="a.mp4"></video>', '<video src="a.mp4"></video>'],
+      ['<object DATA="a.svg"></object>', '<object data="a.svg"></object>']
+    ]) {
+      assert.strictEqual(await minify(input, { removeEmptyElements: true }), output);
+      assert.strictEqual(await minify(input, { caseSensitive: true, removeEmptyElements: true }), input);
+    }
+
+    assert.strictEqual(await minify('<i CLASS="icon"></i><i CLASS="x"></i>', { removeEmptyElements: true, removeEmptyElementsExcept: ['<i class="icon">'] }), '<i class="icon"></i>');
+  });
+
   test('Keeps empty elements with accessibility semantics, focus, or a control association, custom elements, and `canvas`', async () => {
     const options = { removeEmptyElements: true };
 
