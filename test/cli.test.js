@@ -298,6 +298,29 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     }
   });
 
+  test('Keeps the order of files where one follows a flag with an optional value', async () => {
+    for (const name of ['a', 'b', 'c']) {
+      await fs.promises.writeFile(path.join(dirSandbox(), `${name}.html`), `<p>${name}</p>`);
+    }
+
+    await Promise.all([
+      ...['--minify-css', '--minify-js', '--minify-svg', '--minify-urls', '--remove-unused-css'].flatMap(flag => [
+        [flag, 'a.html', 'b.html', 'c.html'],
+        ['a.html', flag, 'b.html', 'c.html'],
+        ['a.html', `${flag}=b.html`, 'c.html']
+      ]),
+      ['--minify-css', 'a.html', '--minify-svg', 'b.html', '--', 'c.html']
+    ].map(async args => {
+      // `--remove-unused-css` warns without `--minify-css`
+      const { stdout } = await execCliWithStderr(args);
+      assert.strictEqual(stdout, '<p>a</p><p>b</p><p>c</p>', args.join(' '));
+    }));
+
+    // An output named like an input doesn’t affect the order
+    await execCli(['-o', 'c.html', '--minify-css', 'a.html', 'b.html', 'c.html']);
+    assert.strictEqual(await readFixture('c.html'), '<p>a</p><p>b</p><p>c</p>');
+  });
+
   // Parsing string inputs
   test('Sets the quote character', async () => {
     const input = await readFixture('fragment-quote-char.html');

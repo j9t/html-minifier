@@ -60,6 +60,8 @@ const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url
 const EXTENSIONS_DEFAULT = ['html', 'htm', 'shtml', 'shtm'];
 const EXTENSIONS_NON_HTML = new Set(['css', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'svg']);
 
+const RE_FILENAME = /\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/i;
+
 const CONCURRENCY_IN_PROCESS = Math.max(1, Math.min(os.cpus().length || 4, 8));
 
 // A run with many files earns back each worker’s isolate/JIT startup cost. A smaller
@@ -357,6 +359,25 @@ function normalizeConfig(config) {
   return normalized;
 }
 
+/**
+ * Arguments in which a filename after an option with an optional value is no longer that value,
+ * but an argument of its own, so that Commander reads it as a file, in order
+ * @param {string[]} args
+ */
+function separateFilenames(args) {
+  const flags = new Set(Object.entries(optionDefinitions)
+    .filter(([, { type }]) => type === 'json' || type === 'jsonObject')
+    .map(([key]) => '--' + paramCase(key)));
+  const end = args.indexOf('--');
+  return args.flatMap((arg, i) => {
+    if (end !== -1 && i >= end) return [arg];
+    const [, flag = arg, value] = arg.match(/^(--[^=]+)=(.*)$/s) ?? [];
+    if (!flags.has(flag)) return [arg];
+    if (value === undefined) return RE_FILENAME.test(args[i + 1] ?? '') ? [flag + '=true'] : [arg];
+    return RE_FILENAME.test(value) ? [flag + '=true', value] : [arg];
+  });
+}
+
 /** @type {Record<string, any>} */
 let config = {};
 program.option('-z, --zero', 'Minify all HTML files in the current directory and its subdirectories in place (except node_modules), using comprehensive settings (standalone, with `--dry` to preview, or with `--tokens`—the flag is ignored when combined with other options)');
@@ -379,23 +400,9 @@ program.helpOption('-h, --help', 'Display help for command');
   await program.arguments('[files...]').action(function (files) {
     capturedFiles = files;
     filesProvided = files.length > 0;
-    // Defer reading files until after check for consumed filenames
-  }).parseAsync(process.argv);
+  }).parseAsync(separateFilenames(process.argv.slice(2)), { from: 'user' });
 
   const programOptions = program.opts();
-
-  // An option with an optional value that consumed a filename as such is `true`, and the
-  // file goes back on the list
-  for (const [name, { type }] of Object.entries(optionDefinitions)) {
-    if (type !== 'json' && type !== 'jsonObject') continue;
-    const key = commanderOptionKey(name);
-    const value = programOptions[key];
-    if (typeof value === 'string' && /\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/i.test(value)) {
-      programOptions[key] = true;
-      capturedFiles.push(value);
-      filesProvided = true;
-    }
-  }
 
   if (programOptions.input) {
     capturedFiles.unshift(programOptions.input);
