@@ -60,7 +60,8 @@ const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url
 const EXTENSIONS_DEFAULT = ['html', 'htm', 'shtml', 'shtm'];
 const EXTENSIONS_NON_HTML = new Set(['css', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'svg']);
 
-const RE_FILENAME = /\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/i;
+// What starts like JSON is none, so that malformed JSON is still reported as such
+const RE_FILENAME = /^(?!\s*[{[]).*\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/is;
 
 const CONCURRENCY_IN_PROCESS = Math.max(1, Math.min(os.cpus().length || 4, 8));
 
@@ -374,7 +375,8 @@ function separateFilenames(args) {
     const [, flag = arg, value] = arg.match(/^(--[^=]+)=(.*)$/s) ?? [];
     if (!flags.has(flag)) return [arg];
     if (value === undefined) return RE_FILENAME.test(args[i + 1] ?? '') ? [flag + '=true'] : [arg];
-    return RE_FILENAME.test(value) ? [flag + '=true', value] : [arg];
+    // `./` keeps a filename starting with a dash from being read as an option
+    return RE_FILENAME.test(value) ? [flag + '=true', value.startsWith('-') ? './' + value : value] : [arg];
   });
 }
 

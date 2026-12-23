@@ -321,6 +321,19 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.strictEqual(await readFixture('c.html'), '<p>a</p><p>b</p><p>c</p>');
   });
 
+  test('Reads a file name starting with a dash as input when set with a flag’s `=`', async () => {
+    await fs.promises.writeFile(path.join(dirSandbox(), '-a.html'), '<p>a</p>');
+    assert.strictEqual(await execCli(['--minify-css=-a.html', '--collapse-whitespace']), '<p>a</p>');
+  });
+
+  test('Rejects malformed JSON that ends like a file name', async () => {
+    const value = '{"url":"a.html';
+    await fs.promises.writeFile(path.join(dirSandbox(), 'a.html'), '<p>a</p>');
+    for (const args of [[`--minify-urls=${value}`, 'a.html'], ['--minify-urls', value, 'a.html']]) {
+      await assert.rejects(() => execCli(args), /Could not parse JSON value/, args.join(' '));
+    }
+  });
+
   // Parsing string inputs
   test('Sets the quote character', async () => {
     const input = await readFixture('fragment-quote-char.html');
