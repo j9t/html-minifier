@@ -326,6 +326,14 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.strictEqual(await execCli(['--minify-css=-a.html', '--collapse-whitespace']), '<p>a</p>');
   });
 
+  test('Reads a site URL that ends like a file name as the value of `--minify-urls`', async () => {
+    const site = 'https://example.com/folder/index.html';
+    const expected = await minify(await readFixture('url.html'), { minifyURLs: site });
+    for (const args of [[`--minify-urls=${site}`, 'url.html'], ['--minify-urls', site, 'url.html']]) {
+      assert.strictEqual(await execCli(args), expected, args.join(' '));
+    }
+  });
+
   test('Rejects malformed JSON that ends like a file name', async () => {
     const value = '{"url":"a.html';
     await fs.promises.writeFile(path.join(dirSandbox(), 'a.html'), '<p>a</p>');

@@ -60,8 +60,9 @@ const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url
 const EXTENSIONS_DEFAULT = ['html', 'htm', 'shtml', 'shtm'];
 const EXTENSIONS_NON_HTML = new Set(['css', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'svg']);
 
-// What starts like JSON is none, so that malformed JSON is still reported as such
-const RE_FILENAME = /^(?!\s*[{[]).*\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/is;
+// JSON and URLs are none, so that malformed JSON is reported as such,
+// and `--minify-urls` can take any site URL
+const RE_FILENAME = /^(?!\s*[{[]|https?:\/\/).*\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/is;
 
 const CONCURRENCY_IN_PROCESS = Math.max(1, Math.min(os.cpus().length || 4, 8));
 
