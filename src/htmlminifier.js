@@ -2,7 +2,7 @@ import { HTMLParser } from './htmlparser.js';
 import TokenChain from './tokenchain.js';
 import { presets, getPreset, getPresetNames } from './presets.js';
 
-import { LRU, decodeForeignText, describeDependencyFailure, escapeXML, identity, isThenable, lowercase, replaceNUL, uniqueId } from './lib/utils.js';
+import { LRU, OpenElementStack, decodeForeignText, describeDependencyFailure, escapeXML, identity, isThenable, lowercase, replaceNUL, uniqueId } from './lib/utils.js';
 import { collectUsage } from './lib/unused-css.js';
 
 import {
@@ -1091,9 +1091,9 @@ async function minifyHTML(value, options, partialMarkup) {
   let transparentRunIndex = -1;
   let transparentRunResult = false;
   let transparentRunSkips = false;
-  // Runs of entries that walks back through `buffer` step over, empty ones and empty ones or
-  // comments—where the last such walk began and the entry it stopped at, so a later walk that
-  // gets there can skip them, until one of those changes
+  // Runs of entries that walks back through `buffer` step over, empty ones, empty ones or
+  // comments, and all but start tags—where the last such walk began and the entry it stopped at,
+  // so a later walk that gets there can skip them, until one of those changes
   /** @type {{top: number, bottom: number, skips: (entry: string) => boolean}} */
   const runEmpty = { top: -1, bottom: -1, skips: entry => !entry };
   /** @type {{top: number, bottom: number, skips: (entry: string) => boolean}} */
@@ -1103,7 +1103,9 @@ async function minifyHTML(value, options, partialMarkup) {
     // Comments as `<!…`, not `htmlmin:ignore` content, which renders
     skips: entry => !entry || (entry.charCodeAt(0) === 60 /* < */ && entry.charCodeAt(1) === 33 /* ! */ && !(uidIgnore && entry.indexOf(uidIgnore) !== -1))
   };
-  const runsSkipped = [runEmpty, runQuiet];
+  /** @type {{top: number, bottom: number, skips: (entry: string) => boolean}} */
+  const runStartless = { top: -1, bottom: -1, skips: entry => !RE_START_TAG.test(entry) };
+  const runsSkipped = [runEmpty, runQuiet, runStartless];
   // Parallel to `buffer`: whether the entry is a tag—the only place lines may break
   const bufferTags = options.maxLineLength ? /** @type {boolean[]} */ ([]) : null;
   // Under `mergeStyles` and `mergeScripts`, the elements that may be merged, by where their
@@ -1127,8 +1129,8 @@ async function minifyHTML(value, options, partialMarkup) {
   // Open elements under `removeEmptyElements`, so an element whose content went is removed,
   // too: where its start tag sits in `buffer`, and whether anything kept went in since,
   // and what the text before it was (including entries its start tag trimmed)
-  /** @type {Array<{tag: string, index: number, empty: boolean, before: {chars: string, prevTag: string, gapIndex: number, trims: Array<[number, string]>}, omittedStartTag?: {tag: string, text: string} | undefined, omittedEndTag?: {tag: string, text: string} | undefined, impliedEnds?: Array<{tag: string, text: string}> | undefined}>} */
-  const openElements = [];
+  /** @type {OpenElementStack<{tag: string, closed?: boolean, indexed?: boolean, index: number, empty: boolean, before: {chars: string, prevTag: string, gapIndex: number, trims: Array<[number, string]>}, omittedStartTag?: {tag: string, text: string} | undefined, omittedEndTag?: {tag: string, text: string} | undefined, impliedEnds?: Array<{tag: string, text: string}> | undefined}>} */
+  const openElements = new OpenElementStack();
   // Entries changed while a start tag trims, with what they were, while recording
   /** @type {Array<[number, string]> | null} */
   let trimsRecorded = null;
@@ -1158,10 +1160,10 @@ async function minifyHTML(value, options, partialMarkup) {
   let currentTag = '';
   /** @type {Array<{name: string, value?: string, quote?: string, customAssign?: string, customOpen?: string, customClose?: string}>} */
   let currentAttrs = [];
-  /** @type {string[]} */
-  const stackNoTrimWhitespace = [];
-  /** @type {string[]} */
-  const stackNoCollapseWhitespace = [];
+  /** @type {OpenElementStack<{tag: string}>} */
+  const stackNoTrimWhitespace = new OpenElementStack();
+  /** @type {OpenElementStack<{tag: string}>} */
+  const stackNoCollapseWhitespace = new OpenElementStack();
   let preDepth = 0; // Count of `pre` entries in `stackNoTrimWhitespace`
   // Text in `buffer` ending in a line break before an end tag inside `pre`,
   // which goes if only end tags follow up to `</pre>`
@@ -1852,11 +1854,7 @@ async function minifyHTML(value, options, partialMarkup) {
   }
 
   function lastStartTagIndex() {
-    let index = buffer.length - 1;
-    while (index > 0 && !RE_START_TAG.test(buffer[index] ?? '')) {
-      index--;
-    }
-    return index;
+    return skipRun(runStartless, buffer.length - 1);
   }
 
   function removeStartTag(/** @type {boolean} */ capture = false) {
@@ -1914,25 +1912,9 @@ async function minifyHTML(value, options, partialMarkup) {
     return formattingElements.has((lowerTag || tag).toLowerCase());
   }
 
-  // Returns whether `tag` was open (`belowTop` where the parser closed it below the top)
-  function removeClosedTag(/** @type {string[]} */ tags, /** @type {string} */ tag, /** @type {string} */ lowerTag, belowTop = false) {
-    if (tags[tags.length - 1] === tag) {
-      tags.pop();
-      return true;
-    }
-    const index = belowTop || canCloseBelowTop(tag, lowerTag) ? tags.lastIndexOf(tag) : -1;
-    if (index === -1) {
-      return false;
-    }
-    tags.splice(index, 1);
-    return true;
-  }
-
   function markOpenElementFilled() {
-    // Guarded, as reading index -1 is a slow property lookup, and this runs for every text node
-    if (openElements.length) {
-      /** @type {{empty: boolean}} */ (openElements[openElements.length - 1]).empty = false;
-    }
+    const { top } = openElements;
+    if (top) top.empty = false;
   }
 
   // Whether the element being parsed holds text rather than markup. The namespace decides
@@ -2222,7 +2204,7 @@ async function minifyHTML(value, options, partialMarkup) {
     // Trim a single trailing newline inside `pre`, often a template engine artifact (several are
     // likely intentional formatting); in `textarea`, it is part of the value
     if (options.collapseWhitespace && stackNoTrimWhitespace.length) {
-      const topTag = stackNoTrimWhitespace[stackNoTrimWhitespace.length - 1];
+      const topTag = stackNoTrimWhitespace.top?.tag;
       if (preDepth > 0 && topTag?.toLowerCase() !== 'textarea') {
         // Treat CRLF (`\r\n`), CR (`\r`), and LF (`\n`) as single line-ending units
         if (textNextTag && textNextTag === '/' + topTag && /[^\r\n](?:\r\n|\r|\n)[ \t]*$/.test(text)) {
@@ -2929,11 +2911,11 @@ async function minifyHTML(value, options, partialMarkup) {
         const tagLower = lowerTag || tag;
         // Angular’s server-rendered style sheets stay as written, edges included
         if (!canTrimWhitespace(tagLower, tagOut, attrs) || (tagLower === 'style' && isAngularServerStyle(attrs)) || stackNoTrimWhitespace.length) {
-          stackNoTrimWhitespace.push(tag);
+          stackNoTrimWhitespace.push({ tag });
           if (tagLower === 'pre') preDepth++;
         }
         if (options.collapseWhitespace && (!canCollapseWhitespace(tagLower, tagOut, attrs) || stackNoCollapseWhitespace.length)) {
-          stackNoCollapseWhitespace.push(tag);
+          stackNoCollapseWhitespace.push({ tag });
         }
       }
 
@@ -3089,7 +3071,7 @@ async function minifyHTML(value, options, partialMarkup) {
       const insideNoTrim = stackNoTrimWhitespace.length > 0;
       let closesNoTrim = false;
       if (stackNoTrimWhitespace.length) {
-        if (removeClosedTag(stackNoTrimWhitespace, tag, lowerTag, closesBelowTop)) {
+        if (stackNoTrimWhitespace.close(tag, closesBelowTop || canCloseBelowTop(tag, lowerTag))) {
           const tagLower = lowerTag || tag;
           if (tagLower === 'pre') {
             preDepth--;
@@ -3116,7 +3098,7 @@ async function minifyHTML(value, options, partialMarkup) {
         transparentDepth--;
       }
       let closesNoCollapse = false;
-      if (stackNoCollapseWhitespace.length && removeClosedTag(stackNoCollapseWhitespace, tag, lowerTag, closesBelowTop)) {
+      if (stackNoCollapseWhitespace.length && stackNoCollapseWhitespace.close(tag, closesBelowTop || canCloseBelowTop(tag, lowerTag))) {
         closesNoCollapse = !stackNoCollapseWhitespace.length;
       }
 
@@ -3137,16 +3119,10 @@ async function minifyHTML(value, options, partialMarkup) {
       // A stray end tag has no open element of its own
       let openElement;
       if (options.removeEmptyElements && openElements.length) {
-        if (openElements[openElements.length - 1]?.tag === tag) {
-          openElement = openElements.pop();
-        } else if (closesBelowTop || canCloseBelowTop(tag, lowerTag)) {
-          const index = openElements.findLastIndex(entry => entry.tag === tag);
-          if (index !== -1) {
-            openElement = openElements.splice(index, 1)[0];
-            // Closed around what is open inside it, so that holds this end tag now
-            currentTag = '';
-          }
-        }
+        const closesTop = openElements.top?.tag === tag;
+        openElement = openElements.close(tag, closesBelowTop || canCloseBelowTop(tag, lowerTag));
+        // Closed around what is open inside it, so that holds this end tag now
+        if (openElement && !closesTop) currentTag = '';
       }
       // Emptied by removing what it held, as long as its start tag is still the last one written
       const isElementEmptied = !isElementEmpty && Boolean(openElement?.empty) && lastStartTagIndex() === openElement?.index;
@@ -3468,6 +3444,9 @@ async function minifyHTML(value, options, partialMarkup) {
         buffer.splice(block.start, block.end - block.start, result);
         bufferTags?.splice(block.start, block.end - block.start, false);
       }
+    }
+    for (const run of runsSkipped) {
+      run.top = -1;
     }
   }
   // Also where an SVG left open never reached SVGO

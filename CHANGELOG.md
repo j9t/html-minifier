@@ -4,6 +4,12 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+* Fixed end tags that close elements from behind many open ones (e.g., `</b>` for many `b` elements with many open `div` elements in them) taking quadratic time, by default, and more so with `removeEmptyElements`
+
 ## [5.6.1] - 2026-12-22
 
 The security fixes in this release come from a proactive homemade audit.
