@@ -13,7 +13,8 @@ import {
   tableSectionElements,
   cellElements
 } from './constants.js';
-import { hasAttrName, nameAttrOut, removesEmptyAttribute } from './attributes.js';
+import { nameAttrOut, removesEmptyAttribute } from './attributes.js';
+import { findAttr } from './utils.js';
 
 /** @import { HTMLAttribute } from './attributes.js' */
 /** @import { ProcessedOptions } from './options.js' */
@@ -106,7 +107,7 @@ function canRemoveElement(tag, attrs, options, tagOut = tag) {
   // - Accessibility landmarks (ARIA references)
   // - Portal mount points (React portals, etc.)
   // An empty one that `removeEmptyAttributes` removes does none of this
-  const id = attrs.find(attr => attr.name.toLowerCase() === 'id');
+  const id = findAttr(attrs, 'id');
   const idName = id && options.name(id.name);
   if (id && !(idName === 'id' && removesEmptyAttribute(tag, idName, id.value, options, tagOut, nameAttrOut(id, idName, options)))) {
     return false;
@@ -142,22 +143,22 @@ function canRemoveElement(tag, attrs, options, tagOut = tag) {
     case 'audio':
     case 'script':
     case 'video':
-      if (hasAttrName('src', attrs)) {
+      if (findAttr(attrs, 'src')) {
         return false;
       }
       break;
     case 'iframe':
-      if (hasAttrName('src', attrs) || hasAttrName('srcdoc', attrs)) {
+      if (findAttr(attrs, 'src') || findAttr(attrs, 'srcdoc')) {
         return false;
       }
       break;
     case 'object':
-      if (hasAttrName('data', attrs)) {
+      if (findAttr(attrs, 'data')) {
         return false;
       }
       break;
     case 'applet':
-      if (hasAttrName('code', attrs)) {
+      if (findAttr(attrs, 'code')) {
         return false;
       }
       break;
@@ -248,7 +249,7 @@ function shouldPreserveEmptyElement(tag, attrs, preserveList) {
     }
 
     const allAttrsMatch = Object.entries(spec.attrs).every(([name, value]) => {
-      const attr = attrs.find(a => a.name === name);
+      const attr = findAttr(attrs, name);
       if (!attr) {
         return false; // Attribute not present
       }

@@ -18,7 +18,7 @@ import {
   formControlElementsEither,
   toEndTags
 } from './constants.js';
-import { isWhitespaceCode } from './utils.js';
+import { findAttr, isWhitespaceCode } from './utils.js';
 
 const RE_ANY_WS_NBSP = /[ \n\r\t\f\xA0]/;
 const RE_TAB_NBSP = /[\t\xA0]/;
@@ -319,14 +319,7 @@ const defaultInlineSets = buildInlineSets(inlineElementsToKeepWhitespaceAround, 
  * @param {Array<{name: string, value?: string}>} attrs
  */
 function isHiddenInput(attrs) {
-  if (!attrs || !attrs.length) return false;
-  for (const attr of attrs) {
-    // Attribute names and the `type` keyword are both ASCII case-insensitive
-    if (attr.name.toLowerCase() === 'type') {
-      return attr.value?.toLowerCase() === 'hidden';
-    }
-  }
-  return false;
+  return Boolean(attrs) && findAttr(attrs, 'type')?.value?.toLowerCase() === 'hidden';
 }
 
 /**

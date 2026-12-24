@@ -1095,7 +1095,24 @@ function isQuirksDoctype(doctype) {
     (!systemId && quirksPublicIdPrefixesNoSystemId.some(prefix => publicId.startsWith(prefix)));
 }
 
+/**
+ * The attribute of a name, however it is written—the first where it repeats, as in browsers
+ * @template {{name: string}} T
+ * @param {T[]} attrs
+ * @param {string} name - In lowercase
+ * @returns {T | undefined}
+ */
+function findAttr(attrs, name) {
+  for (const attr of attrs) {
+    if (attr.name.toLowerCase() === name) {
+      return attr;
+    }
+  }
+  return undefined;
+}
+
 export {
+  findAttr,
   stableStringify,
   findTagEnd,
   LRU,

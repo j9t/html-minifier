@@ -2,7 +2,7 @@ import { HTMLParser } from './htmlparser.js';
 import TokenChain from './tokenchain.js';
 import { presets, getPreset, getPresetNames } from './presets.js';
 
-import { LRU, OpenElementStack, decodeForeignText, describeDependencyFailure, escapeXML, identity, isThenable, lowercase, replaceNUL, uniqueId } from './lib/utils.js';
+import { LRU, OpenElementStack, decodeForeignText, describeDependencyFailure, escapeXML, findAttr, identity, isThenable, lowercase, replaceNUL, uniqueId } from './lib/utils.js';
 import { collectUsage } from './lib/unused-css.js';
 
 import {
@@ -723,8 +723,6 @@ let svgMinifyCache = null;
  * @returns {CacheStats}
  */
 const cacheStatsOrEmpty = (cache) => cache ? cache.stats() : { gets: 0, hits: 0, size: 0, limit: 0 };
-
-// Patterns for script merging
 
 // Patterns for buffer scanning
 const RE_START_TAG = /^<[^/!]/;
@@ -1622,7 +1620,7 @@ async function minifyHTML(value, options, partialMarkup) {
 
   function createMergeRecord(/** @type {'script' | 'style'} */ kind, /** @type {HTMLAttribute[]} */ attrs) {
     const key = getMergeKey(kind, attrs, restoreFragments, options.mergeRemovingIDs);
-    const hasIDs = key !== null && Boolean(options.mergeRemovingIDs) && attrs.some(attr => attr.name.toLowerCase() === 'id');
+    const hasIDs = key !== null && Boolean(options.mergeRemovingIDs) && findAttr(attrs, 'id') !== undefined;
     return { kind, start: buffer.length, content: -1, end: -1, key, tail: '', deferred: false, hasIDs, startTag: null };
   }
 
@@ -2245,18 +2243,12 @@ async function minifyHTML(value, options, partialMarkup) {
             // UID placeholder followed by a real element—derive the effective `prevTag` from the
             // placeholder’s last HTML tag so `collapseWhitespaceSmart` can make the right call;
             // `commentFinalize` handles a `textNextTag` of `comment` (another UID placeholder)
-            const match = prevComment.match(uidIgnorePlaceholderPattern);
-            if (match) {
-              const idx = +(match[1] ?? '');
-              if (idx < ignoredMarkupChunks.length) {
-                const content = ignoredMarkupChunks[idx];
-                const group = content && findLastHtmlTag(content);
-                if (group) {
-                  const isClose = group.charAt(0) === '/';
-                  const tagName = resolveName(isClose ? group.slice(1) : group);
-                  effectivePrevTag = isClose ? '/' + tagName : tagName;
-                }
-              }
+            const content = getIgnoredMarkup(prevComment);
+            const group = content && findLastHtmlTag(content);
+            if (group) {
+              const isClose = group.charAt(0) === '/';
+              const tagName = resolveName(isClose ? group.slice(1) : group);
+              effectivePrevTag = isClose ? '/' + tagName : tagName;
             }
           }
         }
@@ -2444,34 +2436,61 @@ async function minifyHTML(value, options, partialMarkup) {
     }
   }
 
+  // What an `htmlmin:ignore` placeholder comment stands for, `undefined` for any other text
+  function getIgnoredMarkup(/** @type {string} */ comment) {
+    const match = uidIgnorePlaceholderPattern?.exec(comment);
+    return match ? ignoredMarkupChunks[+(match[1] ?? '')] : undefined;
+  }
+
+  // Whether `htmlmin:ignore` content starts with a comment, which renders nothing, or with the
+  // tag of an element that isn’t inline, so that whitespace next to it doesn’t matter
+  function startsWithoutInline(/** @type {string} */ content) {
+    const tag = (RE_FIRST_HTML_TAG.exec(content) ?? RE_CLOSING_TAG_START.exec(content))?.[1];
+    return tag === undefined ? RE_HTML_COMMENT_START.test(content) : !inlineElements.has(resolveName(tag));
+  }
+
+  // Collapse whitespace between the `htmlmin:ignore` block before it, if any, and the one to follow
+  function collapseBetweenIgnored(/** @type {string} */ content) {
+    if (stackNoTrimWhitespace.length || stackNoCollapseWhitespace.length) return;
+    const index = buffer.length - 1;
+    const text = buffer[index] ?? '';
+    if (!RE_WHITESPACE_ONLY.test(text)) return;
+    const contentPrev = getIgnoredMarkup(buffer[index - 1] ?? '');
+    if (contentPrev === undefined || !startsWithoutInline(contentPrev) || !startsWithoutInline(content)) return;
+
+    let textCollapsed = '';
+    if (text.includes('\xA0')) {
+      // No-break spaces are content, so every one of them survives in place;
+      // the ASCII whitespace around them collapses as it would anywhere else
+      textCollapsed = collapseWhitespace(text, options, true, true, true);
+    } else if (options.preserveLineBreaks && RE_LINE_BREAK.test(text)) {
+      textCollapsed = '\n';
+    } else if (options.conservativeCollapse) {
+      textCollapsed = ' ';
+    }
+    bufferSet(index, textCollapsed);
+  }
+
   // Comment finalization (sync): Optional tags, `htmlmin:ignore` whitespace, buffer push
   function commentFinalize(/** @type {string} */ comment) {
+    const ignored = getIgnoredMarkup(comment);
+
     // The markers of an `htmlmin:ignore` block go, so a `<` kept as text would join what it holds
-    if (openLtIndex !== -1 && uidIgnorePlaceholderPattern) {
-      const match = uidIgnorePlaceholderPattern.exec(comment);
-      const index = match && RE_JOINS_LT.test(ignoredMarkupChunks[+(match[1] ?? 0)] ?? '') ? skipRun(runEmpty, buffer.length - 1) : -1;
+    if (openLtIndex !== -1 && ignored !== undefined && RE_JOINS_LT.test(ignored)) {
+      const index = skipRun(runEmpty, buffer.length - 1);
       const text = buffer[index] ?? '';
       if (text.endsWith('<')) bufferSet(index, text.slice(0, -1) + '&lt;');
     }
 
     if (options.removeOptionalTags && comment) {
-      if (uidIgnorePlaceholderPattern) {
-        const match = uidIgnorePlaceholderPattern.exec(comment);
-        if (match) {
-          // UID placeholders represent real HTML content, not true HTML comments;
-          // if there’s a pending optional end tag and the ignored content isn’t itself
-          // a comment (which per the HTML spec prevents omission), resolve it now,
-          // before the UID is pushed to the buffer
-          const idx = +(match[1] ?? 0);
-          const content = idx < ignoredMarkupChunks.length ? ignoredMarkupChunks[idx] : null;
-          if (optionalEndTag && optionalEndTagEmitted && content != null && !/^\s*<!--/.test(content)) {
-            const firstTagMatch = content.match(/^\s*<([a-zA-Z][^\s/>]*)/);
-            const firstTagGroup = firstTagMatch?.[1] ?? '';
-            const firstTag = firstTagGroup ? resolveName(firstTagGroup) : '';
-            if (canRemovePrecedingTag(optionalEndTag, firstTag)) {
-              removeEndTag();
-            }
-          }
+      // UID placeholders represent real HTML content, not true HTML comments;
+      // if there’s a pending optional end tag and the ignored content isn’t itself
+      // a comment (which per the HTML spec prevents omission), resolve it now,
+      // before the UID is pushed to the buffer
+      if (ignored !== undefined && optionalEndTag && optionalEndTagEmitted && !RE_HTML_COMMENT_START.test(ignored)) {
+        const firstTag = ignored.match(/^\s*<([a-zA-Z][^\s/>]*)/)?.[1];
+        if (canRemovePrecedingTag(optionalEndTag, firstTag ? resolveName(firstTag) : '')) {
+          removeEndTag();
         }
       }
       // Comments (real or placeholder) always suppress optional start tag omissions
@@ -2480,95 +2499,26 @@ async function minifyHTML(value, options, partialMarkup) {
       optionalEndTagEmitted = false;
     }
 
-    // Whitespace between an element that doesn’t render and an `htmlmin:ignore` block
-    // that starts with one depends on what lies before both
-    if (options.collapseWhitespace && comment && uidIgnorePlaceholderPattern && !transparentDepth && !stackNoTrimWhitespace.length && buffer.length >= 2) {
-      const prevText = buffer[buffer.length - 1] ?? '';
-      const match = prevText && RE_WS_ONLY.test(prevText) && uidIgnorePlaceholderPattern.exec(comment);
-      const firstTag = match ? RE_FIRST_HTML_TAG.exec(ignoredMarkupChunks[+(match[1] ?? 0)] ?? '')?.[1] : undefined;
-      if (firstTag && inlineElementsTransparent.has(resolveName(firstTag)) && inlineElementsTransparentAfter.has(charsPrevTag)) {
-        // Emptied first, as `precedesTransparentRun` stops at text
-        bufferSet(buffer.length - 1, '');
-        if (transparentGapIndex === buffer.length - 1) transparentGapIndex = -1;
-        bufferSet(buffer.length - 1, options.conservativeCollapse || precedesTransparentRun(true) ? ' ' : '');
-      }
-    }
-    // What an `htmlmin:ignore` block holds is unknown, so whitespace pending before it stays
-    if (transparentGapIndex !== -1 && !transparentDepth && comment && uidIgnorePlaceholderPattern?.test(comment)) {
-      settleTransparentGap(true);
-    }
-
-    // Optimize whitespace collapsing between consecutive `htmlmin:ignore` placeholder comments
-    if (options.collapseWhitespace && comment && uidIgnorePlaceholderPattern) {
-      if (uidIgnorePlaceholderPattern.test(comment)) {
-        // Check if previous buffer items are: [ignore-placeholder, whitespace-only text]
-        if (buffer.length >= 2) {
-          const prevText = buffer[buffer.length - 1];
-          const prevComment = buffer[buffer.length - 2];
-
-          if (prevText && RE_WHITESPACE_ONLY.test(prevText) && prevComment && uidIgnorePlaceholderPattern.test(prevComment)) {
-            const currentMatch = comment.match(uidIgnorePlaceholderPattern);
-            const prevMatch = prevComment.match(uidIgnorePlaceholderPattern);
-
-            if (currentMatch && prevMatch) {
-              const currentIndex = +(currentMatch[1] ?? 0);
-              const prevIndex = +(prevMatch[1] ?? 0);
-
-              if (currentIndex < ignoredMarkupChunks.length && prevIndex < ignoredMarkupChunks.length) {
-                const currentContent = ignoredMarkupChunks[currentIndex];
-                const prevContent = ignoredMarkupChunks[prevIndex];
-
-                // Only collapse whitespace if both blocks contain HTML (start with `<`)
-                // Don’t collapse if either contains plain text, as that would change meaning
-                if (currentContent && prevContent && /^\s*</.test(currentContent) && /^\s*</.test(prevContent)) {
-                  const currentTagMatch = currentContent.match(RE_FIRST_HTML_TAG);
-                  const prevTagMatch = prevContent.match(RE_FIRST_HTML_TAG);
-                  // HTML comments are invisible (no block/inline nature), treat as non-inline
-                  const prevIsHtmlComment = !prevTagMatch && RE_HTML_COMMENT_START.test(prevContent);
-                  const currentIsHtmlComment = !currentTagMatch && RE_HTML_COMMENT_START.test(currentContent);
-                  // Closing tags (e.g., `</div>`)—inline-ness determines whether to collapse
-                  const prevClosingTagMatch = !prevTagMatch && RE_CLOSING_TAG_START.exec(prevContent);
-                  const currentClosingTagMatch = !currentTagMatch && RE_CLOSING_TAG_START.exec(currentContent);
-
-                  // Collapse if both sides are element/closing tags or HTML
-                  // comments, and neither is inline
-                  if ((currentTagMatch || currentIsHtmlComment || currentClosingTagMatch) &&
-                      (prevTagMatch || prevIsHtmlComment || prevClosingTagMatch)) {
-                    const currentTagName = currentTagMatch ? resolveName(currentTagMatch[1] ?? '')
-                      : currentClosingTagMatch ? resolveName(currentClosingTagMatch[1] ?? '') : null;
-                    const prevTagName = prevTagMatch ? resolveName(prevTagMatch[1] ?? '')
-                      : prevClosingTagMatch ? resolveName(prevClosingTagMatch[1] ?? '') : null;
-
-                    // Don’t collapse between inline elements (HTML comments count as non-inline)
-                    if (!inlineElements.has(currentTagName ?? '') && !inlineElements.has(prevTagName ?? '')) {
-                      let collapsedText = prevText;
-
-                      if (!stackNoTrimWhitespace.length && !stackNoCollapseWhitespace.length) {
-                        // Not in pre or other no-collapse context
-                        if (prevText.includes('\xA0')) {
-                          // No-break spaces are content, so every one of them survives in place;
-                          // the ASCII whitespace around them collapses as it would anywhere else
-                          collapsedText = collapseWhitespace(prevText, options, true, true, true);
-                        } else if (options.preserveLineBreaks && /[\n\r]/.test(prevText)) {
-                          // Preserve line break as single newline
-                          collapsedText = '\n';
-                        } else if (options.conservativeCollapse) {
-                          // Conservative mode: Keep single space
-                          collapsedText = ' ';
-                        } else {
-                          // Aggressive mode: Remove all whitespace
-                          collapsedText = '';
-                        }
-                      }
-
-                      bufferSet(buffer.length - 1, collapsedText);
-                    }
-                  }
-                }
-              }
-            }
-          }
+    if (ignored !== undefined) {
+      // Whitespace between an element that doesn’t render and an `htmlmin:ignore` block
+      // that starts with one depends on what lies before both
+      if (options.collapseWhitespace && !transparentDepth && !stackNoTrimWhitespace.length && buffer.length >= 2) {
+        const index = buffer.length - 1;
+        const firstTag = RE_WS_ONLY.test(buffer[index] ?? '') ? RE_FIRST_HTML_TAG.exec(ignored)?.[1] : undefined;
+        if (firstTag && inlineElementsTransparent.has(resolveName(firstTag)) && inlineElementsTransparentAfter.has(charsPrevTag)) {
+          // Emptied first, as `precedesTransparentRun` stops at text
+          bufferSet(index, '');
+          if (transparentGapIndex === index) transparentGapIndex = -1;
+          bufferSet(index, options.conservativeCollapse || precedesTransparentRun(true) ? ' ' : '');
         }
+      }
+      // What an `htmlmin:ignore` block holds is unknown, so whitespace pending before it stays
+      if (transparentGapIndex !== -1 && !transparentDepth) {
+        settleTransparentGap(true);
+      }
+
+      if (options.collapseWhitespace) {
+        collapseBetweenIgnored(ignored);
         if (!stackNoTrimWhitespace.length && !stackNoCollapseWhitespace.length) {
           ignoredMarkupCollapsing.push(comment, buffer.length);
         }
@@ -2790,8 +2740,7 @@ async function minifyHTML(value, options, partialMarkup) {
         // (the element itself is in SVG/MathML namespace, only its children are HTML);
         // a repeated attribute is dropped after the first, so the first `encoding` decides
         if (options.insideForeignContent && (lowerTag === 'foreignobject' ||
-            (lowerTag === 'annotation-xml' && RE_HTML_ENCODING.test(
-              attrs.find((/** @type {HTMLAttribute} */ a) => a.name.toLowerCase() === 'encoding')?.value ?? '')))) {
+            (lowerTag === 'annotation-xml' && RE_HTML_ENCODING.test(findAttr(attrs, 'encoding')?.value ?? '')))) {
           const nameParent = options.name;
           options = { ...options, optionsParent: options };
           options.caseSensitive = false;
@@ -2927,7 +2876,7 @@ async function minifyHTML(value, options, partialMarkup) {
         svgDepth++;
       }
       if (svgDepth > 0 && !svgKeepsTypes && (lowerTag === 'style' || lowerTag === 'script')) {
-        const type = attrs.find(attr => attr.name.toLowerCase() === 'type');
+        const type = findAttr(attrs, 'type');
         svgKeepsTypes = type !== undefined && (lowerTag === 'style' ? !isStyleLinkTypeAttribute(type.value) : isScriptTypeChangedBySVGO(type.value));
       }
 
@@ -3300,9 +3249,7 @@ async function minifyHTML(value, options, partialMarkup) {
       const holdsSource = !foreign || Boolean(source);
       const needsProcessScript = holdsSource && specialContentElements.has(currentTag) && (options.processScripts || (options.minifyJSON && currentTag === 'script' && hasJsonScriptType(currentAttrs)));
       const needsMinifyJS = holdsSource && options.minifyJS !== identity && isExecutableScript(currentTag, currentAttrs);
-      const isModuleScript = needsMinifyJS && currentAttrs.some(
-        a => a.name.toLowerCase() === 'type' && (a.value ?? '').trim().toLowerCase() === 'module'
-      );
+      const isModuleScript = needsMinifyJS && findAttr(currentAttrs, 'type')?.value?.trim().toLowerCase() === 'module';
       const needsMinifyCSS = holdsSource && options.minifyCSS !== identity && isStyleElement(currentTag, currentAttrs) &&
         !isAngularServerStyle(currentAttrs);
       textForeignDecoded = foreign && Boolean(options.decodeEntities || needsProcessScript || needsMinifyJS || needsMinifyCSS);

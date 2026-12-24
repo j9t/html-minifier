@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { decodeHTML } from 'entities';
 import { LRU, decodeForeignText, describeDependencyFailure, describeQuantifierRisk, embedSource, escapeXML, isQuirksDoctype, stableStringify } from '../src/lib/utils.js';
+import { createUrlMinifier } from '../src/lib/urls.js';
 import { assertLinearGrowth } from './timing.js';
 
 /** @param {string} source */
@@ -569,6 +570,23 @@ describe('Utils', () => {
         describeDependencyFailure('swc', '@swc/core', 'boom'),
         /could not load @swc\/core: boom/
       );
+    });
+  });
+
+  describe('createUrlMinifier', () => {
+    test('Minifies URLs where `URL.parse` is missing', () => {
+      const { parse } = URL;
+      // @ts-expect-error As in browsers without it
+      URL.parse = undefined;
+      try {
+        const relate = createUrlMinifier('https://example.com/');
+        assert.strictEqual(relate('https://example.com/a/index.html'), '/a/');
+        assert.strictEqual(relate('/b/../c'), '/c');
+        assert.strictEqual(relate('d.html'), 'd.html');
+        assert.strictEqual(relate('//['), '//[');
+      } finally {
+        URL.parse = parse;
+      }
     });
   });
 });

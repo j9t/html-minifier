@@ -283,6 +283,72 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     assert.strictEqual(cliMinifiedHTML, minifiedHTML);
   });
 
+  test('Reads a file name after a flag with an optional value as input', async () => {
+    const input = await readFixture('default.html');
+
+    for (const [flag, minifyOptions] of /** @type {[string, object][]} */ ([
+      ['--minify-css', { minifyCSS: true }],
+      ['--minify-js', { minifyJS: true }],
+      ['--minify-svg', { minifySVG: true }],
+      ['--minify-urls', { minifyURLs: true }],
+      ['--remove-unused-css', { minifyCSS: true, removeUnusedCSS: true }]
+    ])) {
+      const args = flag === '--remove-unused-css' ? ['--minify-css', flag, 'default.html'] : [flag, 'default.html'];
+      assert.strictEqual(await execCli(args), await minify(input, minifyOptions), flag);
+    }
+  });
+
+  test('Keeps the order of files where one follows a flag with an optional value', async () => {
+    for (const name of ['a', 'b', 'c']) {
+      await fs.promises.writeFile(path.join(dirSandbox(), `${name}.html`), `<p>${name}</p>`);
+    }
+
+    await Promise.all([
+      ...['--minify-css', '--minify-js', '--minify-svg', '--minify-urls', '--remove-unused-css'].flatMap(flag => [
+        [flag, 'a.html', 'b.html', 'c.html'],
+        ['a.html', flag, 'b.html', 'c.html'],
+        ['a.html', `${flag}=b.html`, 'c.html']
+      ]),
+      ['--minify-css', 'a.html', '--minify-svg', 'b.html', '--', 'c.html']
+    ].map(async args => {
+      // `--remove-unused-css` warns without `--minify-css`
+      const { stdout } = await execCliWithStderr(args);
+      assert.strictEqual(stdout, '<p>a</p><p>b</p><p>c</p>', args.join(' '));
+    }));
+
+    // An output named like an input doesn’t affect the order
+    await execCli(['-o', 'c.html', '--minify-css', 'a.html', 'b.html', 'c.html']);
+    assert.strictEqual(await readFixture('c.html'), '<p>a</p><p>b</p><p>c</p>');
+  });
+
+  test('Reads a file name starting with a dash as input when set with a flag’s `=`', async () => {
+    await fs.promises.writeFile(path.join(dirSandbox(), '-a.html'), '<p>a</p>');
+    assert.strictEqual(await execCli(['--minify-css=-a.html', '--collapse-whitespace']), '<p>a</p>');
+  });
+
+  test('Reads a site URL that ends like a file name as the value of `--minify-urls`', async () => {
+    const site = 'https://example.com/folder/index.html';
+    const expected = await minify(await readFixture('url.html'), { minifyURLs: site });
+    for (const args of [[`--minify-urls=${site}`, 'url.html'], ['--minify-urls', site, 'url.html']]) {
+      assert.strictEqual(await execCli(args), expected, args.join(' '));
+    }
+  });
+
+  test('Reads a URL that ends like a file name as input after flags other than `--minify-urls`', async () => {
+    const url = 'https://example.com/index.html';
+    for (const args of [[`--minify-css=${url}`], ['--minify-css', url]]) {
+      await assert.rejects(() => execCli(args), /Cannot read https:/, args.join(' '));
+    }
+  });
+
+  test('Rejects malformed JSON that ends like a file name', async () => {
+    const value = '{"url":"a.html';
+    await fs.promises.writeFile(path.join(dirSandbox(), 'a.html'), '<p>a</p>');
+    for (const args of [[`--minify-urls=${value}`, 'a.html'], ['--minify-urls', value, 'a.html']]) {
+      await assert.rejects(() => execCli(args), /Could not parse JSON value/, args.join(' '));
+    }
+  });
+
   // Parsing string inputs
   test('Sets the quote character', async () => {
     const input = await readFixture('fragment-quote-char.html');

@@ -2483,6 +2483,21 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<div>x<table><tbody><tr><td></td></tr></tbody></table></div>', options), '<div>x</div>');
   });
 
+  test('Keeps empty elements whose attributes are in uppercase', async () => {
+    for (const [input, output] of [
+      ['<script SRC="a.js"></script>', '<script src="a.js"></script>'],
+      ['<iframe SRC="a.html"></iframe>', '<iframe src="a.html"></iframe>'],
+      ['<iframe SrcDoc="a"></iframe>', '<iframe srcdoc="a"></iframe>'],
+      ['<video Src="a.mp4"></video>', '<video src="a.mp4"></video>'],
+      ['<object DATA="a.svg"></object>', '<object data="a.svg"></object>']
+    ]) {
+      assert.strictEqual(await minify(input, { removeEmptyElements: true }), output);
+      assert.strictEqual(await minify(input, { caseSensitive: true, removeEmptyElements: true }), input);
+    }
+
+    assert.strictEqual(await minify('<i CLASS="icon"></i><i CLASS="x"></i>', { removeEmptyElements: true, removeEmptyElementsExcept: ['<i class="icon">'] }), '<i class="icon"></i>');
+  });
+
   test('Keeps empty elements with accessibility semantics, focus, or a control association, custom elements, and `canvas`', async () => {
     const options = { removeEmptyElements: true };
 
@@ -9739,7 +9754,7 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<script>a()</script><script>/* x */b()</script>', options), '<script>a();/* x */b()</script>');
   });
 
-  test('Doesn’t merge scripts where `<!--` in one would make `<script` in the next keep the element open', async () => {
+  test('Does not merge scripts where `<!--` in one would make `<script` in the next keep the element open', async () => {
     const options = { mergeScripts: true };
 
     assert.strictEqual(await minify('<script>a="<!--"</script><script>b="<script>"</script><p>x</p>', options), '<script>a="<!--"</script><script>b="<script>"</script><p>x</p>');

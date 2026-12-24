@@ -48,7 +48,6 @@ const commanderOptionKey = (key) => {
   return pc.startsWith('no-') ? camelCase(pc.slice(3)) : camelCase(pc);
 };
 
-// Lazy-load HM to reduce CLI cold-start overhead
 import { getPreset, getPresetNames } from './src/presets.js';
 import { paramCase, parseRegExp } from './src/lib/utils.js';
 import { optionDefinitions } from './src/lib/option-definitions.js';
@@ -60,6 +59,9 @@ const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url
 
 const EXTENSIONS_DEFAULT = ['html', 'htm', 'shtml', 'shtm'];
 const EXTENSIONS_NON_HTML = new Set(['css', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'svg']);
+
+// What starts like JSON is none, so that malformed JSON is still reported as such
+const RE_FILENAME = /^(?!\s*[{[]).*\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/is;
 
 const CONCURRENCY_IN_PROCESS = Math.max(1, Math.min(os.cpus().length || 4, 8));
 
@@ -358,6 +360,28 @@ function normalizeConfig(config) {
   return normalized;
 }
 
+/**
+ * Arguments in which a filename after an option with an optional value is no longer that value,
+ * but an argument of its own, so that Commander reads it as a file, in order
+ * @param {string[]} args
+ */
+function separateFilenames(args) {
+  const flags = new Set(Object.entries(optionDefinitions)
+    .filter(([, { type }]) => type === 'json' || type === 'jsonObject')
+    .map(([key]) => '--' + paramCase(key)));
+  const end = args.indexOf('--');
+  return args.flatMap((arg, i) => {
+    if (end !== -1 && i >= end) return [arg];
+    const [, flag = arg, value] = arg.match(/^(--[^=]+)=(.*)$/s) ?? [];
+    if (!flags.has(flag)) return [arg];
+    // `--minify-urls` takes the site’s URL, which can end like a filename
+    const isFilename = (/** @type {string} */ text) => RE_FILENAME.test(text) && !(flag === '--minify-urls' && /^https?:\/\//i.test(text));
+    if (value === undefined) return isFilename(args[i + 1] ?? '') ? [flag + '=true'] : [arg];
+    // `./` keeps a filename starting with a dash from being read as an option
+    return isFilename(value) ? [flag + '=true', value.startsWith('-') ? './' + value : value] : [arg];
+  });
+}
+
 /** @type {Record<string, any>} */
 let config = {};
 program.option('-z, --zero', 'Minify all HTML files in the current directory and its subdirectories in place (except node_modules), using comprehensive settings (standalone, with `--dry` to preview, or with `--tokens`—the flag is ignored when combined with other options)');
@@ -380,22 +404,9 @@ program.helpOption('-h, --help', 'Display help for command');
   await program.arguments('[files...]').action(function (files) {
     capturedFiles = files;
     filesProvided = files.length > 0;
-    // Defer reading files until after check for consumed filenames
-  }).parseAsync(process.argv);
+  }).parseAsync(separateFilenames(process.argv.slice(2)), { from: 'user' });
 
   const programOptions = program.opts();
-
-  // A `parseJSON` option that consumed a filename as its value is `true`, and the
-  // file goes back on the list
-  const jsonOptionKeys = ['minifyCss', 'minifyJs', 'minifyUrls'];
-  for (const key of jsonOptionKeys) {
-    const value = programOptions[key];
-    if (typeof value === 'string' && /\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/i.test(value)) {
-      programOptions[key] = true;
-      capturedFiles.push(value);
-      filesProvided = true;
-    }
-  }
 
   if (programOptions.input) {
     capturedFiles.unshift(programOptions.input);
@@ -1127,7 +1138,7 @@ program.helpOption('-h, --help', 'Display help for command');
       fatal(describeFailure('Minification error', err));
     }
 
-    await reportAndWrite(program.args.length > 0 ? program.args.join(', ') : 'STDIN', content, minified);
+    await reportAndWrite('STDIN', content, minified);
   };
 
   const { inputDir, outputDir, fileExt, ignoreDir } = programOptions;
