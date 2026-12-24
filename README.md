@@ -393,7 +393,7 @@ Classes and IDs are considered used when they appear
 * anywhere in a `data-*` attribute value, or
 * anywhere inside an inline `script` element, unless `scripts` is set to `false`.
 
-Classes and IDs are compared the way browsers match them, regardless of ASCII case in quirks mode, and exactly otherwise. Without a doctype, [the mode is unknown](#doctypes-and-quirks-mode), so case is ignored, too (except in `srcdoc`, which is never in quirks mode without a doctype). `safelist` entries follow the same rule, while those for elements always apply regardless of case.
+Classes and IDs are compared the way browsers match them, regardless of ASCII case in quirks mode, and exactly otherwise. Without a doctype, [the mode is unknown](#doctypes-and-quirks-mode), so case is ignored, too (except in `srcdoc`, which is never in quirks mode). `safelist` entries follow the same rule, while those for elements always apply regardless of case.
 
 Only a selector’s own compounds are judged: Names inside pseudo-classes and pseudo-elements, as in `:not(.unused)`, `:has(.unused)`, or `:host(.unused)`, keep their selector. Style sheets containing `@scope`—and all of them when [`minifyCSS` carries a Lightning CSS `visitor`](#css-minification) of your own—keep their selector lists whole and only lose rules whose selectors all go.
 
@@ -777,7 +777,7 @@ To validate complete HTML markup, use [the W3C validator](https://validator.w3.o
 
 Where browsers parse markup differently by document mode, HM follows the doctype [as the HTML parser does](https://html.spec.whatwg.org/multipage/parsing.html#the-initial-insertion-mode): Under a doctype that sets quirks mode, like HTML 3.2 or HTML 4.01 Transitional without a system identifier, a `table` doesn’t close an open `p`, while under the HTML doctype and legacy doctypes that set no-quirks or limited-quirks mode, like XHTML 1.0 Strict or HTML 4.01 Strict, it does.
 
-Only the first doctype counts, and only after nothing but comments and whitespace, as browsers ignore any other. Without such a doctype, the mode is unknown: The markup may be a fragment of a document in either mode, or a complete document, which renders in quirks mode—and text before the doctype, like template code (e.g., `<?php … ?>`), may render to nothing or to text that makes browsers ignore the doctype. HM then keeps what either mode needs where the two differ—a `</p>` before a `table`, or after a `table` inside a `p`, and [CSS rules whose classes and IDs differ from the markup’s only in case](#unused-css-removal). `useShortDoctype` replaces the doctype with the HTML one, so where the doctype counts, markup is then read as no-quirks, which is how browsers will parse the output.
+Only the first doctype counts, and only after nothing but comments and whitespace, as browsers ignore any other. Without such a doctype, the mode is unknown: The markup may be a fragment of a document in either mode, or a complete document, which renders in quirks mode—and text before the doctype, like template code (e.g., `<?php … ?>`), may render to nothing or to text that makes browsers ignore the doctype. HM then keeps what either mode needs where the two differ—a `</p>` before a `table`, or after a `table` inside a `p`, and [CSS rules whose classes and IDs differ from the markup’s only in case](#unused-css-removal). `useShortDoctype` replaces the doctype with the HTML one, so where the doctype counts, markup is then read as no-quirks, which is how browsers will parse the output. In `srcdoc`, no doctype sets quirks mode.
 
 ### Line Breaks
 

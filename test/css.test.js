@@ -1069,12 +1069,12 @@ describe('CSS', () => {
         );
       });
 
-      test('Reads `srcdoc` by its own mode', async () => {
+      test('Compares exactly in `srcdoc`', async () => {
         const frame = content => `<iframe srcdoc='${content}'></iframe>`;
-        // Without a doctype, `srcdoc` is in no-quirks mode, whatever the parent’s
-        assert.strictEqual(await minify(doctypeQuirks + frame(sheet + body), options), doctypeQuirks + frame(sheetEmpty + body));
-        const input = '<!doctype html>' + frame(doctypeQuirks + sheet + body);
-        assert.strictEqual(await minify(input, options), input);
+        // `srcdoc` is in no-quirks mode, whatever its doctype and the parent’s mode
+        for (const start of ['', doctypeQuirks]) {
+          assert.strictEqual(await minify(doctypeQuirks + frame(start + sheet + body), options), doctypeQuirks + frame(start + sheetEmpty + body));
+        }
       });
 
       test('Honors the safelist regardless of case where class names are', async () => {

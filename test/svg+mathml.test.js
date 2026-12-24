@@ -1089,7 +1089,7 @@ describe('SVG and MathML', () => {
   test('Matches the overrides for inline SVG in the README', () => {
     // Users copy these, as `plugins` of their own replace HM’s
     const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-    const listed = readme.match(/\/\/ Inline SVG\n([\s\S]*?)\/\/ Custom\n/)?.[1];
+    const listed = readme.match(/\/\/ Inline SVG\r?\n([\s\S]*?)\/\/ Custom\r?\n/)?.[1];
     assert.ok(listed, 'The README should list the overrides');
     assert.deepStrictEqual(new Function(`return {${listed}}`)(), svgoPluginsInline[0].params.overrides);
   });

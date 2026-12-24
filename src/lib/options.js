@@ -58,6 +58,7 @@ import { optionDefinitions, optionDefaults } from './option-definitions.js';
  *   keepClosingSlashHTML?: boolean | undefined,
  *   insideSVG?: boolean,
  *   insideForeignContent?: boolean,
+ *   insideSrcdoc?: boolean,
  *   namespaceForeign?: 'svg' | 'math' | undefined,
  *   optionsParent?: ProcessedOptions | undefined
  * }} ProcessedOptions

@@ -1755,9 +1755,10 @@ export class HTMLParser {
 
         truncateStack(stackIndex);
       } else if ((handler.partialMarkup || formattingElements.has(lowerTagName)) && tagName) {
-        // In partial markup mode, preserve stray end tags, and those of formatting elements always
+        // In partial markup mode, preserve stray end tags, and those of formatting elements always;
+        // a `</p>` isn’t optional then, as browsers may read it as an empty paragraph
         if (handler.end) {
-          handler.end(tagName, [], false, rest);
+          handler.end(tagName, [], false, rest, lowerTagName === 'p');
         }
       } else if (tag && closeImpliedTablePart(lowerTagName)) {
         if (handler.end) {
