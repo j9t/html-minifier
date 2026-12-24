@@ -334,6 +334,13 @@ describe('CLI', { concurrency: os.availableParallelism() }, () => {
     }
   });
 
+  test('Reads a URL that ends like a file name as input after flags other than `--minify-urls`', async () => {
+    const url = 'https://example.com/index.html';
+    for (const args of [[`--minify-css=${url}`], ['--minify-css', url]]) {
+      await assert.rejects(() => execCli(args), /Cannot read https:/, args.join(' '));
+    }
+  });
+
   test('Rejects malformed JSON that ends like a file name', async () => {
     const value = '{"url":"a.html';
     await fs.promises.writeFile(path.join(dirSandbox(), 'a.html'), '<p>a</p>');

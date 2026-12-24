@@ -60,9 +60,8 @@ const pkg = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url
 const EXTENSIONS_DEFAULT = ['html', 'htm', 'shtml', 'shtm'];
 const EXTENSIONS_NON_HTML = new Set(['css', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'svg']);
 
-// JSON and URLs are none, so that malformed JSON is reported as such,
-// and `--minify-urls` can take any site URL
-const RE_FILENAME = /^(?!\s*[{[]|https?:\/\/).*\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/is;
+// What starts like JSON is none, so that malformed JSON is still reported as such
+const RE_FILENAME = /^(?!\s*[{[]).*\.(html?|shtml?|xhtml?|php|xml|svg|jsx|tsx|vue|ejs|hbs|mustache|twig)$/is;
 
 const CONCURRENCY_IN_PROCESS = Math.max(1, Math.min(os.cpus().length || 4, 8));
 
@@ -375,9 +374,11 @@ function separateFilenames(args) {
     if (end !== -1 && i >= end) return [arg];
     const [, flag = arg, value] = arg.match(/^(--[^=]+)=(.*)$/s) ?? [];
     if (!flags.has(flag)) return [arg];
-    if (value === undefined) return RE_FILENAME.test(args[i + 1] ?? '') ? [flag + '=true'] : [arg];
+    // `--minify-urls` takes the site’s URL, which can end like a filename
+    const isFilename = (/** @type {string} */ text) => RE_FILENAME.test(text) && !(flag === '--minify-urls' && /^https?:\/\//i.test(text));
+    if (value === undefined) return isFilename(args[i + 1] ?? '') ? [flag + '=true'] : [arg];
     // `./` keeps a filename starting with a dash from being read as an option
-    return RE_FILENAME.test(value) ? [flag + '=true', value.startsWith('-') ? './' + value : value] : [arg];
+    return isFilename(value) ? [flag + '=true', value.startsWith('-') ? './' + value : value] : [arg];
   });
 }
 
