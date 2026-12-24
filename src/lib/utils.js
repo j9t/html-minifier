@@ -1095,6 +1095,51 @@ function isQuirksDoctype(doctype) {
     (!systemId && quirksPublicIdPrefixesNoSystemId.some(prefix => publicId.startsWith(prefix)));
 }
 
+const RE_COMMENT_END = /--!?>/g;
+
+/**
+ * Where the comment opened at `start` ends: `<!-->` and `<!--->` are empty comments,
+ * and besides `-->`, `--!>` ends one, too
+ * https://html.spec.whatwg.org/multipage/parsing.html#comment-end-bang-state
+ * @param {string} html
+ * @param {number} start
+ * @returns {{dataEnd: number, end: number} | null} Null when never closed
+ */
+function matchCommentEnd(html, start) {
+  const dataStart = start + 4;
+  if (html[dataStart] === '>') return { dataEnd: dataStart, end: dataStart + 1 };
+  if (html.startsWith('->', dataStart)) return { dataEnd: dataStart, end: dataStart + 2 };
+  RE_COMMENT_END.lastIndex = dataStart;
+  const match = RE_COMMENT_END.exec(html);
+  return match ? { dataEnd: match.index, end: match.index + match[0].length } : null;
+}
+
+const RE_DOCTYPE_AHEAD = /[ \n\r\t\f]*(<!doctype[^<>]*>)?/iy;
+
+/**
+ * The document mode as the parser determines it, for use ahead of parsing
+ * @param {string} html
+ * @param {boolean | undefined} noQuirksMode - Whether the doctype gets replaced by the HTML one
+ * @returns {'' | 'quirks' | 'no-quirks'} Empty when unknown, without a doctype after nothing but comments and whitespace
+ */
+function findDocumentMode(html, noQuirksMode) {
+  let pos = html.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  for (;;) {
+    RE_DOCTYPE_AHEAD.lastIndex = pos;
+    const doctype = RE_DOCTYPE_AHEAD.exec(html)?.[1];
+    if (doctype) {
+      return noQuirksMode || !isQuirksDoctype(doctype) ? 'no-quirks' : 'quirks';
+    }
+    pos = RE_DOCTYPE_AHEAD.lastIndex;
+    const comment = html.startsWith('<!--', pos) ? matchCommentEnd(html, pos) : null;
+    // What `htmlmin:ignore` comments enclose isn’t parsed, and may be the doctype
+    if (!comment || html.slice(pos + 4, comment.dataEnd) === ' htmlmin:ignore ') {
+      return '';
+    }
+    pos = comment.end;
+  }
+}
+
 /**
  * The attribute of a name, however it is written—the first where it repeats, as in browsers
  * @template {{name: string}} T
@@ -1113,6 +1158,7 @@ function findAttr(attrs, name) {
 
 export {
   findAttr,
+  findDocumentMode,
   stableStringify,
   findTagEnd,
   LRU,
@@ -1128,6 +1174,7 @@ export {
   isThenable,
   isWhitespaceCode,
   lowercase,
+  matchCommentEnd,
   paramCase,
   replaceAsync,
   parseRegExp,

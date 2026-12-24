@@ -1016,6 +1016,88 @@ describe('CSS', () => {
       assert.ok(!output.includes('.gone'), 'Unreferenced rules should still be removed');
     });
 
+    describe('Case sensitivity by document mode', () => {
+      const options = { minifyCSS: true, removeUnusedCSS: true };
+      const sheet = '<style>.Menu{color:red}#Main{color:#00f}</style>';
+      const sheetEmpty = '<style></style>';
+      const body = '<p class="menu" id="main">a</p>';
+      const doctypeQuirks = '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2//EN">';
+      const doctypeLimitedQuirks = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">';
+
+      test('Ignores ASCII case in quirks mode', async () => {
+        for (const input of [
+          doctypeQuirks + sheet + body,
+          doctypeQuirks + '<style>.menu{color:red}#main{color:#00f}</style><p class="MENU" id="Main">a</p>',
+          doctypeQuirks + '<style>.Menu{color:red}</style><p>a</p><script>document.body.className="menu"</script>'
+        ]) {
+          assert.strictEqual(await minify(input, options), input);
+        }
+        assert.strictEqual(
+          await minify(doctypeQuirks + '<style>.Menu,.Gone{color:red}.gone{color:#00f}</style>' + body, options),
+          doctypeQuirks + '<style>.Menu{color:red}</style>' + body
+        );
+      });
+
+      test('Keeps non-ASCII case apart in quirks mode', async () => {
+        assert.strictEqual(
+          await minify(doctypeQuirks + '<style>.\\c4 B{color:red}.\\e4 B{color:#00f}</style><p class="äb">a</p>', options),
+          doctypeQuirks + '<style>.äB{color:#00f}</style><p class="äb">a</p>'
+        );
+      });
+
+      test('Compares exactly in no-quirks and limited-quirks mode', async () => {
+        for (const start of ['<!doctype html>', '\uFEFF<!doctype html>', '<!-- a --> <!----><!doctype html>', doctypeLimitedQuirks]) {
+          assert.strictEqual(await minify(start + sheet + body, options), start + sheetEmpty + body);
+        }
+      });
+
+      test('Ignores case where the mode is unknown', async () => {
+        // Text before the doctype may make browsers ignore it, as does markup
+        for (const start of ['', '<?php x ?><!doctype html>', '<!-- <!doctype html> -->']) {
+          assert.strictEqual(await minify(start + sheet + body, options), start + sheet + body);
+        }
+      });
+
+      test('Goes by the doctype `useShortDoctype` writes', async () => {
+        const optionsShort = { ...options, useShortDoctype: true };
+        assert.strictEqual(await minify(doctypeQuirks + sheet + body, optionsShort), '<!doctype html>' + sheetEmpty + body);
+        // Without a doctype, there is none to write, and an ignored one stays
+        assert.strictEqual(await minify(sheet + body, optionsShort), sheet + body);
+        assert.strictEqual(
+          await minify('<!-- htmlmin:ignore -->' + doctypeQuirks + '<!-- htmlmin:ignore -->' + sheet + body, optionsShort),
+          doctypeQuirks + sheet + body
+        );
+      });
+
+      test('Compares exactly in `srcdoc`', async () => {
+        const frame = content => `<iframe srcdoc='${content}'></iframe>`;
+        // `srcdoc` is in no-quirks mode, whatever its doctype and the parent’s mode
+        for (const start of ['', doctypeQuirks]) {
+          assert.strictEqual(await minify(doctypeQuirks + frame(start + sheet + body), options), doctypeQuirks + frame(start + sheetEmpty + body));
+        }
+      });
+
+      test('Honors the safelist regardless of case where class names are', async () => {
+        const css = '<style>.Is-open{color:red}.JS-a{color:#00f}</style><p>a</p>';
+        const optionsSafelist = { minifyCSS: true, removeUnusedCSS: { safelist: ['is-Open', /^js-/] } };
+        assert.strictEqual(await minify(doctypeQuirks + css, optionsSafelist), doctypeQuirks + css);
+        assert.strictEqual(await minify('<!doctype html>' + css, optionsSafelist), '<!doctype html><style></style><p>a</p>');
+      });
+
+      test('Does not leak results between modes through the CSS cache', async () => {
+        for (let i = 0; i < 2; i++) {
+          assert.strictEqual(await minify('<!doctype html>' + sheet + body, options), '<!doctype html>' + sheetEmpty + body);
+          assert.strictEqual(await minify(doctypeQuirks + sheet + body, options), doctypeQuirks + sheet + body);
+        }
+      });
+    });
+
+    test('Honors safelisted elements regardless of case', async () => {
+      // Type selectors match HTML elements case-insensitively in any mode
+      const input = style('Dialog{color:red}') + '<p></p>';
+      assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: { safelist: ['dialog'] } })), 'Dialog{color:red}');
+    });
+
     test('Leaves a document without a style sheet exactly as `minifyCSS` alone would', async () => {
       const input = '<p class="a" data-x="b"></p><script>el.classList.add("c")</script>';
       const baseline = await minify(input, { minifyCSS: true });

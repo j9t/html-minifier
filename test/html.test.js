@@ -5866,6 +5866,15 @@ describe('HTML', () => {
 
     // `useShortDoctype` makes the output no-quirks, so the input is read as no-quirks, too
     const doctypeQuirks = '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2//EN">';
+    // So is `srcdoc`, where no doctype sets quirks mode: `table` closes the `p`,
+    // and the `</p>` is stray, which browsers read as an empty paragraph
+    assert.strictEqual(
+      await minify(`<iframe srcdoc='${doctypeQuirks}<p>a</p><table><tr><td>b</table><p>c<table><tr><td>d</table></p>'></iframe>`, { removeOptionalTags: true }),
+      `<iframe srcdoc='${doctypeQuirks}<p>a<table><tr><td>b</table><p>c<table><tr><td>d</table></p>'></iframe>`
+    );
+    for (const partial of ['x</p>', 'x</p><div>y</div>']) {
+      assert.strictEqual(await minify(partial, { partialMarkup: true, removeOptionalTags: true }), partial);
+    }
     assert.strictEqual(await minify(doctypeQuirks + tableInP, { removeOptionalTags: true, useShortDoctype: true }), '<!doctype html><div><p>a<table><tr><td>b</table></p></div>');
     assert.strictEqual(await minify(doctypeQuirks + body, { useShortDoctype: true }), '<!doctype html><p><span>a<table><tr><td>x</td></tr></table>bc</p>');
 

@@ -85,6 +85,15 @@ function unescapeIdentifier(identifier) {
 }
 
 /**
+ * Lowercase ASCII letters only, as browsers do to compare case-insensitively
+ * @param {string} text
+ * @returns {string}
+ */
+function lowercaseASCII(text) {
+  return text.replace(/[A-Z]+/g, letters => letters.toLowerCase());
+}
+
+/**
  * Add what `identifierPattern` matches in `text`
  * @param {string} text
  * @param {Set<string>} used
@@ -309,9 +318,10 @@ function collectUsedSymbols(html, includeScripts, decode, elements) {
  * @param {string} css - Style sheet contents
  * @param {Set<string>} used - Symbols the document references
  * @param {Array<string | RegExp>} safelist - Symbols to keep regardless
+ * @param {boolean} [ignoresCase] - Whether selectors match regardless of ASCII case, for which `used` has to be in lowercase
  * @returns {string[]} Symbols safe to remove
  */
-function findUnusedSymbols(css, used, safelist) {
+function findUnusedSymbols(css, used, safelist, ignoresCase) {
   const reserved = new Set();
   reservedAtRulePattern.lastIndex = 0;
   let match;
@@ -330,7 +340,7 @@ function findUnusedSymbols(css, used, safelist) {
       continue;
     }
     seen.add(symbol);
-    if (used.has(symbol) || reserved.has(symbol) || isSafelisted(symbol, safelist)) {
+    if (used.has(ignoresCase ? lowercaseASCII(symbol) : symbol) || reserved.has(symbol) || isSafelisted(symbol, safelist, ignoresCase)) {
       continue;
     }
     unused.push(symbol);
@@ -342,12 +352,16 @@ function findUnusedSymbols(css, used, safelist) {
 /**
  * @param {string} symbol
  * @param {Array<string | RegExp>} safelist
+ * @param {boolean} [ignoresCase] - Whether the symbol matches regardless of ASCII case
  * @returns {boolean}
  */
-function isSafelisted(symbol, safelist) {
+function isSafelisted(symbol, safelist, ignoresCase) {
   return safelist.some(entry => {
     if (!(entry instanceof RegExp)) {
-      return entry === symbol;
+      return entry === symbol || (ignoresCase === true && lowercaseASCII(entry) === lowercaseASCII(symbol));
+    }
+    if (ignoresCase && !entry.ignoreCase && new RegExp(entry.source, entry.flags + 'i').test(symbol)) {
+      return true;
     }
     // `test()` advances `lastIndex` on global and sticky patterns, which would
     // make a safelist entry match only every other symbol
@@ -388,9 +402,10 @@ function collectUsedElements(html, skipped, elements) {
  * @param {string} html - Raw document markup
  * @param {boolean} includeScripts - Also treat identifiers inside inline `script` elements as used
  * @param {((text: string) => string)} [decode] - Resolves character references in attribute values and foreign script contents
- * @returns {{usedSymbols: Set<string>, usedElements: Set<string>, usedElementsKey: string}}
+ * @param {boolean} [ignoresCase] - Whether classes and IDs match selectors regardless of ASCII case, as in quirks mode
+ * @returns {{usedSymbols: Set<string>, ignoresCase: boolean, usedElements: Set<string>, usedElementsKey: string}}
  */
-function collectUsage(html, includeScripts, decode) {
+function collectUsage(html, includeScripts, decode, ignoresCase = false) {
   // A script may create the elements a rule is for, so its identifiers count as names, too
   const usedElements = new Set();
   const usedSymbols = collectUsedSymbols(html, includeScripts, decode, usedElements);
@@ -404,7 +419,8 @@ function collectUsage(html, includeScripts, decode) {
     usedElements.add('colgroup');
   }
   return {
-    usedSymbols,
+    usedSymbols: ignoresCase ? new Set([...usedSymbols].map(lowercaseASCII)) : usedSymbols,
+    ignoresCase,
     usedElements,
     // The CSS cache outlives a document, so its keys tell element sets apart. The set
     // is in document order, so the same elements in another order only miss the cache.
@@ -432,7 +448,7 @@ function createSelectorPruner(unusedSymbols, usedElements, safelist) {
   const isUnusedElement = (/** @type {string} */ name) => {
     let result = unusedElements.get(name);
     if (result === undefined) {
-      result = !usedElements.has(name.toLowerCase()) && !isSafelisted(name, safelist);
+      result = !usedElements.has(name.toLowerCase()) && !isSafelisted(name, safelist, true);
       unusedElements.set(name, result);
     }
     return result;

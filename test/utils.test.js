@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { decodeHTML } from 'entities';
-import { LRU, decodeForeignText, describeDependencyFailure, describeQuantifierRisk, embedSource, escapeXML, isQuirksDoctype, stableStringify } from '../src/lib/utils.js';
+import { LRU, decodeForeignText, describeDependencyFailure, describeQuantifierRisk, embedSource, escapeXML, findDocumentMode, isQuirksDoctype, stableStringify } from '../src/lib/utils.js';
 import { createUrlMinifier } from '../src/lib/urls.js';
 import { assertLinearGrowth } from './timing.js';
 
@@ -497,6 +497,31 @@ describe('Utils', () => {
       ]) {
         assert.strictEqual(isQuirksDoctype(doctype), true, doctype);
       }
+    });
+  });
+
+  describe('`findDocumentMode`', () => {
+    test('Reads the first doctype after nothing but comments and whitespace', () => {
+      for (const [html, mode] of [
+        ['<!doctype html><p>', 'no-quirks'],
+        ['\uFEFF\n<!DOCTYPE html>', 'no-quirks'],
+        ['<!--><!---><!-- a --!> <!-- > --><!doctype html>', 'no-quirks'],
+        ['<!doctype foo><!doctype html>', 'quirks'],
+        ['<!-- <!doctype html> --><p>', ''],
+        ['<!-- <!doctype html>', ''],
+        ['a<!doctype html>', ''],
+        ['<p><!doctype html>', ''],
+        ['<?php x ?><!doctype html>', ''],
+        ['<!-- htmlmin:ignore --><!-- htmlmin:ignore --><!doctype html>', ''],
+        ['', '']
+      ]) {
+        assert.strictEqual(findDocumentMode(html), mode, html);
+      }
+    });
+
+    test('Reads a doctype that gets replaced as no-quirks mode', () => {
+      assert.strictEqual(findDocumentMode('<!doctype foo>', true), 'no-quirks');
+      assert.strictEqual(findDocumentMode('<p>', true), '');
     });
   });
 

@@ -1,25 +1,48 @@
 import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import {describe, test} from 'node:test';
 import { minify, getCacheStats } from '../src/htmlminifier.js';
+import { svgoPluginsInline } from '../src/lib/constants.js';
 import { assertLinearGrowth } from './timing.js';
 
 // Makes SVGO fail whatever it reads
 const failingSVGOPlugin = { name: 'fail', fn: () => { throw new Error('SVGO plugin failure'); } };
 
 describe('SVG and MathML', () => {
-  test('Optimizes path data and converts shapes to paths with SVGO', async () => {
+  test('Keeps what CSS outside of inline SVG may rely on', async () => {
+    for (const svg of [
+      // Round line caps make this a dot
+      '<path d="M1 1h0"/>',
+      // With a stroke, `z` joins the ends
+      '<path d="M0 0h9v9L0 0"/>',
+      // Scaling the path data wouldn’t scale the stroke
+      '<path d="M0 0h9v9" transform="scale(2)"/>',
+      '<path stroke-linecap="round" stroke-width="3" d="M0 0h9v9"/>',
+      // Values that are defaults or repeat the parent’s override what CSS sets on the parent
+      '<path fill="#000" d="M0 0h9v9"/>',
+      '<g fill="red"><path fill="red" d="M0 0h9v9"/><path d="M1 1h9"/></g>',
+      '<g class="a"><path fill="red" d="M0 0h9v9"/><path fill="red" stroke="red" d="M1 1h9"/></g>',
+      // `.a path`
+      '<g class="a"><path d="M0 0h9v9"/></g>',
+      // `path:nth-child(2)`, or a gradient for each path
+      '<path d="M0 0h1v1z"/><path d="M5 5h1v1z"/>',
+      // `rect`, `line`, and `ellipse`
+      '<rect width="9" height="9"/><line x2="9" y2="9"/><ellipse cx="9" cy="9" rx="3" ry="3"/>',
+      // A `transform` in CSS replaces that of the group
+      '<g transform="translate(0 4)"><path d="M0 0h9v9"/></g>'
+    ]) {
+      const input = `<svg>${svg}</svg>`;
+      assert.strictEqual(await minify(input, { minifySVG: true }), input);
+    }
+  });
+
+  test('Optimizes path data with SVGO', async () => {
     // Path data optimization (relative commands, space removal)
     const result = await minify('<svg><path d="M 10.500 20.300 L 30.400 40.500"/></svg>', { minifySVG: true, collapseWhitespace: true });
     assert.ok(result.startsWith('<svg>'), 'Should start with <svg>');
     assert.ok(result.endsWith('</svg>') || result.endsWith('/>'), 'Should end with closing tag');
     assert.ok(result.length < '<svg><path d="M 10.500 20.300 L 30.400 40.500"/></svg>'.length, 'Should be shorter than input');
-
-    // Rect-to-path conversion (SVGO default)
-    assert.strictEqual(
-      await minify('<svg><rect width="100" height="100" fill="red"/></svg>', { minifySVG: true, collapseWhitespace: true }),
-      '<svg><path fill="red" d="M0 0h100v100H0z"/></svg>'
-    );
   });
 
   test('Drops trailing zeros from numbers', async () => {
@@ -32,21 +55,12 @@ describe('SVG and MathML', () => {
   test('Shortens colors', async () => {
     // RGB to hex
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10" fill="rgb(255,255,255)"/></svg>', { minifySVG: true, collapseWhitespace: true }),
-      '<svg><path fill="#fff" d="M0 0h10v10H0z"/></svg>'
+      await minify('<svg><rect width="10.0" height="10" fill="rgb(255,255,255)"/></svg>', { minifySVG: true, collapseWhitespace: true }),
+      '<svg><rect width="10" height="10" fill="#fff"/></svg>'
     );
 
-    // Black fill is default—removed by SVGO
     const result = await minify('<svg><rect width="10" height="10" fill="#000000"/></svg>', { minifySVG: true, collapseWhitespace: true });
-    assert.ok(!result.includes('#000000'), 'Long hex should be shortened or removed');
-  });
-
-  test('Removes default attributes', async () => {
-    // SVGO removes default attributes
-    assert.strictEqual(
-      await minify('<svg><rect width="10" height="10" fill-opacity="1"/></svg>', { minifySVG: true, collapseWhitespace: true }),
-      '<svg><path d="M0 0h10v10H0z"/></svg>'
-    );
+    assert.ok(!result.includes('#000000'), 'Long hex should be shortened');
   });
 
   test('Removes namespace declarations HTML reads anyway', async () => {
@@ -71,7 +85,7 @@ describe('SVG and MathML', () => {
 
   test('Declares the XLink namespace for SVGO, which HTML needs not', async () => {
     const options = { minifySVG: true, continueOnMinifyError: false };
-    assert.strictEqual(await minify('<svg><use xlink:href="#a" x="0"></use></svg>', options), '<svg><use xlink:href="#a"/></svg>');
+    assert.strictEqual(await minify('<svg><use xlink:href="#a" x="1.0"></use></svg>', options), '<svg><use xlink:href="#a" x="1"/></svg>');
     assert.strictEqual(await minify('<svg viewBox="0 0 1 1"><use xlink:href="#a"/></svg><svg><use xlink:href="#b"/></svg>', options), '<svg viewBox="0 0 1 1"><use xlink:href="#a"/></svg><svg><use xlink:href="#b"/></svg>');
     // A declaration written stays
     assert.strictEqual(await minify('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#a"/></svg>', options), '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#a"/></svg>');
@@ -86,7 +100,7 @@ describe('SVG and MathML', () => {
     assert.strictEqual(await minify('<svg aria-label="xmlns:xlink"><use xlink:href="#a"/></svg>', options), '<svg aria-label="xmlns:xlink"><use xlink:href="#a"/></svg>');
     // Every pass of `multipass` reads XML again, so the declarations go after the last
     const multipass = { ...options, minifySVG: { multipass: true } };
-    assert.strictEqual(await minify('<svg><use xlink:href="#a" x="0"/></svg>', multipass), '<svg><use xlink:href="#a"/></svg>');
+    assert.strictEqual(await minify('<svg><use xlink:href="#a" x="1.0"/></svg>', multipass), '<svg><use xlink:href="#a" x="1"/></svg>');
     assert.strictEqual(await minify('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#a"/></svg>', { ...multipass, removeRedundantAttributes: true }), '<svg><use xlink:href="#a"/></svg>');
     // Comments SVGO keeps stay as written
     assert.strictEqual(await minify('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><!--! xmlns:xlink="http://www.w3.org/1999/xlink" --><use xlink:href="#a"/></svg>', { ...options, removeRedundantAttributes: true }), '<svg><!--! xmlns:xlink="http://www.w3.org/1999/xlink"--><use xlink:href="#a"/></svg>');
@@ -270,21 +284,21 @@ describe('SVG and MathML', () => {
     // A void element that closes nothing leaves the block invalid XML, which SVGO rejects—
     // and one rejected block costs the whole graphic its optimization
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><br>x</foreignObject></svg>', { minifySVG: true, log }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><br/>x</foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><br>x</foreignObject></svg>', { minifySVG: true, log }),
+      '<svg><rect width="10" height="10"/><foreignObject><br/>x</foreignObject></svg>'
     );
     assert.deepStrictEqual(parseErrors(), [], 'SVGO should never see markup it cannot parse');
 
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><img src="a"></foreignObject></svg>', { minifySVG: true, log }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><img src="a"/></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><img src="a"></foreignObject></svg>', { minifySVG: true, log }),
+      '<svg><rect width="10" height="10"/><foreignObject><img src="a"/></foreignObject></svg>'
     );
     assert.deepStrictEqual(parseErrors(), []);
 
     // What the block is holds through nested MathML, whose own HTML SVGO reads all the same
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><math><annotation-xml encoding="text/html"><br>x</annotation-xml></math></foreignObject></svg>', { minifySVG: true, log }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><math><annotation-xml encoding="text/html"><br/>x</annotation-xml></math></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><math><annotation-xml encoding="text/html"><br>x</annotation-xml></math></foreignObject></svg>', { minifySVG: true, log }),
+      '<svg><rect width="10" height="10"/><foreignObject><math><annotation-xml encoding="text/html"><br/>x</annotation-xml></math></foreignObject></svg>'
     );
     assert.deepStrictEqual(parseErrors(), []);
 
@@ -352,9 +366,9 @@ describe('SVG and MathML', () => {
   test('Options that write markup no XML parser accepts stop at an SVG SVGO reads', async () => {
     // A valueless attribute is invalid XML, and costs the graphic its optimization
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><input type="checkbox" checked="checked"></foreignObject></svg>',
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><input type="checkbox" checked="checked"></foreignObject></svg>',
         { minifySVG: true, collapseBooleanAttributes: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><input checked="checked" type="checkbox"/></foreignObject></svg>'
+      '<svg><rect width="10" height="10"/><foreignObject><input checked="checked" type="checkbox"/></foreignObject></svg>'
     );
 
     // Without `minifySVG` nothing reads the block as XML, and the option applies as always
@@ -367,14 +381,14 @@ describe('SVG and MathML', () => {
     // The same goes for empty values, which SVGO keeps (`alt=""` marks an image as decorative),
     // and which are collapsed once SVGO is done
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><img src="a.png" alt=""></foreignObject></svg>',
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><img src="a.png" alt=""></foreignObject></svg>',
         { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><img alt="" src="a.png"/></foreignObject></svg>'
+      '<svg><rect width="10" height="10"/><foreignObject><img alt="" src="a.png"/></foreignObject></svg>'
     );
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><img src="a.png" alt=""></foreignObject></svg>',
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><img src="a.png" alt=""></foreignObject></svg>',
         { minifySVG: true, collapseEmptyAttributes: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><img alt src="a.png"/></foreignObject></svg>'
+      '<svg><rect width="10" height="10"/><foreignObject><img alt src="a.png"/></foreignObject></svg>'
     );
     // SVGO escapes the quotes in text, so text that looks like an empty attribute stays
     assert.strictEqual(
@@ -389,12 +403,12 @@ describe('SVG and MathML', () => {
 
     // A valueless attribute from the source (as in Vue’s scoped-style markers) gets an empty value
     assert.strictEqual(
-      await minify('<svg data-v-14fe2051 viewBox="0 0 10 10"><rect data-v-14fe2051 width="10" height="10"/></svg>', { minifySVG: true }),
-      '<svg data-v-14fe2051="" viewBox="0 0 10 10"><path d="M0 0h10v10H0z" data-v-14fe2051=""/></svg>'
+      await minify('<svg data-v-14fe2051 viewBox="0 0 10 10"><rect data-v-14fe2051 width="10.0" height="10"/></svg>', { minifySVG: true }),
+      '<svg data-v-14fe2051="" viewBox="0 0 10 10"><rect width="10" height="10" data-v-14fe2051=""/></svg>'
     );
     assert.strictEqual(
-      await minify('<svg data-v-14fe2051 viewBox="0 0 10 10"><rect data-v-14fe2051 width="10" height="10"/></svg>', { minifySVG: true, collapseEmptyAttributes: true }),
-      '<svg data-v-14fe2051 viewBox="0 0 10 10"><path d="M0 0h10v10H0z" data-v-14fe2051/></svg>'
+      await minify('<svg data-v-14fe2051 viewBox="0 0 10 10"><rect data-v-14fe2051 width="10.0" height="10"/></svg>', { minifySVG: true, collapseEmptyAttributes: true }),
+      '<svg data-v-14fe2051 viewBox="0 0 10 10"><rect width="10" height="10" data-v-14fe2051/></svg>'
     );
     assert.strictEqual(
       await minify('<svg data-v-14fe2051><rect width="10" height="10"/></svg>'),
@@ -410,43 +424,43 @@ describe('SVG and MathML', () => {
 
     // An end tag HTML lets the source leave out is written back wherever SVGO reads it
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><p>a<p>b</foreignObject></svg>', { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><p>a</p><p>b</p></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><p>a<p>b</foreignObject></svg>', { minifySVG: true }),
+      '<svg><rect width="10" height="10"/><foreignObject><p>a</p><p>b</p></foreignObject></svg>'
     );
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><ul><li>a<li>b</ul></foreignObject></svg>', { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><ul><li>a</li><li>b</li></ul></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><ul><li>a<li>b</ul></foreignObject></svg>', { minifySVG: true }),
+      '<svg><rect width="10" height="10"/><foreignObject><ul><li>a</li><li>b</li></ul></foreignObject></svg>'
     );
 
     // Outside the block the option stands as it is, and writes no tag the source left out
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/></svg><div><p>a<p>b</div>', { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/></svg><div><p>a<p>b</div>'
+      await minify('<svg><rect width="10.0" height="10"/></svg><div><p>a<p>b</div>', { minifySVG: true }),
+      '<svg><rect width="10" height="10"/></svg><div><p>a<p>b</div>'
     );
 
     // A unary element written without a slash anywhere in the block, not only in `foreignObject`
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><math><mspace/></math></foreignObject></svg>', { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><math><mspace/></math></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><math><mspace/></math></foreignObject></svg>', { minifySVG: true }),
+      '<svg><rect width="10" height="10"/><foreignObject><math><mspace/></math></foreignObject></svg>'
     );
   });
 
   test('Keeps whitespace in HTML within SVG that SVGO reads', async () => {
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><p>a <b>b</b> c</p></foreignObject></svg>', { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><p>a <b>b</b> c</p></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><p>a <b>b</b> c</p></foreignObject></svg>', { minifySVG: true }),
+      '<svg><rect width="10" height="10"/><foreignObject><p>a <b>b</b> c</p></foreignObject></svg>'
     );
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><p>a <b>b</b> c</p></foreignObject></svg>', { minifySVG: true, collapseWhitespace: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><p>a <b>b</b> c</p></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><p>a <b>b</b> c</p></foreignObject></svg>', { minifySVG: true, collapseWhitespace: true }),
+      '<svg><rect width="10" height="10"/><foreignObject><p>a <b>b</b> c</p></foreignObject></svg>'
     );
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><p><b>a</b> <i>b</i> &amp; c</p></foreignObject></svg>', { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><p><b>a</b> <i>b</i> &amp; c</p></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><p><b>a</b> <i>b</i> &amp; c</p></foreignObject></svg>', { minifySVG: true }),
+      '<svg><rect width="10" height="10"/><foreignObject><p><b>a</b> <i>b</i> &amp; c</p></foreignObject></svg>'
     );
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><p>a <b>b</b></p></foreignObject></svg>', { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><p>a <b>b</b></p></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><p>a <b>b</b></p></foreignObject></svg>', { minifySVG: true }),
+      '<svg><rect width="10" height="10"/><foreignObject><p>a <b>b</b></p></foreignObject></svg>'
     );
     // SVG text elements keep their whitespace anyway
     assert.strictEqual(
@@ -458,14 +472,14 @@ describe('SVG and MathML', () => {
   test('Keeps the quotes of attribute values wherever SVGO reads them', async () => {
     // An unquoted value is valid HTML the source may well be written in, and invalid XML
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><p class=a>x</p></foreignObject></svg>', { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><p class="a">x</p></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><p class=a>x</p></foreignObject></svg>', { minifySVG: true }),
+      '<svg><rect width="10" height="10"/><foreignObject><p class="a">x</p></foreignObject></svg>'
     );
 
     // Nested MathML does not lead out of the block SVGO reads
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject><math><annotation-xml encoding="text/html"><p class=a>x</p></annotation-xml></math></foreignObject></svg>', { minifySVG: true }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject><math><annotation-xml encoding="text/html"><p class="a">x</p></annotation-xml></math></foreignObject></svg>'
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><math><annotation-xml encoding="text/html"><p class=a>x</p></annotation-xml></math></foreignObject></svg>', { minifySVG: true }),
+      '<svg><rect width="10" height="10"/><foreignObject><math><annotation-xml encoding="text/html"><p class="a">x</p></annotation-xml></math></foreignObject></svg>'
     );
 
     // Outside an SVG, and inside one no SVGO reads, the source’s own style stands
@@ -546,14 +560,19 @@ describe('SVG and MathML', () => {
   });
 
   test('Applies custom SVGO options', async () => {
-    // Disable shape-to-path conversion via plugin override
-    assert.strictEqual(
-      await minify('<svg><rect width="100" height="100" fill="red"/></svg>', {
-        minifySVG: { plugins: [{ name: 'preset-default', params: { overrides: { convertShapeToPath: false } } }] },
-        collapseWhitespace: true
-      }),
-      '<svg><rect width="100" height="100" fill="red"/></svg>'
-    );
+    // Plugins given replace the ones for inline SVG, so shapes become paths unless kept
+    for (const [overrides, expected] of [
+      [{}, '<svg><path fill="red" d="M0 0h100v100H0z"/></svg>'],
+      [{ convertShapeToPath: false }, '<svg><rect width="100" height="100" fill="red"/></svg>']
+    ]) {
+      assert.strictEqual(
+        await minify('<svg><rect width="100" height="100" fill="red"/></svg>', {
+          minifySVG: { plugins: [{ name: 'preset-default', params: { overrides } }] },
+          collapseWhitespace: true
+        }),
+        expected
+      );
+    }
 
     // Disable color conversion—preserve original color format
     assert.strictEqual(
@@ -587,8 +606,8 @@ describe('SVG and MathML', () => {
 
   test('Escapes a bare `&` in text so that SVGO optimizes the SVG', async () => {
     const options = { minifySVG: true, collapseWhitespace: true };
-    const rect = '<rect width="10" height="10"/>';
-    const path = '<path d="M0 0h10v10H0z"/>';
+    const rect = '<rect width="10.0" height="10"/>';
+    const optimized = '<rect width="10" height="10"/>';
     for (const [text, expected] of [
       ['A & B', 'A &amp; B'],
       ['A && B', 'A &amp;&amp; B'],
@@ -598,14 +617,14 @@ describe('SVG and MathML', () => {
       // Not a character reference, as HTML knows no such name
       ['A &foo; B', 'A &amp;foo; B']
     ]) {
-      assert.strictEqual(await minify(`<svg><text>${text}</text>${rect}</svg>`, options), `<svg><text>${expected}</text>${path}</svg>`, text);
+      assert.strictEqual(await minify(`<svg><text>${text}</text>${rect}</svg>`, options), `<svg><text>${expected}</text>${optimized}</svg>`, text);
     }
   });
 
   test('Reads character references in SVG text as HTML does', async () => {
     const options = { minifySVG: true, collapseWhitespace: true };
-    const rect = '<rect width="10" height="10"/>';
-    const path = '<path d="M0 0h10v10H0z"/>';
+    const rect = '<rect width="10.0" height="10"/>';
+    const optimized = '<rect width="10" height="10"/>';
     for (const [text, expected] of [
       // Legacy references need no semicolon in text
       ['&copy 2026', '© 2026'],
@@ -619,14 +638,14 @@ describe('SVG and MathML', () => {
       // XML’s own references stay as they are
       ['&amp; &lt; &gt;', '&amp; &lt; &gt;']
     ]) {
-      assert.strictEqual(await minify(`<svg><text>${text}</text>${rect}</svg>`, options), `<svg><text>${expected}</text>${path}</svg>`, text);
+      assert.strictEqual(await minify(`<svg><text>${text}</text>${rect}</svg>`, options), `<svg><text>${expected}</text>${optimized}</svg>`, text);
     }
   });
 
   test('Reads character references in SVG attribute values as HTML does', async () => {
     const options = { minifySVG: true, collapseWhitespace: true };
-    const rect = '<rect width="10" height="10"/>';
-    const path = '<path d="M0 0h10v10H0z"/>';
+    const rect = '<rect width="10.0" height="10"/>';
+    const optimized = '<rect width="10" height="10"/>';
     for (const [value, expected] of [
       ['?a=1&b=2', '?a=1&amp;b=2'],
       ['?a=1&&b', '?a=1&amp;&amp;b'],
@@ -637,65 +656,65 @@ describe('SVG and MathML', () => {
       ['&#128;', '€'],
       ['a<b', 'a&lt;b']
     ]) {
-      assert.strictEqual(await minify(`<svg><text data-x="${value}">c</text>${rect}</svg>`, options), `<svg><text data-x="${expected}">c</text>${path}</svg>`, value);
+      assert.strictEqual(await minify(`<svg><text data-x="${value}">c</text>${rect}</svg>`, options), `<svg><text data-x="${expected}">c</text>${optimized}</svg>`, value);
     }
   });
 
   test('Escapes a bare `&` in SVG `script` and `style` elements so that SVGO optimizes the SVG', async () => {
     const options = { minifySVG: true, collapseWhitespace: true };
     assert.strictEqual(
-      await minify('<svg><script>if (a && b) c()</script><rect width="10" height="10"/></svg>', options),
-      '<svg><script>if (a &amp;&amp; b) c()</script><path d="M0 0h10v10H0z"/></svg>'
+      await minify('<svg><script>if (a && b) c()</script><rect width="10.0" height="10"/></svg>', options),
+      '<svg><script>if (a &amp;&amp; b) c()</script><rect width="10" height="10"/></svg>'
     );
     // Within the SVG, HTML reads references here, too
     assert.strictEqual(
-      await minify('<svg><script>if (a &amp;&amp; b) c()</script><rect width="10" height="10"/></svg>', options),
-      '<svg><script>if (a &amp;&amp; b) c()</script><path d="M0 0h10v10H0z"/></svg>'
+      await minify('<svg><script>if (a &amp;&amp; b) c()</script><rect width="10.0" height="10"/></svg>', options),
+      '<svg><script>if (a &amp;&amp; b) c()</script><rect width="10" height="10"/></svg>'
     );
   });
 
   test('Minifies SVG `script` and `style` content as HTML reads it', async () => {
     // SVGO writes quotes in text as references
     assert.strictEqual(
-      await minify('<svg><script>const x = &quot;a&quot;; if (a &amp;&amp; b) c(x)</script><rect width="10" height="10"/></svg>', { minifySVG: true, minifyJS: true }),
-      '<svg><script>const x=&quot;a&quot;;a&amp;&amp;b&amp;&amp;c(x)</script><path d="M0 0h10v10H0z"/></svg>'
+      await minify('<svg><script>const x = &quot;a&quot;; if (a &amp;&amp; b) c(x)</script><rect width="10.0" height="10"/></svg>', { minifySVG: true, minifyJS: true }),
+      '<svg><script>const x=&quot;a&quot;;a&amp;&amp;b&amp;&amp;c(x)</script><rect width="10" height="10"/></svg>'
     );
 
     assert.strictEqual(
-      await minify('<svg><style>.a::after { content: &quot;x&quot; }</style><rect class="a" width="10" height="10"/></svg>', { minifySVG: true, minifyCSS: true }),
-      '<svg><style>.a:after{content:&quot;x&quot;}</style><path d="M0 0h10v10H0z" class="a"/></svg>'
+      await minify('<svg><style>.a::after { content: &quot;x&quot; }</style><rect class="a" width="10.0" height="10"/></svg>', { minifySVG: true, minifyCSS: true }),
+      '<svg><style>.a:after{content:&quot;x&quot;}</style><rect width="10" height="10" class="a"/></svg>'
     );
   });
 
   test('Reads CDATA sections in SVG `script` and `style` elements as HTML does', async () => {
-    const rect = '<rect width="10" height="10"/>';
-    const path = '<path d="M0 0h10v10H0z"/>';
+    const rect = '<rect width="10.0" height="10"/>';
+    const optimized = '<rect width="10" height="10"/>';
     const script = '<script><![CDATA[if (a < b && c) d("&amp;")]]></script>';
     // References stay as written within CDATA; SVGO writes quotes in text as references
     assert.strictEqual(
       await minify(`<svg>${script}${rect}</svg>`, { minifySVG: true }),
-      `<svg><script>if (a &lt; b &amp;&amp; c) d(&quot;&amp;amp;&quot;)</script>${path}</svg>`
+      `<svg><script>if (a &lt; b &amp;&amp; c) d(&quot;&amp;amp;&quot;)</script>${optimized}</svg>`
     );
     assert.strictEqual(
       await minify(`<svg>${script}${rect}</svg>`, { minifySVG: true, minifyJS: true }),
-      `<svg><script>a&lt;b&amp;&amp;c&amp;&amp;d(&quot;&amp;amp;&quot;)</script>${path}</svg>`
+      `<svg><script>a&lt;b&amp;&amp;c&amp;&amp;d(&quot;&amp;amp;&quot;)</script>${optimized}</svg>`
     );
     // What surrounds a CDATA section reads references
     assert.strictEqual(
       await minify(`<svg><script>x(&quot;a&quot;);<![CDATA[y("&amp;")]]></script>${rect}</svg>`, { minifySVG: true, minifyJS: true }),
-      `<svg><script>x(&quot;a&quot;),y(&quot;&amp;amp;&quot;)</script>${path}</svg>`
+      `<svg><script>x(&quot;a&quot;),y(&quot;&amp;amp;&quot;)</script>${optimized}</svg>`
     );
     assert.strictEqual(
       await minify(`<svg><script>// <![CDATA[\nif (a < b) c()\n// ]]></script>${rect}</svg>`, { minifySVG: true, minifyJS: true }),
-      `<svg><script>a&lt;b&amp;&amp;c()</script>${path}</svg>`
+      `<svg><script>a&lt;b&amp;&amp;c()</script>${optimized}</svg>`
     );
 
     // SVGO writes minified CSS in a CDATA section again
     const style = '<style><![CDATA[.a > .b { font-family: "&amp;" }]]></style>';
     for (const options of [{ minifySVG: true }, { minifySVG: true, minifyCSS: true }]) {
       assert.strictEqual(
-        await minify(`<svg>${style}<rect class="b" width="10" height="10"/></svg>`, options),
-        '<svg><style><![CDATA[.a>.b{font-family:"&amp;"}]]></style><path d="M0 0h10v10H0z" class="b"/></svg>',
+        await minify(`<svg>${style}<rect class="b" width="10.0" height="10"/></svg>`, options),
+        '<svg><style><![CDATA[.a>.b{font-family:"&amp;"}]]></style><rect width="10" height="10" class="b"/></svg>',
         JSON.stringify(options)
       );
     }
@@ -867,8 +886,8 @@ describe('SVG and MathML', () => {
     );
     // The foreign elements end there, by end tags written so that SVGO can read the SVG
     assert.strictEqual(
-      await minify('<svg><g><rect width="10" height="10"/><p>x</svg>', { minifySVG: true, continueOnMinifyError: false }),
-      '<svg><path d="M0 0h10v10H0z"/></svg><p>x'
+      await minify('<svg><g><rect width="10.0" height="10"/><p>x</svg>', { minifySVG: true, continueOnMinifyError: false }),
+      '<svg><g><rect width="10" height="10"/></g></svg><p>x'
     );
     assert.strictEqual(
       await minify('<svg><font color="red"><p>x</p></font></svg>'),
@@ -889,22 +908,22 @@ describe('SVG and MathML', () => {
   });
 
   test('Minifies SVG `style` attributes as HTML reads them', async () => {
-    const result = await minify('<svg><text style="font-family: &quot;Fira Sans&#34;">c</text><rect width="10" height="10"/></svg>', { minifySVG: true, minifyCSS: true, continueOnMinifyError: false });
+    const result = await minify('<svg><text style="font-family: &quot;Fira Sans&#34;">c</text><rect width="10.0" height="10"/></svg>', { minifySVG: true, minifyCSS: true, continueOnMinifyError: false });
     assert.ok(result.includes('Fira Sans'), result);
-    assert.ok(result.includes('<path d="M0 0h10v10H0z"/>'), result);
+    assert.ok(result.includes('<rect width="10" height="10"/>'), result);
   });
 
   test('Decodes SVG event handler attributes once', async () => {
     // The script reads the string `&amp;`
-    const result = await minify('<svg><rect onclick="x(\'&amp;amp;\')" width="10" height="10"/></svg>', { minifySVG: true, minifyJS: true });
+    const result = await minify('<svg><rect onclick="x(\'&amp;amp;\')" width="10.0" height="10"/></svg>', { minifySVG: true, minifyJS: true });
     assert.ok(result.includes('&amp;amp;'), result);
-    assert.ok(result.includes('d="M0 0h10v10H0z"'), result);
+    assert.ok(result.includes('width="10"'), result);
   });
 
   test('Keeps whitespace around an encoded `&nbsp;` in SVG text', async () => {
     assert.strictEqual(
-      await minify('<svg><text>a &amp;nbsp; b</text><rect width="10" height="10"/></svg>', { minifySVG: true, collapseWhitespace: true }),
-      '<svg><text>a &amp;nbsp; b</text><path d="M0 0h10v10H0z"/></svg>'
+      await minify('<svg><text>a &amp;nbsp; b</text><rect width="10.0" height="10"/></svg>', { minifySVG: true, collapseWhitespace: true }),
+      '<svg><text>a &amp;nbsp; b</text><rect width="10" height="10"/></svg>'
     );
   });
 
@@ -916,8 +935,8 @@ describe('SVG and MathML', () => {
       '<xmp>a & b &amp; c</xmp>'
     ]) {
       assert.strictEqual(
-        await minify(`<svg><foreignObject width="100" height="100">${content}</foreignObject><rect width="10" height="10"/></svg>`, options),
-        `<svg><foreignObject width="100" height="100">${content}</foreignObject><path d="M0 0h10v10H0z"/></svg>`,
+        await minify(`<svg><foreignObject width="100" height="100">${content}</foreignObject><rect width="10.0" height="10"/></svg>`, options),
+        `<svg><foreignObject width="100" height="100">${content}</foreignObject><rect width="10" height="10"/></svg>`,
         content
       );
     }
@@ -931,13 +950,13 @@ describe('SVG and MathML', () => {
   test('Escapes a bare `&` in `foreignObject` text so that SVGO optimizes the SVG', async () => {
     const options = { minifySVG: true, collapseWhitespace: true };
     assert.strictEqual(
-      await minify('<svg><foreignObject width="100" height="100"><p>A & B</p></foreignObject><rect width="10" height="10"/></svg>', options),
-      '<svg><foreignObject width="100" height="100"><p>A &amp; B</p></foreignObject><path d="M0 0h10v10H0z"/></svg>'
+      await minify('<svg><foreignObject width="100" height="100"><p>A & B</p></foreignObject><rect width="10.0" height="10"/></svg>', options),
+      '<svg><foreignObject width="100" height="100"><p>A &amp; B</p></foreignObject><rect width="10" height="10"/></svg>'
     );
     // HTML reads references in escapable raw text
     assert.strictEqual(
-      await minify('<svg><foreignObject width="100" height="100"><textarea>A & B &amp; C</textarea></foreignObject><rect width="10" height="10"/></svg>', options),
-      '<svg><foreignObject width="100" height="100"><textarea>A &amp; B &amp; C</textarea></foreignObject><path d="M0 0h10v10H0z"/></svg>'
+      await minify('<svg><foreignObject width="100" height="100"><textarea>A & B &amp; C</textarea></foreignObject><rect width="10.0" height="10"/></svg>', options),
+      '<svg><foreignObject width="100" height="100"><textarea>A &amp; B &amp; C</textarea></foreignObject><rect width="10" height="10"/></svg>'
     );
   });
 
@@ -964,8 +983,8 @@ describe('SVG and MathML', () => {
   });
 
   test('Handles nested SVG elements', async () => {
-    const result = await minify('<div><svg><svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg></svg></div>', { minifySVG: true, collapseWhitespace: true });
-    assert.strictEqual(result, '<div><svg><svg viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg></svg></div>');
+    const result = await minify('<div><svg><svg viewBox="0 0 10 10"><rect width="10.0" height="10"/></svg></svg></div>', { minifySVG: true, collapseWhitespace: true });
+    assert.strictEqual(result, '<div><svg><svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg></svg></div>');
   });
 
   test('Minifies CSS in SVG', async () => {
@@ -1067,6 +1086,14 @@ describe('SVG and MathML', () => {
     assert.ok(result.includes('M.1'), '`floatPrecision` should apply');
   });
 
+  test('Matches the overrides for inline SVG in the README', () => {
+    // Users copy these, as `plugins` of their own replace HM’s
+    const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    const listed = readme.match(/\/\/ Inline SVG\r?\n([\s\S]*?)\/\/ Custom\r?\n/)?.[1];
+    assert.ok(listed, 'The README should list the overrides');
+    assert.deepStrictEqual(new Function(`return {${listed}}`)(), svgoPluginsInline[0].params.overrides);
+  });
+
   test('Passes SVGO `plugins` as given', async () => {
     // Setting `plugins` opts back into SVGO’s full defaults
     const result = await minify('<svg><defs><linearGradient id="red"><stop stop-color="red"/></linearGradient></defs><path fill="url(#red)" d="M0 0h10v10z"/></svg>', { minifySVG: { plugins: ['preset-default'] } });
@@ -1084,7 +1111,7 @@ describe('SVG and MathML', () => {
 
     assert.strictEqual(
       await minify('<SVG VIEWBOX="0 0 10 10"><RECT WIDTH="10" HEIGHT="10"/></SVG>', options),
-      '<svg viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg>'
+      '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>'
     );
 
     // Nested HTML and MathML are part of the block SVGO reads
@@ -1184,18 +1211,18 @@ describe('SVG and MathML', () => {
     // An omitted `</p>` would leave the block invalid XML, which costs the whole graphic its
     // optimization, so the end tags stay wherever SVGO reads them
     assert.strictEqual(
-      await minify('<svg><rect width="10" height="10"/><foreignObject width="100" height="100"><p>Text</p><p>More</p></foreignObject></svg>', {
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject width="100" height="100"><p>Text</p><p>More</p></foreignObject></svg>', {
         minifySVG: true,
         removeOptionalTags: true,
         collapseWhitespace: true
       }),
-      '<svg><path d="M0 0h10v10H0z"/><foreignObject width="100" height="100"><p>Text</p><p>More</p></foreignObject></svg>'
+      '<svg><rect width="10" height="10"/><foreignObject width="100" height="100"><p>Text</p><p>More</p></foreignObject></svg>'
     );
 
     // Outside the SVG the option applies as it always does
     assert.strictEqual(
-      await minify('<ul><li>a</li></ul><svg><rect width="10" height="10"/></svg><p>b</p>', { minifySVG: true, removeOptionalTags: true }),
-      '<ul><li>a</ul><svg><path d="M0 0h10v10H0z"/></svg><p>b'
+      await minify('<ul><li>a</li></ul><svg><rect width="10.0" height="10"/></svg><p>b</p>', { minifySVG: true, removeOptionalTags: true }),
+      '<ul><li>a</ul><svg><rect width="10" height="10"/></svg><p>b'
     );
 
     // Without `minifySVG` nothing reads the block as XML, and the option applies throughout
@@ -1277,9 +1304,9 @@ describe('SVG and MathML', () => {
   });
 
   test('Optimizes SVG inside `template`', async () => {
-    const result = await minify('<template><svg><rect width="10" height="10" fill="red"/></svg></template>', { minifySVG: true, collapseWhitespace: true });
+    const result = await minify('<template><svg><rect width="10.0" height="10" fill="red"/></svg></template>', { minifySVG: true, collapseWhitespace: true });
     // SVGO turns the `rect` into a `path`
-    assert.strictEqual(result, '<template><svg><path fill="red" d="M0 0h10v10H0z"/></svg></template>');
+    assert.strictEqual(result, '<template><svg><rect width="10" height="10" fill="red"/></svg></template>');
   });
 
   test('Throws on an SVGO error with `continueOnMinifyError: false`', async () => {
@@ -1293,12 +1320,12 @@ describe('SVG and MathML', () => {
     );
 
     // Valid SVG should not throw even with `continueOnMinifyError: false`
-    const result = await minify('<svg><rect width="10" height="10" fill="red"/></svg>', {
+    const result = await minify('<svg><rect width="10.0" height="10" fill="red"/></svg>', {
       minifySVG: true,
       collapseWhitespace: true,
       continueOnMinifyError: false
     });
-    assert.strictEqual(result, '<svg><path fill="red" d="M0 0h10v10H0z"/></svg>');
+    assert.strictEqual(result, '<svg><rect width="10" height="10" fill="red"/></svg>');
   });
 
   test('Produces consistent results with the cache', async () => {
@@ -1710,13 +1737,13 @@ describe('SVG and MathML', () => {
   });
 
   test('Applies `minifySVG` from a preset, and lets `minifySVG: false` override it', async () => {
-    // The option is applied (SVGO converts `rect` to `path`), and `minifySVG: false` overrides the
+    // The option is applied (SVGO shortens the color), and `minifySVG: false` overrides the
     // preset, leaving the SVG unchanged
-    const input = '<svg><rect width="100" height="100" fill="red"/></svg>';
+    const input = '<svg><rect width="100" height="100" fill="#ff0000"/></svg>';
     const withSVGMin = await minify(input, { preset: 'comprehensive' });
     const withSVGOff = await minify(input, { preset: 'comprehensive', minifySVG: false });
-    assert.ok(withSVGMin.includes('<path'), 'SVGO should convert `rect` to `path` when `minifySVG` is enabled');
-    assert.ok(!withSVGOff.includes('<path'), '`rect` should be preserved when `minifySVG` is overridden to false');
+    assert.ok(!withSVGMin.includes('#ff0000'), 'SVGO should shorten the color when `minifySVG` is enabled');
+    assert.ok(withSVGOff.includes('#ff0000'), 'The color should be preserved when `minifySVG` is overridden to false');
   });
 
   test('Minifies oversized SVG input (>1 MB) normally but never caches it', async () => {
@@ -1735,13 +1762,13 @@ describe('SVG and MathML', () => {
   });
 
   describe('`canMinifySVG`', () => {
-    const input = '<svg><rect width="100" height="100" fill="red"/></svg><svg><circle cx="50" cy="50" r="40" fill="blue"/></svg>';
+    const input = '<svg><rect width="100" height="100" fill="#ff0000"/></svg><svg><circle cx="50" cy="50" r="40" fill="blue"/></svg>';
 
     test('Skips SVGO for that `svg` element on a `false` return', async () => {
       assert.strictEqual(await minify(input, { minifySVG: true, canMinifySVG: () => false }), input);
       assert.strictEqual(
         await minify(input, { minifySVG: true, canMinifySVG: text => text.includes('rect') }),
-        '<svg><path fill="red" d="M0 0h100v100H0z"/></svg><svg><circle cx="50" cy="50" r="40" fill="blue"/></svg>'
+        '<svg><rect width="100" height="100" fill="red"/></svg><svg><circle cx="50" cy="50" r="40" fill="blue"/></svg>'
       );
     });
 

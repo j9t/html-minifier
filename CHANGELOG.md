@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 * Fixed end tags that close elements from behind many open ones (e.g., `</b>` for many `b` elements with many open `div` elements in them) taking quadratic time, by default, and more so with `removeEmptyElements`
 * Fixed `removeEmptyElements` removing empty elements whose `src`, `srcdoc`, `data`, or `code` attributes are written in uppercase or mixed case (e.g., `<script SRC="a.js"></script>`)
+* Fixed `removeUnusedCSS` removing rules in use on pages in quirks mode, where browsers match classes and IDs regardless of ASCII case (e.g., `.Menu` for `class="menu"`); without a doctype, where the mode is unknown, such rules are now kept, too
+* Fixed `removeUnusedCSS` ignoring safelisted element names that the style sheet writes in different case (e.g., `Dialog` for `safelist: ['dialog']`)
+* Fixed `minifySVG` changing how inline SVG renders that CSS outside of the `svg` element styles, like dropping dots, stroke attributes, and default values, scaling strokes, merging paths, and replacing or removing elements that selectors rely on
+* Fixed `removeOptionalTags` removing a stray `</p>`, which browsers read as an empty paragraph, in `srcdoc` and with `partialMarkup`—including a `</p>` after a `table` in `srcdoc` with a legacy doctype, which doesn’t set quirks mode there
 * Fixed the CLI taking a file name after `--minify-svg` or `--remove-unused-css` as the option’s value instead of as input (e.g., `--minify-svg index.html`)
 * Fixed the CLI moving a file name after `--minify-css`, `--minify-js`, or `--minify-urls` behind the other files (e.g., `--minify-css a.html b.html`), which changed the order of the combined output
 * Fixed the CLI taking a site URL after `--minify-urls` as input when it ends like a file name (e.g., `--minify-urls=https://example.com/index.html`)

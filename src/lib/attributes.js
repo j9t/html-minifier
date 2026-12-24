@@ -1104,12 +1104,13 @@ async function minifySrcdoc(attrValue, options, minifyHTMLSelf) {
 
   // The inner document sees none of the parent’s markup, so its `base` element is its own,
   // and its style sheets minify against the symbols the `srcdoc` content references itself
-  const srcdocOptions = { ...options, baseState: { hasBase: undefined, source: markup } };
+  const srcdocOptions = { ...options, baseState: { hasBase: undefined, source: markup }, insideSrcdoc: true };
   if (options.removeUnusedCSS && RE_STYLE_ELEMENT.test(markup)) {
     const decode = markup.indexOf('&') !== -1 ? await getDecodeHTMLAttribute() : undefined;
     srcdocOptions.cssContext = {
       warned: options.cssContext ? options.cssContext.warned : new Set(),
-      ...collectUsage(markup, options.removeUnusedCSS.scripts, /** @type {((text: string) => string) | undefined} */ (decode))
+      // `srcdoc` documents are always in no-quirks mode, so case counts
+      ...collectUsage(markup, options.removeUnusedCSS.scripts, /** @type {((text: string) => string) | undefined} */ (decode), false)
     };
   }
 

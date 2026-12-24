@@ -18,7 +18,7 @@ import { optionDefinitions, optionDefaults } from './option-definitions.js';
  * options object that every `minify()` call with those options shares, so state
  * belonging to one document has to be passed in rather than captured.
  *
- * @typedef {{usedSymbols?: Set<string>, usedElements?: Set<string>, usedElementsKey?: string, warned: Set<string>}} CSSContext
+ * @typedef {{usedSymbols?: Set<string>, ignoresCase?: boolean, usedElements?: Set<string>, usedElementsKey?: string, warned: Set<string>}} CSSContext
  */
 
 /**
@@ -58,6 +58,7 @@ import { optionDefinitions, optionDefaults } from './option-definitions.js';
  *   keepClosingSlashHTML?: boolean | undefined,
  *   insideSVG?: boolean,
  *   insideForeignContent?: boolean,
+ *   insideSrcdoc?: boolean,
  *   namespaceForeign?: 'svg' | 'math' | undefined,
  *   optionsParent?: ProcessedOptions | undefined
  * }} ProcessedOptions
@@ -503,7 +504,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         // Unused-symbol removal applies to style sheets only
         const unusedCSSConfig = type === undefined ? options.removeUnusedCSS : undefined;
         const unusedSymbols = (unusedCSSConfig && context?.usedSymbols)
-          ? findUnusedSymbols(text, context.usedSymbols, unusedCSSConfig.safelist)
+          ? findUnusedSymbols(text, context.usedSymbols, unusedCSSConfig.safelist, context.ignoresCase)
           : undefined;
         // Selectors are pruned one by one, too—unless a `visitor` of the caller’s own is
         // set, or the sheet uses `@scope`, whose preludes the visitor reaches as well and
@@ -514,8 +515,9 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         // Cache key: Content + type + options signature; large inputs are hashed to avoid
         // huge Map keys. The symbol list belongs in the signature: The cache outlives a
         // single `minify()` call, so identical style sheets in differently marked-up
-        // documents must not share an entry; so do the element set and the safelist
-        // where the selector visitor reads them.
+        // documents must not share an entry; so do the element set and the safelist where
+        // the selector visitor reads them. The document mode only shows in the symbol list,
+        // so it needs no entry of its own.
         const inputCSS = wrapCSS(text, type);
         const cssSig = stableStringify({
           type,
