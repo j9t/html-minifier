@@ -2,7 +2,7 @@ import { HTMLParser } from './htmlparser.js';
 import TokenChain from './tokenchain.js';
 import { presets, getPreset, getPresetNames } from './presets.js';
 
-import { LRU, OpenElementStack, decodeForeignText, describeDependencyFailure, escapeXML, findAttr, identity, isThenable, lowercase, replaceNUL, uniqueId } from './lib/utils.js';
+import { LRU, OpenElementStack, decodeForeignText, describeDependencyFailure, escapeXML, findAttr, findDocumentMode, identity, isThenable, lowercase, replaceNUL, uniqueId } from './lib/utils.js';
 import { collectUsage } from './lib/unused-css.js';
 
 import {
@@ -3752,7 +3752,9 @@ export const minify = async function (value, options) {
       processedOptions.removeUnusedCSS.scripts,
       value.indexOf('&') !== -1
         ? /** @type {(text: string) => string} */ (await getDecodeHTML())
-        : undefined
+        : undefined,
+      // Where the mode is unknown, it may be quirks mode
+      findDocumentMode(value, processedOptions.useShortDoctype) !== 'no-quirks'
     ));
   }
 

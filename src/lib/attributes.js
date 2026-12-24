@@ -38,7 +38,7 @@ import {
 import { trimWhitespace, collapseWhitespaceAll } from './whitespace.js';
 import { shouldMinifyInnerHTML } from './options.js';
 import { collectUsage } from './unused-css.js';
-import { escapeXML, findAttr, identity, isThenable, lowercase } from './utils.js';
+import { escapeXML, findAttr, findDocumentMode, identity, isThenable, lowercase } from './utils.js';
 
 /** @import { ProcessedOptions } from './options.js' */
 
@@ -1109,7 +1109,13 @@ async function minifySrcdoc(attrValue, options, minifyHTMLSelf) {
     const decode = markup.indexOf('&') !== -1 ? await getDecodeHTMLAttribute() : undefined;
     srcdocOptions.cssContext = {
       warned: options.cssContext ? options.cssContext.warned : new Set(),
-      ...collectUsage(markup, options.removeUnusedCSS.scripts, /** @type {((text: string) => string) | undefined} */ (decode))
+      ...collectUsage(
+        markup,
+        options.removeUnusedCSS.scripts,
+        /** @type {((text: string) => string) | undefined} */ (decode),
+        // Without a doctype, `srcdoc` documents are in no-quirks mode
+        findDocumentMode(markup, options.useShortDoctype) === 'quirks'
+      )
     };
   }
 

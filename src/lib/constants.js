@@ -397,17 +397,29 @@ const MISSING_DEPENDENCY = 'HM_MISSING_DEPENDENCY';
 // SVGO’s `preset-default` treats an SVG as a file of its own, but an inline SVG’s
 // IDs, `style` rules, hidden sprites, and empty attributes (`[data-v-…]` hooks, `alt=""`)
 // reach into the rest of the document, so the plugins that assume otherwise stay off,
-// and `minifyStyles` keeps the rules the SVG itself does not use
+// and `minifyStyles` keeps the rules the SVG itself does not use.
+//
+// SVGO doesn’t see the page’s CSS, either, which may set strokes, fills, and more,
+// so what is only safe without it is off, too, as is what changes the elements selectors
+// may rely on.
 const svgoPluginsInline = [{
   name: 'preset-default',
   params: {
     overrides: {
       cleanupIds: false,
+      collapseGroups: false,
+      convertEllipseToCircle: false,
+      convertPathData: { applyTransforms: false, convertToZ: false, removeUseless: false },
+      convertShapeToPath: false,
       inlineStyles: false,
+      mergePaths: false,
       minifyStyles: { usage: false },
+      moveElemsAttrsToGroup: false,
+      moveGroupAttrsToElems: false,
       removeEmptyAttrs: false,
       removeHiddenElems: false,
-      removeUnknownsAndDefaults: { keepRoleAttr: true }
+      removeUnknownsAndDefaults: { defaultAttrs: false, keepRoleAttr: true, uselessOverrides: false },
+      removeUselessStrokeAndFill: false
     }
   }
 }];

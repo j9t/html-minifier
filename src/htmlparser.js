@@ -5,7 +5,7 @@
  * http://erik.eae.net/simplehtmlparser/simplehtmlparser.js
  */
 
-import { findAttr, isThenable, isQuirksDoctype, isWhitespaceCode, embedSource } from './lib/utils.js';
+import { findAttr, isThenable, isQuirksDoctype, isWhitespaceCode, embedSource, matchCommentEnd } from './lib/utils.js';
 import { endlessRawTextElements, escapableRawTextElements, fallbackElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_WS_ONLY } from './lib/constants.js';
 
 /** @import { HTMLAttribute } from './lib/attributes.js' */
@@ -126,8 +126,6 @@ function findTagTextEnd(html, pos) {
   }
   return -1;
 }
-
-const RE_COMMENT_END = /--!?>/g;
 
 // Empty elements
 const empty = new Set(['area', 'base', 'basefont', 'br', 'col', 'embed', 'frame', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
@@ -496,18 +494,6 @@ export class HTMLParser {
       return { end: hasCloseAtOrAfter(p + 2) ? nextGtPos + 1 : fullLength, dropped };
     };
 
-    // Where the comment opened at `p` ends: `<!-->` and `<!--->` are empty comments,
-    // and besides `-->`, `--!>` ends one, too
-    // https://html.spec.whatwg.org/multipage/parsing.html#comment-end-bang-state
-    const matchCommentEnd = (/** @type {number} */ p) => {
-      const dataStart = p + 4;
-      if (fullHtml[dataStart] === '>') return { dataEnd: dataStart, end: dataStart + 1 };
-      if (fullHtml.startsWith('->', dataStart)) return { dataEnd: dataStart, end: dataStart + 2 };
-      RE_COMMENT_END.lastIndex = dataStart;
-      const match = RE_COMMENT_END.exec(fullHtml);
-      return match ? { dataEnd: match.index, end: match.index + match[0].length } : null;
-    };
-
     const advance = (/** @type {number} */ n) => {
       pos += n;
       // An end tag within a start tag is escaped in the output, so the next one counts
@@ -720,7 +706,7 @@ export class HTMLParser {
           if (nextCode === 33) { // `!`
             commentTestY.lastIndex = pos;
             if (commentTestY.test(fullHtml)) {
-              const comment = commentEndAhead ? matchCommentEnd(pos) : null;
+              const comment = commentEndAhead ? matchCommentEnd(fullHtml, pos) : null;
               if (!comment) commentEndAhead = false;
 
               if (comment) {
