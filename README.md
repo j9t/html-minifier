@@ -503,7 +503,7 @@ const result = await minify(html, {
 
 Unlike an SVG file, an inline SVG is part of the page. HM runs SVGO’s `preset-default` with the plugins that assume a standalone file turned off or restricted (see overrides below), as SVGO doesn’t see the CSS of the page, which may select SVG elements and set strokes, fills, and more. `style` elements in SVG are minified through `minifyCSS` and SVGO.
 
-You can pass custom SVGO options. Options without `plugins` (e.g., `{ floatPrecision: 2 }`) keep HM’s plugin set; options with `plugins` replace it, so include the overrides for inline SVG unless the SVGs don’t depend on the rest of the page. If your CSS and scripts don’t address individual paths, leaving out the `mergePaths` line saves the most:
+You can pass custom SVGO options. Options without `plugins` (e.g., `{ floatPrecision: 2 }`) keep HM’s plugin set; options with `plugins` replace it, so include the overrides for inline SVG unless the SVGs don’t depend on the rest of the page. Leaving out the `mergePaths` line saves the most, but is only safe if your CSS and scripts don’t address individual paths, and if your CSS doesn’t apply anything that depends on a path’s bounds, like gradients:
 
 ```js
 const result = await minify(html, {
