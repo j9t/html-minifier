@@ -2681,7 +2681,8 @@ async function minifyHTML(value, options, partialMarkup) {
   // Whether the block holds a `style` or `script` type that only as written keeps
   // the style sheet from applying or the script from running, which SVGO would change
   let svgKeepsTypes = false;
-  // Whether the block holds a tag that is kept as written
+  // Whether the block holds a tag that is kept as written, or that SVGO,
+  // which writes double quotes, would break
   let svgKeepsWritten = false;
   // HTML raw text in an SVG block, which XML cannot read as HTML does,
   // passes SVGO as a placeholder—a comment, as SVGO minifies `style` elements
@@ -2951,6 +2952,11 @@ async function minifyHTML(value, options, partialMarkup) {
         attrs = [attr];
         if (mergeRecord) mergeRecord.key = null;
         if (svgDepth > 0) svgKeepsWritten = true;
+      } else if (svgDepth > 0 && toSource && !svgKeepsWritten) {
+        svgKeepsWritten = attrs.some((attr) => {
+          const source = attr.value ? toSource(attr.value) : attr.value;
+          return source !== attr.value && source?.includes('"');
+        });
       }
       const fragmentJoinsTag = written !== undefined || (uidAttrExactPattern ? joinFragmentAttrs(attrs) : false);
       // Whatever runs into the tag name has to stay first
@@ -3410,7 +3416,7 @@ async function minifyHTML(value, options, partialMarkup) {
         return null;
       }
       if (keepsWritten) {
-        options.log('Skipping SVGO for an `svg` element holding a tag that is kept as written');
+        options.log('Skipping SVGO for an `svg` element holding a custom fragment or `htmlmin:ignore` block with quotes, which SVGO could break');
         return null;
       }
       // @@ Keep configured SVGO plugins running (e.g., `removeScripts`)?

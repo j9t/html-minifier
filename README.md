@@ -552,7 +552,7 @@ const result = await minify(html, {
 **Important:**
 
 * SVG minification only applies within `<svg>` elements
-  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, [start tags kept as written](#minifying-server-side-templates), or certain `style` and `script` types as described above); plugins you configured (e.g., `removeScripts`) then don’t run on them and can’t be relied on to sanitize all SVG
+  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, template blocks with quotes in attribute values, or certain `style` and `script` types as described above); plugins you configured (e.g., `removeScripts`) then don’t run on them and can’t be relied on to sanitize all SVG
 * Case sensitivity and self-closing slashes are automatically preserved in SVG (regardless of global settings); where SVGO reads, names are written the way HTML reads them (e.g., `viewbox` as `viewBox`), and attributes without a value get an empty one (e.g., Vue’s `data-v-…` markers), which `collapseEmptyAttributes` removes again after SVGO
 * SVG that uses `xlink:` attributes without declaring the XLink namespace, which HTML needs not, gets the declaration for SVGO, which reads XML, and loses it again after
 * For maximum compression, use `minifySVG` together with `collapseWhitespace` and other options
@@ -795,7 +795,7 @@ Whitespace next to template blocks is collapsed but kept, as it may matter once 
 
 Where pages are rendered ahead of serving, as with static exports or full-page caches, you can also minify the rendered HTML instead, which makes this a non-issue. Set `ignoreCustomFragments` to `[]` then, as there are no template blocks left to preserve, while text in the page may still hold their delimiters (see [“Untrusted Content”](#untrusted-content)).
 
-Where a template block holds the same quotes as the attribute value it’s in (`<a href="<%= url("a") %>">`), the start tag is kept as written, while the element’s content is minified as usual. Use different quotes (`<a href="<%= url('a') %>">`) to have the start tag minified, too.
+If a template block holds the same quotes as the attribute value it’s in (`<a href="<%= url("a") %>">`), or any quotes in an unquoted value (`<a href=<%= url("a") %>>`), the start tag is kept as written, while the element’s content is minified as usual. Use different quotes (`<a href="<%= url('a') %>">`) to have the start tag minified, too.
 
 ### Regex Options and Flags
 

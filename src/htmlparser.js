@@ -96,6 +96,7 @@ const RE_TAG_START = /^<\/?[a-z]/i;
 const RE_MARKUP_START = /^<(?:\/?[a-z]|!)/i;
 // Markup past the start of the input
 const RE_MARKUP_WITHIN = /<(?:\/|!|[a-z])/i;
+const RE_ASSIGN_IGNORE = /=\s*<!-- htmlmin:ignore -->/;
 const RE_ATTR_NAME_END = /[ \t\n\f\r/>=]/;
 
 /**
@@ -529,6 +530,9 @@ export class HTMLParser {
 
     // Keeps the rest of the input as written, without end tags for what is open
     const keepRest = (/** @type {string} */ rest = fullHtml.slice(pos)) => {
+      // Without an `htmlmin:ignore` comment after a `=`, a quote that follows would open a value
+      const source = sourceOf(rest);
+      if (source && RE_ASSIGN_IGNORE.test(source)) rest = source;
       if (handler.processingInstruction) handler.processingInstruction(rest, true /* Rest of the input */);
       pos = fullLength;
       stack.length = 0;
@@ -569,7 +573,12 @@ export class HTMLParser {
 
     // For a start tag, which stays as written where a placeholder only spans parts of it
     const keepsApartTag = (/** @type {StartTagMatch} */ match) => {
-      if (!handler.toSource || !match.attrs.some(holdsOwnQuote)) return false;
+      if (!handler.toSource) return false;
+      // The `>` of an `htmlmin:ignore` comment ends the tag in an unquoted value
+      const end = pos + match.advance;
+      if (fullHtml.startsWith('-->', end - 3) && match.attrs[match.attrs.length - 1]?.[0]?.includes('=') &&
+          handler.toSource(fullHtml.slice(pos, end)) !== handler.toSource(fullHtml.slice(pos, end - 1)) + '>') return keepsApart();
+      if (!match.attrs.some(holdsOwnQuote)) return false;
       const source = handler.toSource(fullHtml.slice(pos, pos + match.advance));
       const close = findEndTagClose(source, 0);
       if (close === -1 || RE_MARKUP_WITHIN.test(source.slice(close + 1))) return keepsApart();
@@ -584,14 +593,16 @@ export class HTMLParser {
       return close !== -1 && !fullHtml.startsWith((source ?? '').slice(0, close + 1), pos);
     };
 
-    // Whether a placeholder in a quoted value stands for text with the quote that ends the value
+    // Whether a placeholder in a value stands for text with the quote that ends the value, or, as
+    // quoting the value could then end it early, with any quote where the value is unquoted
     const holdsOwnQuote = (/** @type {Array<string | undefined>} */ attr) => {
       for (let i = 1; i < attr.length; i++) {
         const value = attr[i];
         const source = value ? sourceOf(value) : null;
         if (!source) continue;
-        const quote = attr[0]?.[attr[0].lastIndexOf(/** @type {string} */ (value)) - 1];
-        if ((quote === '"' || quote === "'") && source.includes(quote)) return true;
+        const before = (attr[0] ?? '').slice(0, attr[0]?.lastIndexOf(/** @type {string} */ (value))).trimEnd();
+        const quote = before[before.length - 1];
+        if (quote === '"' || quote === "'" ? source.includes(quote) : quote === '=' && /["']/.test(source)) return true;
       }
       return false;
     };

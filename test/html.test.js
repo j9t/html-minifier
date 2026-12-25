@@ -6385,7 +6385,7 @@ describe('HTML', () => {
 
   describe('Template and ignore markers in untrusted text', () => {
     const allOptions = { collapseWhitespace: true, decodeEntities: true, minifyCSS: true, minifyJS: true, processScripts: ['text/html'], removeAttributeQuotes: true, removeComments: true, sortAttributes: true };
-    const optionSets = [{}, { continueOnParseError: true }, { decodeEntities: true }, { quoteCharacter: '\'' }, { removeAttributeQuotes: true }, allOptions];
+    const optionSets = [{}, { continueOnParseError: true }, { decodeEntities: true }, { quoteCharacter: '\'' }, { removeAttributeQuotes: true }, { removeTagWhitespace: true }, { minifySVG: true }, allOptions];
     const pairs = [['<%', '%>'], ['<? ', '?>'], ['<!-- htmlmin:ignore -->', '<!-- htmlmin:ignore -->']];
     const payload = '<img src=x onerror=alert(1)>';
 
@@ -6425,6 +6425,25 @@ describe('HTML', () => {
     test('Keeps text inert whose markers pair up within a value', async () => {
       await assertInert((open, close) => `<p title="${open} '>${payload} ${close}">a</p>`);
       await assertInert((open, close) => `<p title="${open} '>${payload} ${close}&quot;">a</p>`);
+    });
+
+    test('Keeps text inert whose markers pair up within an unquoted value', async () => {
+      await assertInert((open, close) => `<p title=${open}"onerror=alert(1)${close}>a</p>`);
+      await assertInert((open, close) => `<p title=${open}"'onerror=alert(1)${close} class=b>a</p>`);
+      await assertInert((open, close) => `<p title=${open}'"onerror=alert(1)'${close}>a</p>`);
+    });
+
+    test('Keeps text inert whose markers pair up after what already is kept as written', async () => {
+      const marker = '<!-- htmlmin:ignore -->';
+      const input = `<div ${marker}class="a"${marker}>a</div><p title=${marker}'"onerror=alert(1)'onerror=alert(1) ${marker}>b</p>`;
+      assert.strictEqual(countHandlers(input), 0);
+      const output = await minify(input, { continueOnParseError: true });
+      assert.strictEqual(countHandlers(output), 0, output);
+    });
+
+    test('Keeps text inert whose markers pair up within SVG', async () => {
+      await assertInert((open, close) => `<svg><path class='${open} "onerror=alert(1) ${close}' d="M0 0"/></svg>`);
+      await assertInert((open, close) => `<svg><path class=${open}"onerror=alert(1)${close} d="M0 0"/></svg>`);
     });
 
     test('Keeps text inert whose markers pair up across the end of raw text and comments', async () => {
