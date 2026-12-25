@@ -6458,6 +6458,24 @@ describe('HTML', () => {
       );
       assert.strictEqual(await minify('<a  title="<%= t(\'a\') %>"  class="b">a</a>', options), '<a title="<%= t(\'a\') %>" class=b>a</a>');
     });
+
+    test('Keeps SVG tags as written whose template code holds the quotes of its value', async () => {
+      const ignore = '<!-- htmlmin:ignore -->';
+      const path = '<path class="<%= url("a") %>" d="M0 0"/>';
+      assert.strictEqual(await minify(`<svg>${path}</svg>`, { minifySVG: true }), `<svg>${path}</svg>`);
+      // Other attributes still get back what `htmlmin:ignore` preserves
+      assert.strictEqual(await minify(`<svg><g id="${ignore}a${ignore}"/>${path}</svg>`, { minifySVG: true }), `<svg><g id="a"/>${path}</svg>`);
+      // No slash is added that would become part of an unquoted value
+      const html = '<svg><foreignObject><img alt="<%= t("a") %>" class=b></foreignObject></svg>';
+      assert.strictEqual(await minify(html, { minifySVG: true }), html);
+    });
+
+    test('Keeps template code protected in scripts and style sheets that `processScripts` does not cover', async () => {
+      const options = { minifyCSS: true, minifyJS: true, processScripts: ['text/html'] };
+      for (const input of ['<script>var a=\'<%= x %>\';</script>', '<style>a{content:\'<%= x %>\'}</style>']) {
+        assert.strictEqual(await minify(input, options), input);
+      }
+    });
   });
 
   test('Applies `htmlmin:ignore`', async () => {

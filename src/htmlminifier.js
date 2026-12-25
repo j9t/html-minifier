@@ -2674,7 +2674,7 @@ async function minifyHTML(value, options, partialMarkup) {
   }
 
   // SVG subtree capture: When SVGO is active, record buffer positions for post-processing
-  /** @type {Array<{start: number, end: number, keepsTypes: boolean}>} */
+  /** @type {Array<{start: number, end: number, keepsTypes: boolean, keepsWritten: boolean}>} */
   const svgBlocks = [];
   let svgBufferStartIndex = -1;
   let svgDepth = 0;
@@ -2913,7 +2913,7 @@ async function minifyHTML(value, options, partialMarkup) {
       const needsXMLSlash = unary && Boolean(options.insideSVG) && Boolean(options.minifySVG);
       // `foreignObject` and `annotation-xml` hold HTML, but are foreign elements themselves
       const optionsTag = useNameParentForTag ? optionsParent : options;
-      const hasUnarySlash = needsXMLSlash || (unarySlash && optionsTag.keepClosingSlash);
+      const hasUnarySlash = written === undefined ? needsXMLSlash || (unarySlash && optionsTag.keepClosingSlash) : unarySlash;
 
       if (mergeRecords) {
         // An element inside one to merge (in SVG, a `script` may hold some) keeps it apart
@@ -2944,8 +2944,9 @@ async function minifyHTML(value, options, partialMarkup) {
       }
 
       if (written !== undefined) {
+        // Without an assignment, as SVG would get an empty value otherwise
         /** @type {HTMLAttribute} */
-        const attr = { name: written, customAssign: '=', customOpen: '', customClose: '', quote: '' };
+        const attr = { name: written, customAssign: '', customOpen: '', customClose: '', quote: '' };
         opaqueAttrs.add(attr);
         attrs = [attr];
         if (mergeRecord) mergeRecord.key = null;
@@ -3252,11 +3253,7 @@ async function minifyHTML(value, options, partialMarkup) {
       if (lowerTag === 'svg' && options.minifySVG && svgDepth > 0) {
         svgDepth--;
         if (svgDepth === 0 && svgBufferStartIndex >= 0) {
-          if (svgKeepsWritten) {
-            options.log('Skipping SVGO for an `svg` element holding a tag that is kept as written');
-          } else {
-            svgBlocks.push({ start: svgBufferStartIndex, end: buffer.length, keepsTypes: svgKeepsTypes });
-          }
+          svgBlocks.push({ start: svgBufferStartIndex, end: buffer.length, keepsTypes: svgKeepsTypes, keepsWritten: svgKeepsWritten });
           svgKeepsWritten = false;
           svgBufferStartIndex = -1;
           svgKeepsTypes = false;
@@ -3310,8 +3307,7 @@ async function minifyHTML(value, options, partialMarkup) {
         }
         text = charsCollapse(text);
         if (needsProcessScript) {
-          // What nested markup holds is read with the placeholders of its own
-          text = await processScript(toSource && options.processScripts ? toSource(text) : text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0);
+          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0, toSource);
         }
         if (needsMinifyJS || needsMinifyCSS) {
           text = replaceNUL(text);
@@ -3397,7 +3393,7 @@ async function minifyHTML(value, options, partialMarkup) {
     const ignoreTokens = uidIgnore
       ? svgRawTexts.flatMap((text, index) => text.includes(uidIgnore) ? ['/*!' + uidSVGRawText + index + '*/'] : [])
       : [];
-    const optimized = await Promise.all(svgBlocks.map(({ start, end, keepsTypes }) => {
+    const optimized = await Promise.all(svgBlocks.map(({ start, end, keepsTypes, keepsWritten }) => {
       const source = buffer.slice(start, end).join('');
       // `htmlmin:ignore` placeholders are comments, which SVGO drops with what they stand for.
       // (Keeping them, or lifting the markup out and dropping it back in, wouldn’t be safe,
@@ -3411,6 +3407,10 @@ async function minifyHTML(value, options, partialMarkup) {
           const entry = buffer[i] ?? '';
           if (entry.includes(escaped)) bufferSet(i, entry.replaceAll(escaped, '<!--' + uidIgnore));
         }
+        return null;
+      }
+      if (keepsWritten) {
+        options.log('Skipping SVGO for an `svg` element holding a tag that is kept as written');
         return null;
       }
       // @@ Keep configured SVGO plugins running (e.g., `removeScripts`)?
