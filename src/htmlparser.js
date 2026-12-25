@@ -31,10 +31,16 @@ import { endlessRawTextElements, escapableRawTextElements, fallbackElements, for
  *   partialMarkup?: boolean | undefined,
  *   noQuirksMode?: boolean | undefined,
  *   wantsNextTag?: boolean | undefined,
+ *   toSource?: ((text: string) => string) | undefined,
  *   selfClosingSlash?: boolean | undefined,
  *   customAttrSurround?: RegExp[][] | undefined,
  *   customAttrAssign?: RegExp[] | undefined
  * }} HTMLParserHandler
+ */
+
+/**
+ * `written` is all that stands between name and end of a tag that is to be kept as written
+ * @typedef {{tagName: string, lowerTagName: string, attrs: Array<Array<string | undefined>>, advance: number, unarySlash?: string, written?: string}} StartTagMatch
  */
 
 /*
@@ -88,6 +94,8 @@ const qnameCapture = (function () {
 const RE_TAG_START = /^<\/?[a-z]/i;
 // …or of a tag, comment, or doctype
 const RE_MARKUP_START = /^<(?:\/?[a-z]|!)/i;
+// Markup past the start of the input
+const RE_MARKUP_WITHIN = /<(?:\/|!|[a-z])/i;
 const RE_ATTR_NAME_END = /[ \t\n\f\r/>=]/;
 
 /**
@@ -520,8 +528,8 @@ export class HTMLParser {
     };
 
     // Keeps the rest of the input as written, without end tags for what is open
-    const keepRest = () => {
-      if (handler.processingInstruction) handler.processingInstruction(fullHtml.slice(pos), true /* Rest of the input */);
+    const keepRest = (/** @type {string} */ rest = fullHtml.slice(pos)) => {
+      if (handler.processingInstruction) handler.processingInstruction(rest, true /* Rest of the input */);
       pos = fullLength;
       stack.length = 0;
       stackVersion++;
@@ -539,6 +547,53 @@ export class HTMLParser {
       }
       keepRest();
       return true;
+    };
+
+    // A custom fragment or `htmlmin:ignore` block may start in one value and end in another (as
+    // when untrusted text holds the delimiters), so that browsers read the markup after it
+    // differently than the parser does, and only the source is safe to write
+    const keepsApart = () => {
+      if (handler.warn) {
+        const { line, column } = getLineColumn(pos);
+        handler.warn(`Kept everything from line ${line}, column ${column} as written, as a custom fragment or \`htmlmin:ignore\` block there spans other markup`);
+      }
+      keepRest(sourceOf(fullHtml.slice(pos)) ?? undefined);
+      return true;
+    };
+
+    // The source of text that holds placeholders, or `null` where it holds none
+    const sourceOf = (/** @type {string} */ text) => {
+      const source = handler.toSource ? handler.toSource(text) : text;
+      return source === text ? null : source;
+    };
+
+    // For a start tag, which stays as written where a placeholder only spans parts of it
+    const keepsApartTag = (/** @type {StartTagMatch} */ match) => {
+      if (!handler.toSource || !match.attrs.some(holdsOwnQuote)) return false;
+      const source = handler.toSource(fullHtml.slice(pos, pos + match.advance));
+      const close = findEndTagClose(source, 0);
+      if (close === -1 || RE_MARKUP_WITHIN.test(source.slice(close + 1))) return keepsApart();
+      match.written = fullHtml.slice(pos + 1 + match.tagName.length, pos + match.advance - 1 - (match.unarySlash ? 1 : 0));
+      return false;
+    };
+
+    // Whether a placeholder hides the end the tag at `pos` has in the source
+    const hidesTagEnd = () => {
+      const source = RE_TAG_START.test(fullHtml.slice(pos, pos + 3)) ? sourceOf(fullHtml.slice(pos)) : null;
+      const close = source ? findEndTagClose(source, 0) : -1;
+      return close !== -1 && !fullHtml.startsWith((source ?? '').slice(0, close + 1), pos);
+    };
+
+    // Whether a placeholder in a quoted value stands for text with the quote that ends the value
+    const holdsOwnQuote = (/** @type {Array<string | undefined>} */ attr) => {
+      for (let i = 1; i < attr.length; i++) {
+        const value = attr[i];
+        const source = value ? sourceOf(value) : null;
+        if (!source) continue;
+        const quote = attr[0]?.[attr[0].lastIndexOf(/** @type {string} */ (value)) - 1];
+        if ((quote === '"' || quote === "'") && source.includes(quote)) return true;
+      }
+      return false;
     };
 
     // An end tag that is dropped leaves no tag for the whitespace around it to go by
@@ -679,6 +734,7 @@ export class HTMLParser {
             const startTagMatch = cachedNextStartTag.match;
             cachedNextStartTag = null;
             cachedNextEndTag = null;
+            if (keepsApartTag(startTagMatch)) continue;
             advance(startTagMatch.advance);
             // Awaited only when the handler has reason to, which is what keeps a plain
             // document off the microtask queue once per tag
@@ -711,6 +767,9 @@ export class HTMLParser {
 
               if (comment) {
                 if (keepsRest(comment.end)) continue;
+                // Without the `<`, as a comment may be a placeholder itself
+                const source = sourceOf(fullHtml.slice(pos + 1, comment.end));
+                if (source && matchCommentEnd('<' + source, 0)?.end !== source.length + 1 && keepsApart()) continue;
                 if (handler.comment) {
                   const result = handler.comment(fullHtml.substring(pos + 4, comment.dataEnd));
                   if (isThenable(result)) await result;
@@ -842,6 +901,7 @@ export class HTMLParser {
           } else {
             const startTagMatch = parseStartTag(pos);
             if (startTagMatch) {
+              if (keepsApartTag(startTagMatch)) continue;
               advance(startTagMatch.advance);
               const started = handleStartTag(startTagMatch);
               prevTag = isThenable(started) ? await started : started;
@@ -931,6 +991,8 @@ export class HTMLParser {
           keepRest();
           continue;
         }
+        const source = endlessRawTextElements.has(stackedTag) ? null : sourceOf(rawText ? remaining.slice(0, rawText.length) : remaining);
+        if (source && findRawTextEnd(source, stackedTag)?.length !== (rawText ? source.length : undefined) && keepsApart()) continue;
         if (rawText) {
           const text = rawText.content;
           if (handler.chars) {
@@ -989,6 +1051,7 @@ export class HTMLParser {
           prevAttrs = emptyAttrs;
           continue;
         }
+        if (hidesTagEnd() && keepsApart()) continue;
         const loc = getLineColumn(pos);
         // Include some context before the error position so the snippet contains the offending
         // markup plus preceding characters (e.g., `invalid<tag`)
@@ -1110,7 +1173,7 @@ export class HTMLParser {
       if (!tagName) {
         return undefined;
       }
-      /** @type {{tagName: string, lowerTagName: string, attrs: Array<Array<string|undefined>>, advance: number, unarySlash?: string}} */
+      /** @type {StartTagMatch} */
       const match = {
         tagName,
         // Once per tag, for the look-ahead as well as for the start tag itself
@@ -1295,7 +1358,7 @@ export class HTMLParser {
 
     // Returns the lowercase name for the parse loop, or a Promise of it
     // when `handler.start` awaits (which only happens with attributes)
-    function handleStartTag(/** @type {{tagName: string, lowerTagName: string, attrs: Array<Array<string | undefined>>, advance: number, unarySlash?: string}} */ match) {
+    function handleStartTag(/** @type {StartTagMatch} */ match) {
       const tagName = match.tagName;
       const lowerTagName = match.lowerTagName;
       let unarySlash = match.unarySlash;
@@ -1436,7 +1499,7 @@ export class HTMLParser {
       prevAttrs = attrs;
 
       // The name is returned so the parse loop can skip lowercasing it again
-      const started = handler.start?.(tagName, attrs, unary, unarySlash);
+      const started = handler.start?.(tagName, attrs, unary, unarySlash, false, match.written);
       // What a slash closes reads as ended to the whitespace logic
       const token = selfClosed ? '/' + lowerTagName : lowerTagName;
       return isThenable(started) ? started.then(() => token) : token;

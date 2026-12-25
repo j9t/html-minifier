@@ -1071,7 +1071,8 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
 
   if (tag === 'iframe' && attrName === 'srcdoc') {
     // Fast path: Skip if nothing would change
-    if (!shouldMinifyInnerHTML(options)) {
+    // (what placeholders stand for is not decoded, so how browsers read it is unknown)
+    if (!shouldMinifyInnerHTML(options) || markers.some(marker => attrValue.indexOf(marker) !== -1)) {
       return attrValue;
     }
     return minifySrcdoc(attrValue, options, minifyHTMLSelf);
@@ -1257,8 +1258,9 @@ function normalizeAttrFinish(attrName, attrNameOut, attrValue, attr, tag, tagOut
  * @param {boolean} isLast
  * @param {string | undefined} uidAttr
  * @param {string[]} markers - What custom fragment and `htmlmin:ignore` placeholders hold
+ * @param {((text: string) => string) | undefined} toSource - Puts back what placeholders stand for
  */
-function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, markers) {
+function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, markers, toSource) {
   const attrName = normalized.name;
   let attrValue = normalized.value;
   const attr = normalized.attr;
@@ -1308,13 +1310,16 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
       if (options.removeAttributeQuotes || typeof options.quoteCharacter !== 'undefined' || needsEscaping || attrQuote === '') {
         attrQuote = chooseAttributeQuote(attrValue, options);
       }
-
-      // `indexOf` first, as values rarely hold the quote and as it’s cheaper than `replace`
-      if (attrQuote === '"') {
-        if (attrValue.indexOf('"') !== -1) attrValue = attrValue.replace(/"/g, '&#34;');
-      } else if (attrValue.indexOf("'") !== -1) {
-        attrValue = attrValue.replace(/'/g, '&#39;');
-      }
+    }
+    // What a placeholder stands for isn’t escaped, so it can’t move into quotes it holds
+    if (attr.quote && attrQuote !== attr.quote && toSource && toSource(attrValue).includes(attrQuote)) {
+      attrQuote = attr.quote;
+    }
+    // `indexOf` first, as values rarely hold the quote and as it’s cheaper than `replace`
+    if (attrQuote === '"') {
+      if (attrValue.indexOf('"') !== -1) attrValue = attrValue.replace(/"/g, '&#34;');
+    } else if (attrValue.indexOf("'") !== -1) {
+      attrValue = attrValue.replace(/'/g, '&#39;');
     }
     emittedAttrValue = attrQuote + attrValue + attrQuote;
     if (!isLast && !options.removeTagWhitespace) {

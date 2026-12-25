@@ -4,10 +4,14 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [5.6.2] - 2026-12-26
 
 ### Fixed
 
+* Fixed cross-site scripting through template delimiters (e.g., `<%` and `%>`) and `htmlmin:ignore` comments in untrusted attribute values and scripts, by default ([GHSA-xwg2-h89f-j6f4](https://github.com/j9t/html-minifier/security/advisories/GHSA-xwg2-h89f-j6f4)—thanks [@Kr1shna4garwal](https://github.com/Kr1shna4garwal))
+  - Fixed custom fragments (`ignoreCustomFragments`) and `htmlmin:ignore` blocks that start in one value and end in another hiding the markup between them; where browsers read the markup differently, everything from there on is now kept as written, and reported through `log`
+  - Fixed attribute values changing to quotes that a custom fragment or `htmlmin:ignore` block in them holds (e.g., with `quoteCharacter`, `removeAttributeQuotes`, or `decodeEntities`)
+  - Start tags with custom fragments that hold the quotes of the attribute value they’re in (e.g., `<a href="<%= url("a") %>">`) are now kept as written, as are `srcdoc` attributes with custom fragments
 * Fixed end tags that close elements from behind many open ones (e.g., `</b>` for many `b` elements with many open `div` elements in them) taking quadratic time, by default, and more so with `removeEmptyElements`
 * Fixed `removeEmptyElements` removing empty elements whose `src`, `srcdoc`, `data`, or `code` attributes are written in uppercase or mixed case (e.g., `<script SRC="a.js"></script>`)
 * Fixed `removeUnusedCSS` removing rules in use on pages in quirks mode, where browsers match classes and IDs regardless of ASCII case (e.g., `.Menu` for `class="menu"`); without a doctype, where the mode is unknown, such rules are now kept, too

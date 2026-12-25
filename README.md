@@ -793,7 +793,9 @@ Template blocks within values (`color: <?= $color ?>`) are safe—here, the code
 
 Whitespace next to template blocks is collapsed but kept, as it may matter once the template renders. `trimCustomFragments` removes it where HTML Minifier would remove whitespace anyway, as between block-level elements: `<ul> <?php foreach ($items as $item): ?> <li>` loses it, `Hello <?= $name ?>!` keeps it. Tags keep the spacing of their source, and whitespace next to template blocks in attribute values, CSS, and JavaScript is always kept.
 
-Where pages are rendered ahead of serving, as with static exports or full-page caches, you can also minify the rendered HTML instead, which makes this a non-issue.
+Where pages are rendered ahead of serving, as with static exports or full-page caches, you can also minify the rendered HTML instead, which makes this a non-issue. Set `ignoreCustomFragments` to `[]` then, as there are no template blocks left to preserve, while text in the page may still hold their delimiters (see [“Untrusted Content”](#untrusted-content)).
+
+Where a template block holds the same quotes as the attribute value it’s in (`<a href="<%= url("a") %>">`), the start tag is kept as written, while the element’s content is minified as usual. Use different quotes (`<a href="<%= url('a') %>">`) to have the start tag minified, too.
 
 ### Regex Options and Flags
 
@@ -804,6 +806,14 @@ A pattern is therefore refused with an error where the flag changes what its sou
 Patterns given as strings, in a configuration file or on the command line, may be written either bare (`ng-class`) or delimited with flags (`/ng-class/i`).
 
 ## Security
+
+### Untrusted Content
+
+HM can’t tell template code from text that looks like it. If you minify rendered pages, which may contain text from other people, set `ignoreCustomFragments` to `[]`, so that `<%` and `%>` in such text have no meaning.
+
+HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in attribute values, scripts, style sheets, and comments. Where a block starts in one of them and ends elsewhere, so that browsers read the markup differently, HM keeps everything from there on as written (and reports it through `log`). This doesn’t cover delimiters in regular text, which patterns of your own may match without a `<` (e.g., `{{ … }}`).
+
+**Important:** HM is no sanitizer. Escape or sanitize untrusted content before it gets into a page.
 
 ### ReDoS Protection
 

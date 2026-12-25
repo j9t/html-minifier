@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'parse5';
 import { minify, getPreset } from '../src/htmlminifier.js';
 import { HTMLParser } from '../src/htmlparser.js';
 import { trimWhitespace, collapseWhitespaceAll, collapseWhitespace } from '../src/lib/whitespace.js';
@@ -6380,6 +6381,82 @@ describe('HTML', () => {
       await minify(wrap('<p title="&lt;/script&gt;">a</p>', 'style'), { decodeEntities: true, processScripts }),
       wrap('<p title="</script>">a</p>', 'style')
     );
+  });
+
+  describe('Template and ignore markers in untrusted text', () => {
+    const allOptions = { collapseWhitespace: true, decodeEntities: true, minifyCSS: true, minifyJS: true, processScripts: ['text/html'], removeAttributeQuotes: true, removeComments: true, sortAttributes: true };
+    const optionSets = [{}, { continueOnParseError: true }, { decodeEntities: true }, { quoteCharacter: '\'' }, { removeAttributeQuotes: true }, allOptions];
+    const pairs = [['<%', '%>'], ['<? ', '?>'], ['<!-- htmlmin:ignore -->', '<!-- htmlmin:ignore -->']];
+    const payload = '<img src=x onerror=alert(1)>';
+
+    function countHandlers(html) {
+      let count = 0;
+      const visit = node => {
+        for (const attr of node.attrs ?? []) {
+          if (attr.name === 'onerror') count++;
+          if (attr.name === 'srcdoc') visit(parse(attr.value));
+        }
+        for (const child of node.childNodes ?? []) visit(child);
+      };
+      visit(parse(html));
+      return count;
+    }
+
+    async function assertInert(build) {
+      for (const [open, close] of pairs) {
+        const input = build(open, close);
+        assert.strictEqual(countHandlers(input), 0, `Not inert to begin with: ${input}`);
+        for (const options of optionSets) {
+          const output = await minify(input, options);
+          assert.strictEqual(countHandlers(output), 0, `${JSON.stringify(options)}: ${output}`);
+        }
+      }
+    }
+
+    test('Keeps text inert whose markers pair up across elements', async () => {
+      await assertInert((open, close) => `<!DOCTYPE html><meta name="description" content="hi ${open}"><script>user={"bio":"${close}\\" a='${open}"}</script>` +
+        `<img src="/p.jpg" alt="${close}' a='${open}"><script type="application/ld+json">{"name":"${close}' b='\\">${payload}'>"}</script>`);
+    });
+
+    test('Keeps text inert whose markers pair up within a tag', async () => {
+      await assertInert((open, close) => `<p title="${open}" lang='${close}" title="' class="' ${close}${payload}">a</p>`);
+    });
+
+    test('Keeps text inert whose markers pair up within a value', async () => {
+      await assertInert((open, close) => `<p title="${open} '>${payload} ${close}">a</p>`);
+      await assertInert((open, close) => `<p title="${open} '>${payload} ${close}&quot;">a</p>`);
+    });
+
+    test('Keeps text inert whose markers pair up across the end of raw text and comments', async () => {
+      await assertInert((open, close) => `<script>a="${open}"</script><p title="${close}</script>${payload}">a</p>`);
+      await assertInert((open, close) => `<textarea>${open.replace('<', '&lt;')}</textarea><style>a{content:"${open}"}</style><p title="${close}</style>${payload}">a</p>`);
+    });
+
+    test('Keeps text inert whose markers pair up in nested documents', async () => {
+      const inner = (open, close) => `<p title='${open}' class='b' title='${close}' title='>${payload}'>a</p><p title='${open}'>a</p><p title='${close}' a='>${payload}'>a</p>`;
+      await assertInert((open, close) => `<iframe srcdoc="${inner(open, close)}"></iframe>`);
+      await assertInert((open, close) => `<script type="text/html">${inner(open, close)}</script>`);
+    });
+
+    test('Keeps everything as written from where browsers read the markup differently, reporting it', async () => {
+      const messages = [];
+      const input = '<p  class="a">a</p><p  title="<%">b</p><p  title="%>">c</p>';
+      assert.strictEqual(await minify(input, { log: message => messages.push(message) }), '<p class="a">a</p><p  title="<%">b</p><p  title="%>">c</p>');
+      assert.ok(messages.some(message => /line 1, column 20 as written/.test(message)));
+    });
+
+    test('Minifies around template code that holds the quotes of its value', async () => {
+      const options = { collapseWhitespace: true, removeAttributeQuotes: true };
+      assert.strictEqual(
+        await minify('<ul> <li  class="a"> <a  href="<%= url("a") %>"  class="b">a</a> </li> </ul> <p  class="c">b</p>', options),
+        '<ul><li class=a><a  href="<%= url("a") %>"  class="b">a</a></li></ul><p class=c>b</p>'
+      );
+      assert.strictEqual(
+        await minify('<a href="<?= $a["b"]->c ?>">a</a> <p  class="c">b</p>', options),
+        '<a href="<?= $a["b"]->c ?>">a</a><p class=c>b</p>'
+      );
+      assert.strictEqual(await minify('<a  title="<%= t(\'a\') %>"  class="b">a</a>', options), '<a title="<%= t(\'a\') %>" class=b>a</a>');
+    });
   });
 
   test('Applies `htmlmin:ignore`', async () => {
