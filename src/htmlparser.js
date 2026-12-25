@@ -582,7 +582,7 @@ export class HTMLParser {
       const source = handler.toSource(fullHtml.slice(pos, pos + match.advance));
       const close = findEndTagClose(source, 0);
       if (close === -1 || RE_MARKUP_WITHIN.test(source.slice(close + 1))) return keepsApart();
-      match.written = fullHtml.slice(pos + 1 + match.tagName.length, pos + match.advance - 1 - (match.unarySlash ? 1 : 0));
+      match.written = fullHtml.slice(pos + 1 + match.tagName.length, pos + match.advance - 1);
       return false;
     };
 

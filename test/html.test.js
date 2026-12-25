@@ -6489,6 +6489,31 @@ describe('HTML', () => {
       assert.strictEqual(await minify(html, { minifySVG: true }), html);
     });
 
+    test('Restores `htmlmin:ignore` blocks in SVG that is never closed', async () => {
+      const ignore = '<!-- htmlmin:ignore -->';
+      const rest = '<path class="<%"/><path class="%>"/></svg>';
+      assert.strictEqual(await minify(`<svg><g id="${ignore}a${ignore}"/>${rest}`, { minifySVG: true }), `<svg><g id="a"/>${rest}`);
+      assert.strictEqual(await minify(`<svg><g id="${ignore}a${ignore}"/>`, { minifySVG: true, partialMarkup: true }), '<svg><g id="a"/>');
+    });
+
+    test('Keeps template code as written in SVG scripts that hold encoded markup', async () => {
+      const input = '<svg><script type="text/html">&lt;p  class="a"><%= x %></script></svg>';
+      assert.strictEqual(await minify(input, { processScripts: ['text/html'] }), input);
+    });
+
+    test('Keeps the slash of tags kept as written', async () => {
+      for (const input of ['<div class="<%= t("a") %>" />a</div>', '<br class="<%= t("a") %>" />']) {
+        assert.strictEqual(await minify(input), input);
+      }
+    });
+
+    test('Reports `srcdoc` attributes kept for their template code', async () => {
+      const messages = [];
+      const input = '<iframe srcdoc="<p  class=\'a\'>b</p><%= x %>"></iframe>';
+      assert.strictEqual(await minify(input, { collapseWhitespace: true, log: message => messages.push(message) }), input);
+      assert.ok(messages.some(message => /`srcdoc`/.test(message)));
+    });
+
     test('Keeps template code protected in scripts and style sheets that `processScripts` does not cover', async () => {
       const options = { minifyCSS: true, minifyJS: true, processScripts: ['text/html'] };
       for (const input of ['<script>var a=\'<%= x %>\';</script>', '<style>a{content:\'<%= x %>\'}</style>']) {

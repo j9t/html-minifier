@@ -1071,8 +1071,12 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
 
   if (tag === 'iframe' && attrName === 'srcdoc') {
     // Fast path: Skip if nothing would change
-    // (what placeholders stand for is not decoded, so how browsers read it is unknown)
-    if (!shouldMinifyInnerHTML(options) || markers.some(marker => attrValue.indexOf(marker) !== -1)) {
+    if (!shouldMinifyInnerHTML(options)) {
+      return attrValue;
+    }
+    // What placeholders stand for is not decoded, so how browsers read it is unknown
+    if (markers.some(marker => attrValue.indexOf(marker) !== -1)) {
+      options.log('Keeping a `srcdoc` attribute as written, as it holds a custom fragment or `htmlmin:ignore` block');
       return attrValue;
     }
     return minifySrcdoc(attrValue, options, minifyHTMLSelf);
