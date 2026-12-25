@@ -6429,7 +6429,8 @@ describe('HTML', () => {
 
     test('Keeps text inert whose markers pair up across the end of raw text and comments', async () => {
       await assertInert((open, close) => `<script>a="${open}"</script><p title="${close}</script>${payload}">a</p>`);
-      await assertInert((open, close) => `<textarea>${open.replace('<', '&lt;')}</textarea><style>a{content:"${open}"}</style><p title="${close}</style>${payload}">a</p>`);
+      await assertInert((open, close) => `<style>a{content:"${open}"}</style><p title="${close}</style>${payload}">a</p>`);
+      await assertInert((open, close) => `<!-- ${open} --><p title="${close}-->${payload}">a</p>`);
     });
 
     test('Keeps text inert whose markers pair up in nested documents', async () => {
