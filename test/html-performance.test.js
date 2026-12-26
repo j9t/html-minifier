@@ -107,6 +107,10 @@ describe('HTML performance', () => {
       ['`style` attribute', ' ', run => `<p style="a:b${run}c;">x</p>`, {}],
       ['viewport `meta`', '1', run => `<meta name="viewport" content="${run}">`, {}],
       ['no-break spaces', '\xA0', run => `<p>a${run}b</p>`, { collapseWhitespace: true }],
+      // Text before `<html>` isn’t collapsed beforehand
+      ['text with `collapseNoBreakSpaces`', ' ', run => `&nbsp;a${run}b<html>`, { collapseWhitespace: true, collapseNoBreakSpaces: true }],
+      ['text with `collapseNoBreakSpaces` and `decodeEntities`', ' ', run => `&nbsp;a${run}b<html>`, { collapseWhitespace: true, collapseNoBreakSpaces: true, decodeEntities: true }],
+      ['text with `collapseNoBreakSpaces` and `preserveLineBreaks`', '\n', run => `&nbsp;a${run}b<html>`, { collapseWhitespace: true, collapseNoBreakSpaces: true, preserveLineBreaks: true }],
       ['script in a comment', '\n', run => `<script><!--${run}a()</script>`, { minifyJS: true }],
       ['CSS `url()`', 'url(', run => `<style>a{b:${run}}</style>`, { continueOnMinifyError: true, minifyCSS: true, minifyURLs: true }]
     ])) {
