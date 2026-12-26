@@ -1074,6 +1074,11 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
     if (!shouldMinifyInnerHTML(options)) {
       return attrValue;
     }
+    // What placeholders stand for is not decoded, so how browsers read it is unknown
+    if (markers.some(marker => attrValue.indexOf(marker) !== -1)) {
+      options.log('Keeping a `srcdoc` attribute as written, as it holds a custom fragment or `htmlmin:ignore` block');
+      return attrValue;
+    }
     return minifySrcdoc(attrValue, options, minifyHTMLSelf);
   }
 
@@ -1257,8 +1262,9 @@ function normalizeAttrFinish(attrName, attrNameOut, attrValue, attr, tag, tagOut
  * @param {boolean} isLast
  * @param {string | undefined} uidAttr
  * @param {string[]} markers - What custom fragment and `htmlmin:ignore` placeholders hold
+ * @param {((text: string) => string) | undefined} toSource - Puts back what placeholders stand for
  */
-function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, markers) {
+function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, markers, toSource) {
   const attrName = normalized.name;
   let attrValue = normalized.value;
   const attr = normalized.attr;
@@ -1266,7 +1272,8 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
   const readAsXML = Boolean(options.insideSVG) && Boolean(options.minifySVG);
 
   // SVGO reads the whole SVG block as XML, where every attribute carries a value
-  if (readAsXML && typeof attrValue === 'undefined') {
+  // (what has no assignment stands for all attributes of a tag kept as written)
+  if (readAsXML && typeof attrValue === 'undefined' && attr.customAssign !== '') {
     attrValue = '';
   }
 
@@ -1308,13 +1315,16 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
       if (options.removeAttributeQuotes || typeof options.quoteCharacter !== 'undefined' || needsEscaping || attrQuote === '') {
         attrQuote = chooseAttributeQuote(attrValue, options);
       }
-
-      // `indexOf` first, as values rarely hold the quote and as it’s cheaper than `replace`
-      if (attrQuote === '"') {
-        if (attrValue.indexOf('"') !== -1) attrValue = attrValue.replace(/"/g, '&#34;');
-      } else if (attrValue.indexOf("'") !== -1) {
-        attrValue = attrValue.replace(/'/g, '&#39;');
-      }
+    }
+    // What a placeholder stands for isn’t escaped, so it can’t move into quotes it holds
+    if (attr.quote && attrQuote !== attr.quote && toSource && toSource(attrValue).includes(attrQuote)) {
+      attrQuote = attr.quote;
+    }
+    // `indexOf` first, as values rarely hold the quote and as it’s cheaper than `replace`
+    if (attrQuote === '"') {
+      if (attrValue.indexOf('"') !== -1) attrValue = attrValue.replace(/"/g, '&#34;');
+    } else if (attrValue.indexOf("'") !== -1) {
+      attrValue = attrValue.replace(/'/g, '&#39;');
     }
     emittedAttrValue = attrQuote + attrValue + attrQuote;
     if (!isLast && !options.removeTagWhitespace) {

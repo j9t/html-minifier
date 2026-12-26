@@ -1349,6 +1349,24 @@ async function minifyHTML(value, options, partialMarkup) {
     value = value.replace(RE_LINE_BREAK_CR, '\n');
   }
 
+  // The source of text with placeholders in it, with the comments around `htmlmin:ignore` blocks
+  const patternFragments = uidAttr ? new RegExp('\\t?' + uidAttr + '([0-9]+)' + uidAttr + '\\t?', 'g') : null;
+  const patternIgnored = uidIgnore ? new RegExp('<!--' + uidIgnore + '([0-9]+)-->', 'g') : null;
+  const toSource = patternFragments || patternIgnored
+    ? (/** @type {string} */ text) => {
+        if (patternFragments && text.includes(/** @type {string} */ (uidAttr))) {
+          text = text.replace(patternFragments, (match, index) => ignoredCustomMarkupChunks[+index]?.[0] ?? match);
+        }
+        if (patternIgnored && text.includes(/** @type {string} */ (uidIgnore))) {
+          text = text.replace(patternIgnored, (match, index) => {
+            const content = ignoredMarkupChunks[+index];
+            return content === undefined ? match : '<!-- htmlmin:ignore -->' + content + '<!-- htmlmin:ignore -->';
+          });
+        }
+        return text;
+      }
+    : undefined;
+
   // Custom fragment and `htmlmin:ignore` placeholders hold these
   const markers = [uidAttr, uidIgnore].filter(marker => marker !== undefined);
 
@@ -2593,7 +2611,7 @@ async function minifyHTML(value, options, partialMarkup) {
             if (uidAttr && normalizedAttr.name.includes(uidAttr)) {
               markTagFragments(normalizedAttr.name);
             }
-            tagText += buildAttr(normalizedAttr, tag, hasUnarySlash, optionsTag, i === lastKeptIndex, uidAttr, markers);
+            tagText += buildAttr(normalizedAttr, tag, hasUnarySlash, optionsTag, i === lastKeptIndex, uidAttr, markers, toSource);
           }
         }
       } else {
@@ -2606,7 +2624,7 @@ async function minifyHTML(value, options, partialMarkup) {
             if (uidAttr && normalizedAttr.name.includes(uidAttr)) {
               markTagFragments(normalizedAttr.name);
             }
-            const builtAttr = buildAttr(normalizedAttr, tag, hasUnarySlash, optionsTag, i === lastKeptIndex, uidAttr, markers);
+            const builtAttr = buildAttr(normalizedAttr, tag, hasUnarySlash, optionsTag, i === lastKeptIndex, uidAttr, markers, toSource);
             // One entry with the tag name, so that no line break can come between them
             if (i === 0 && fragmentJoinsTag) {
               bufferSet(buffer.length - 1, (buffer[buffer.length - 1] ?? '') + builtAttr);
@@ -2647,7 +2665,7 @@ async function minifyHTML(value, options, partialMarkup) {
   // A start tag’s entries as `emitStartTag` writes them, but without IDs
   function buildStartTagWithoutIDs(/** @type {Array<{name: string, value: string | undefined, attr: HTMLAttribute} | undefined>} */ normalizedAttrs, /** @type {string} */ tag, /** @type {string} */ tagHead, /** @type {string | boolean | undefined} */ hasUnarySlash, /** @type {ProcessedOptions} */ optionsTag) {
     const kept = normalizedAttrs.filter(attr => attr !== undefined && attr.name.toLowerCase() !== 'id');
-    const attrsBuilt = kept.map((attr, i) => buildAttr(/** @type {{name: string, value: string | undefined, attr: HTMLAttribute}} */ (attr), tag, hasUnarySlash, optionsTag, i === kept.length - 1, uidAttr, markers));
+    const attrsBuilt = kept.map((attr, i) => buildAttr(/** @type {{name: string, value: string | undefined, attr: HTMLAttribute}} */ (attr), tag, hasUnarySlash, optionsTag, i === kept.length - 1, uidAttr, markers, toSource));
     const entries = bufferTags
       ? [tagHead, ...(attrsBuilt.length ? [' ', ...attrsBuilt] : [])]
       : [tagHead + (attrsBuilt.length ? ' ' + attrsBuilt.join('') : '')];
@@ -2656,13 +2674,16 @@ async function minifyHTML(value, options, partialMarkup) {
   }
 
   // SVG subtree capture: When SVGO is active, record buffer positions for post-processing
-  /** @type {Array<{start: number, end: number, keepsTypes: boolean}>} */
+  /** @type {Array<{start: number, end: number, keepsTypes: boolean, keepsWritten: boolean}>} */
   const svgBlocks = [];
   let svgBufferStartIndex = -1;
   let svgDepth = 0;
   // Whether the block holds a `style` or `script` type that only as written keeps
   // the style sheet from applying or the script from running, which SVGO would change
   let svgKeepsTypes = false;
+  // Whether the block holds a tag that’s kept as written, or that SVGO,
+  // which writes double quotes, would break
+  let svgKeepsWritten = false;
   // HTML raw text in an SVG block, which XML cannot read as HTML does,
   // passes SVGO as a placeholder—a comment, as SVGO minifies `style` elements
   // wherever they are
@@ -2692,8 +2713,9 @@ async function minifyHTML(value, options, partialMarkup) {
     wantsNextTag: !!(options.collapseWhitespace || options.collapseInlineTagWhitespace || options.conservativeCollapse),
     // `keepClosingSlash` calls the slash meaningful, which decides how the input is read as well
     selfClosingSlash: options.keepClosingSlash,
+    toSource,
 
-    start: function (/** @type {string} */ tag, /** @type {HTMLAttribute[]} */ attrs, /** @type {boolean} */ unary, /** @type {string} */ unarySlash, /** @type {boolean} */ autoGenerated) {
+    start: function (/** @type {string} */ tag, /** @type {HTMLAttribute[]} */ attrs, /** @type {boolean} */ unary, /** @type {string} */ unarySlash, /** @type {boolean} */ autoGenerated, /** @type {string | undefined} */ written) {
       // `lowerTag` stays '' when no foreign content is around—the SVG/MathML
       // checks below can then never match, and no per-tag lowercasing is needed
       let lowerTag = '';
@@ -2892,7 +2914,8 @@ async function minifyHTML(value, options, partialMarkup) {
       const needsXMLSlash = unary && Boolean(options.insideSVG) && Boolean(options.minifySVG);
       // `foreignObject` and `annotation-xml` hold HTML, but are foreign elements themselves
       const optionsTag = useNameParentForTag ? optionsParent : options;
-      const hasUnarySlash = needsXMLSlash || (unarySlash && optionsTag.keepClosingSlash);
+      // `written` includes the slash, if there is one
+      const hasUnarySlash = written === undefined && (needsXMLSlash || (unarySlash && optionsTag.keepClosingSlash));
 
       if (mergeRecords) {
         // An element inside one to merge (in SVG, a `script` may hold some) keeps it apart
@@ -2922,7 +2945,21 @@ async function minifyHTML(value, options, partialMarkup) {
         }
       }
 
-      const fragmentJoinsTag = uidAttrExactPattern ? joinFragmentAttrs(attrs) : false;
+      if (written !== undefined) {
+        // Without an assignment, as SVG would get an empty value otherwise
+        /** @type {HTMLAttribute} */
+        const attr = { name: written, customAssign: '', customOpen: '', customClose: '', quote: '' };
+        opaqueAttrs.add(attr);
+        attrs = [attr];
+        if (mergeRecord) mergeRecord.key = null;
+        if (svgDepth > 0) svgKeepsWritten = true;
+      } else if (svgDepth > 0 && toSource && !svgKeepsWritten) {
+        svgKeepsWritten = attrs.some((attr) => {
+          const source = attr.value ? toSource(attr.value) : attr.value;
+          return source !== attr.value && source?.includes('"');
+        });
+      }
+      const fragmentJoinsTag = written !== undefined || (uidAttrExactPattern ? joinFragmentAttrs(attrs) : false);
       // Whatever runs into the tag name has to stay first
       const tagFragment = fragmentJoinsTag ? attrs.shift() : undefined;
 
@@ -3223,7 +3260,8 @@ async function minifyHTML(value, options, partialMarkup) {
       if (lowerTag === 'svg' && options.minifySVG && svgDepth > 0) {
         svgDepth--;
         if (svgDepth === 0 && svgBufferStartIndex >= 0) {
-          svgBlocks.push({ start: svgBufferStartIndex, end: buffer.length, keepsTypes: svgKeepsTypes });
+          svgBlocks.push({ start: svgBufferStartIndex, end: buffer.length, keepsTypes: svgKeepsTypes, keepsWritten: svgKeepsWritten });
+          svgKeepsWritten = false;
           svgBufferStartIndex = -1;
           svgKeepsTypes = false;
         }
@@ -3275,8 +3313,9 @@ async function minifyHTML(value, options, partialMarkup) {
           text = foreign ? decodeForeignText(text, decode) : decode(text);
         }
         text = charsCollapse(text);
-        if (needsProcessScript) {
-          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0);
+        // Text is escaped again in foreign content, which template code put back in it must not be
+        if (needsProcessScript && !(foreign && toSource && toSource(text) !== text)) {
+          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0, toSource);
         }
         if (needsMinifyJS || needsMinifyCSS) {
           text = replaceNUL(text);
@@ -3288,7 +3327,7 @@ async function minifyHTML(value, options, partialMarkup) {
           if (!fallbackDepth || typeof minified !== 'string' || minified.search(RE_FALLBACK_END) === -1) text = minified;
         }
         if (needsMinifyCSS) {
-          // Style sheets that may be merged are minified once that is known, by run; except
+          // Style sheets that may be merged are minified once that’s known, by run; except
           // under `removeEmptyElements`, which needs to know now whether CSS minifies to nothing,
           // where that only goes for CSS that joins a run
           if (mergeRecord?.kind === 'style' && mergeRecord.key !== null && (!options.removeEmptyElements || joinsStyleRun(mergeRecord, text))) {
@@ -3315,7 +3354,7 @@ async function minifyHTML(value, options, partialMarkup) {
       commentFinalize(text);
     },
     // Kept as written, as content may be inserted at one (`<template for>`);
-    // so is a tag that is never closed, with what follows
+    // so is a tag that’s never closed, with what follows
     processingInstruction: function (/** @type {string} */ text, /** @type {boolean | undefined} */ isRest) {
       hasChars = true;
       restKept = Boolean(isRest);
@@ -3357,12 +3396,21 @@ async function minifyHTML(value, options, partialMarkup) {
   // Post-processing: Optimize SVG blocks with SVGO
   // Run all SVGO calls in parallel, then splice results in reverse to preserve indices
   const minifySVG = options.minifySVG;
+  if (minifySVG && uidIgnore) {
+    // Attribute values were escaped for SVGO, placeholders in them included
+    // (also in SVG that’s never closed, which SVGO doesn’t get)
+    const escaped = '&lt;!--' + uidIgnore;
+    for (let i = 0; i < buffer.length; i++) {
+      const entry = buffer[i] ?? '';
+      if (entry.includes(escaped)) bufferSet(i, entry.replaceAll(escaped, '<!--' + uidIgnore));
+    }
+  }
   if (minifySVG && svgBlocks.length) {
     // Raw text in HTML content holds `htmlmin:ignore` placeholders as text, passing SVGO as a token
     const ignoreTokens = uidIgnore
       ? svgRawTexts.flatMap((text, index) => text.includes(uidIgnore) ? ['/*!' + uidSVGRawText + index + '*/'] : [])
       : [];
-    const optimized = await Promise.all(svgBlocks.map(({ start, end, keepsTypes }) => {
+    const optimized = await Promise.all(svgBlocks.map(({ start, end, keepsTypes, keepsWritten }) => {
       const source = buffer.slice(start, end).join('');
       // `htmlmin:ignore` placeholders are comments, which SVGO drops with what they stand for.
       // (Keeping them, or lifting the markup out and dropping it back in, wouldn’t be safe,
@@ -3370,12 +3418,10 @@ async function minifyHTML(value, options, partialMarkup) {
       // like references to IDs and definitions it then removes or renames.)
       if (uidIgnore && (source.includes(uidIgnore) || ignoreTokens.some((token) => source.includes(token)))) {
         options.log('Skipping SVGO for an `svg` element holding `htmlmin:ignore` markup, which SVGO would drop');
-        // Attribute values were escaped for SVGO, placeholders in them included
-        const escaped = '&lt;!--' + uidIgnore;
-        for (let i = start; i < end; i++) {
-          const entry = buffer[i] ?? '';
-          if (entry.includes(escaped)) bufferSet(i, entry.replaceAll(escaped, '<!--' + uidIgnore));
-        }
+        return null;
+      }
+      if (keepsWritten) {
+        options.log('Skipping SVGO for an `svg` element holding a custom fragment or `htmlmin:ignore` block with quotes, which SVGO could break');
         return null;
       }
       // @@ Keep configured SVGO plugins running (e.g., `removeScripts`)?

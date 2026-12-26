@@ -166,15 +166,17 @@ function breaksRawText(content, tag) {
  * @param {Array<{name: string, value?: string | undefined}>} currentAttrs
  * @param {Function} minifyHTML
  * @param {boolean} insideFallback - Whether an element around it, like `noscript`, ends at its end tag here, too
+ * @param {((text: string) => string) | undefined} toSource - Puts back what placeholders stand for
  */
-async function processScript(text, options, tag, currentAttrs, minifyHTML, insideFallback) {
+async function processScript(text, options, tag, currentAttrs, minifyHTML, insideFallback, toSource) {
   const type = findAttr(currentAttrs, 'type')?.value;
   if (tag === 'script' && isJsonScriptType(type)) {
     return options.minifyJSON ? minifyJson(text, options) : text;
   }
   if (options.processScripts && type && options.processScripts.indexOf(type) > -1) {
-    // Minifying may decode what the template escapes for the element around it
-    const minified = await minifyHTML(text, options);
+    // Minifying may decode what the template escapes for the element around it;
+    // placeholders are put back, as what the markup holds is read with its own
+    const minified = await minifyHTML(toSource ? toSource(text) : text, options);
     return breaksRawText(minified, tag) || (insideFallback && minified.search(RE_FALLBACK_END) !== -1) ? text : minified;
   }
   return text;

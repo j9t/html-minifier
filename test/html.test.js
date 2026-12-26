@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'parse5';
 import { minify, getPreset } from '../src/htmlminifier.js';
 import { HTMLParser } from '../src/htmlparser.js';
 import { trimWhitespace, collapseWhitespaceAll, collapseWhitespace } from '../src/lib/whitespace.js';
@@ -6380,6 +6381,145 @@ describe('HTML', () => {
       await minify(wrap('<p title="&lt;/script&gt;">a</p>', 'style'), { decodeEntities: true, processScripts }),
       wrap('<p title="</script>">a</p>', 'style')
     );
+  });
+
+  describe('Template and ignore markers in untrusted text', () => {
+    const allOptions = { collapseWhitespace: true, decodeEntities: true, minifyCSS: true, minifyJS: true, processScripts: ['text/html'], removeAttributeQuotes: true, removeComments: true, sortAttributes: true };
+    const optionSets = [{}, { continueOnParseError: true }, { decodeEntities: true }, { quoteCharacter: '\'' }, { removeAttributeQuotes: true }, { removeTagWhitespace: true }, { minifySVG: true }, allOptions];
+    const pairs = [['<%', '%>'], ['<? ', '?>'], ['<!-- htmlmin:ignore -->', '<!-- htmlmin:ignore -->']];
+    const payload = '<img src=x onerror=alert(1)>';
+
+    function countHandlers(html) {
+      let count = 0;
+      const visit = node => {
+        for (const attr of node.attrs ?? []) {
+          if (attr.name === 'onerror') count++;
+          if (attr.name === 'srcdoc') visit(parse(attr.value));
+        }
+        for (const child of node.childNodes ?? []) visit(child);
+      };
+      visit(parse(html));
+      return count;
+    }
+
+    async function assertInert(build) {
+      for (const [open, close] of pairs) {
+        const input = build(open, close);
+        assert.strictEqual(countHandlers(input), 0, `Not inert to begin with: ${input}`);
+        for (const options of optionSets) {
+          const output = await minify(input, options);
+          assert.strictEqual(countHandlers(output), 0, `${JSON.stringify(options)}: ${output}`);
+        }
+      }
+    }
+
+    test('Keeps text inert whose markers pair up across elements', async () => {
+      await assertInert((open, close) => `<!DOCTYPE html><meta name="description" content="hi ${open}"><script>user={"bio":"${close}\\" a='${open}"}</script>` +
+        `<img src="/p.jpg" alt="${close}' a='${open}"><script type="application/ld+json">{"name":"${close}' b='\\">${payload}'>"}</script>`);
+    });
+
+    test('Keeps text inert whose markers pair up within a tag', async () => {
+      await assertInert((open, close) => `<p title="${open}" lang='${close}" title="' class="' ${close}${payload}">a</p>`);
+    });
+
+    test('Keeps text inert whose markers pair up within a value', async () => {
+      await assertInert((open, close) => `<p title="${open} '>${payload} ${close}">a</p>`);
+      await assertInert((open, close) => `<p title="${open} '>${payload} ${close}&quot;">a</p>`);
+    });
+
+    test('Keeps text inert whose markers pair up within an unquoted value', async () => {
+      await assertInert((open, close) => `<p title=${open}"onerror=alert(1)${close}>a</p>`);
+      await assertInert((open, close) => `<p title=${open}"'onerror=alert(1)${close} class=b>a</p>`);
+      await assertInert((open, close) => `<p title=${open}'"onerror=alert(1)'${close}>a</p>`);
+    });
+
+    test('Keeps text inert whose markers pair up after what already is kept as written', async () => {
+      const marker = '<!-- htmlmin:ignore -->';
+      const input = `<div ${marker}class="a"${marker}>a</div><p title=${marker}'"onerror=alert(1)'onerror=alert(1) ${marker}>b</p>`;
+      assert.strictEqual(countHandlers(input), 0);
+      const output = await minify(input, { continueOnParseError: true });
+      assert.strictEqual(countHandlers(output), 0, output);
+    });
+
+    test('Keeps text inert whose markers pair up within SVG', async () => {
+      await assertInert((open, close) => `<svg><path class='${open} "onerror=alert(1) ${close}' d="M0 0"/></svg>`);
+      await assertInert((open, close) => `<svg><path class=${open}"onerror=alert(1)${close} d="M0 0"/></svg>`);
+    });
+
+    test('Keeps text inert whose markers pair up across the end of raw text and comments', async () => {
+      await assertInert((open, close) => `<script>a="${open}"</script><p title="${close}</script>${payload}">a</p>`);
+      await assertInert((open, close) => `<style>a{content:"${open}"}</style><p title="${close}</style>${payload}">a</p>`);
+      await assertInert((open, close) => `<!-- ${open} --><p title="${close}-->${payload}">a</p>`);
+    });
+
+    test('Keeps text inert whose markers pair up in nested documents', async () => {
+      const inner = (open, close) => `<p title='${open}' class='b' title='${close}' title='>${payload}'>a</p><p title='${open}'>a</p><p title='${close}' a='>${payload}'>a</p>`;
+      await assertInert((open, close) => `<iframe srcdoc="${inner(open, close)}"></iframe>`);
+      await assertInert((open, close) => `<script type="text/html">${inner(open, close)}</script>`);
+    });
+
+    test('Keeps everything as written from where browsers read the markup differently, reporting it', async () => {
+      const messages = [];
+      const input = '<p  class="a">a</p><p  title="<%">b</p><p  title="%>">c</p>';
+      assert.strictEqual(await minify(input, { log: message => messages.push(message) }), '<p class="a">a</p><p  title="<%">b</p><p  title="%>">c</p>');
+      assert.ok(messages.some(message => /line 1, column 20 as written/.test(message)));
+    });
+
+    test('Minifies around template code that holds the quotes of its value', async () => {
+      const options = { collapseWhitespace: true, removeAttributeQuotes: true };
+      assert.strictEqual(
+        await minify('<ul> <li  class="a"> <a  href="<%= url("a") %>"  class="b">a</a> </li> </ul> <p  class="c">b</p>', options),
+        '<ul><li class=a><a  href="<%= url("a") %>"  class="b">a</a></li></ul><p class=c>b</p>'
+      );
+      assert.strictEqual(
+        await minify('<a href="<?= $a["b"]->c ?>">a</a> <p  class="c">b</p>', options),
+        '<a href="<?= $a["b"]->c ?>">a</a><p class=c>b</p>'
+      );
+      assert.strictEqual(await minify('<a  title="<%= t(\'a\') %>"  class="b">a</a>', options), '<a title="<%= t(\'a\') %>" class=b>a</a>');
+    });
+
+    test('Keeps SVG tags as written whose template code holds the quotes of its value', async () => {
+      const ignore = '<!-- htmlmin:ignore -->';
+      const path = '<path class="<%= url("a") %>" d="M0 0"/>';
+      assert.strictEqual(await minify(`<svg>${path}</svg>`, { minifySVG: true }), `<svg>${path}</svg>`);
+      // Other attributes still get back what `htmlmin:ignore` preserves
+      assert.strictEqual(await minify(`<svg><g id="${ignore}a${ignore}"/>${path}</svg>`, { minifySVG: true }), `<svg><g id="a"/>${path}</svg>`);
+      // No slash is added that would become part of an unquoted value
+      const html = '<svg><foreignObject><img alt="<%= t("a") %>" class=b></foreignObject></svg>';
+      assert.strictEqual(await minify(html, { minifySVG: true }), html);
+    });
+
+    test('Restores `htmlmin:ignore` blocks in SVG that is never closed', async () => {
+      const ignore = '<!-- htmlmin:ignore -->';
+      const rest = '<path class="<%"/><path class="%>"/></svg>';
+      assert.strictEqual(await minify(`<svg><g id="${ignore}a${ignore}"/>${rest}`, { minifySVG: true }), `<svg><g id="a"/>${rest}`);
+      assert.strictEqual(await minify(`<svg><g id="${ignore}a${ignore}"/>`, { minifySVG: true, partialMarkup: true }), '<svg><g id="a"/>');
+    });
+
+    test('Keeps template code as written in SVG scripts that hold encoded markup', async () => {
+      const input = '<svg><script type="text/html">&lt;p  class="a"><%= x %></script></svg>';
+      assert.strictEqual(await minify(input, { processScripts: ['text/html'] }), input);
+    });
+
+    test('Keeps the slash of tags kept as written', async () => {
+      for (const input of ['<div class="<%= t("a") %>" />a</div>', '<br class="<%= t("a") %>" />']) {
+        assert.strictEqual(await minify(input), input);
+      }
+    });
+
+    test('Reports `srcdoc` attributes kept for their template code', async () => {
+      const messages = [];
+      const input = '<iframe srcdoc="<p  class=\'a\'>b</p><%= x %>"></iframe>';
+      assert.strictEqual(await minify(input, { collapseWhitespace: true, log: message => messages.push(message) }), input);
+      assert.ok(messages.some(message => /`srcdoc`/.test(message)));
+    });
+
+    test('Keeps template code protected in scripts and style sheets that `processScripts` does not cover', async () => {
+      const options = { minifyCSS: true, minifyJS: true, processScripts: ['text/html'] };
+      for (const input of ['<script>var a=\'<%= x %>\';</script>', '<style>a{content:\'<%= x %>\'}</style>']) {
+        assert.strictEqual(await minify(input, options), input);
+      }
+    });
   });
 
   test('Applies `htmlmin:ignore`', async () => {
