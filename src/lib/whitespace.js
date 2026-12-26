@@ -113,24 +113,23 @@ function collapseWhitespaceAllKnown(str) {
 
 // A no-break space (`U+00A0`), narrow no-break space (`U+202F`), or figure space (`U+2007`),
 // literal or as a character reference; numeric references and `&nbsp` also work without
-// the semicolon in text
-const RE_NO_BREAK_SPACE_WS = /([ \n\r\t\f]*)(\xA0|\u202F|\u2007|&(?:nbsp;?|NonBreakingSpace;|numsp;|#0*(?:160|8239|8199)(?![0-9]);?|#[xX]0*(?:[aA]0|202[fF]|2007)(?![0-9a-fA-F]);?))([ \n\r\t\f]*)/g;
+// the semicolon in text; whitespace in front matches from the start of its run only,
+// so that long runs aren’t rescanned from each position
+const RE_NO_BREAK_SPACE_WS = /(?:(?<![ \n\r\t\f])([ \n\r\t\f]+))?(\xA0|\u202F|\u2007|&(?:nbsp;?|NonBreakingSpace;|numsp;|#0*(?:160|8239|8199)(?![0-9]);?|#[xX]0*(?:[aA]0|202[fF]|2007)(?![0-9a-fA-F]);?))([ \n\r\t\f]*)/g;
 // Decoded text holds references only as text, so there the characters alone count
-const RE_NO_BREAK_SPACE_CHAR_WS = /([ \n\r\t\f]*)([\xA0\u202F\u2007])([ \n\r\t\f]*)/g;
+const RE_NO_BREAK_SPACE_CHAR_WS = /(?:(?<![ \n\r\t\f])([ \n\r\t\f]+))?([\xA0\u202F\u2007])([ \n\r\t\f]*)/g;
 const RE_LINE_BREAK = /[\n\r]/;
 
 /**
  * @param {string} _match
- * @param {string} before
+ * @param {string | undefined} before
  * @param {string} noBreakSpace
  * @param {string} after
  */
-function keepLineBreaks(_match, before, noBreakSpace, after) {
+function keepLineBreaks(_match, before = '', noBreakSpace, after) {
   return (RE_LINE_BREAK.test(before) ? before : '') + noBreakSpace + (RE_LINE_BREAK.test(after) ? after : '');
 }
 
-// Callers pass text whose whitespace runs are already collapsed, as each match
-// rescans the run in front of it
 /**
  * @param {string} str
  * @param {{decodeEntities?: boolean | undefined, preserveLineBreaks?: boolean | undefined}} options
