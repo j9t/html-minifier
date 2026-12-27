@@ -944,8 +944,9 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
       if (attrValue.endsWith(';') && !/&#?[0-9a-zA-Z]+;$/.test(attrValue)) {
         attrValue = attrValue.slice(0, -1).trimEnd() + ';';
       }
-      // CSS of nothing but properties without values (`color:`, `margin:;padding:`) is empty
-      const dropEmpty = (/** @type {string} */ css) => css && /^(?:[a-z-]+:[;\s]*)+$/i.test(css) ? '' : css;
+      // CSS of nothing but properties without values (`color:`, `margin:;padding:`) is empty,
+      // except for custom properties (`--x:`)
+      const dropEmpty = (/** @type {string} */ css) => css && /^(?:(?!--)[a-z-]+:[;\s]*)+$/i.test(css) ? '' : css;
       if (options.minifyCSS === identity) {
         return dropEmpty(attrValue);
       }

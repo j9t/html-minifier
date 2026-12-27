@@ -209,7 +209,13 @@ describe('CSS', () => {
     output = '<div>Test</div>';
     assert.strictEqual(await minify(input, { minifyCSS: true, removeEmptyAttributes: true }), output);
 
-    // Multiple invalid properties
+    // Multiple invalid properties; custom properties may be empty, which differs from not being set
+    for (const css of ['--a:', '--a:;color:', 'color:;--a:']) {
+      input = `<div style="${css}">Test</div>`;
+      assert.strictEqual(await minify(input), input);
+      assert.match(await minify(input, { minifyCSS: true }), /--a:/);
+    }
+
     input = '<div style="color:;margin:;padding:">Test</div>';
     output = '<div>Test</div>';
     assert.strictEqual(await minify(input, { minifyCSS: true, removeEmptyAttributes: true }), output);
