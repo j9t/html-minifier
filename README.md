@@ -361,6 +361,8 @@ const result = await minify(html, {
 });
 ```
 
+In `style` attributes, the function receives CSS as browsers read it, with character references decoded (e.g., `"` for `&quot;`). Return it unescaped, too, because HM escapes what it returns.
+
 To exempt individual pieces of CSS, pass `canMinifyCSS` a synchronous function. It receives the CSS and its type—`undefined` for `style` elements, `'inline'` for `style` attributes, and `'media'` for `media` attributes. CSS for which it returns `false` comes out as if `minifyCSS` were off, so its URLs are not minified and its unused rules not removed, either. (Within `svg` elements, `minifySVG` has SVGO minify CSS as well—exempt those with [`canMinifySVG`](#svg-minification).)
 
 ```js
@@ -475,6 +477,8 @@ const result = await minify(html, {
   }
 });
 ```
+
+In event handlers, the function receives JavaScript as browsers read it, with character references decoded (e.g., `"` for `&quot;`). Return it unescaped, too, because HM escapes what it returns.
 
 To exempt individual pieces of JavaScript, pass `canMinifyJS` a synchronous function. It receives the JavaScript and whether it is inline—`true` for event handler attributes (e.g., `onclick`), `false` for `script` elements. JavaScript for which it returns `false` is left unminified, though `mergeScripts` still merges it with adjacent scripts:
 

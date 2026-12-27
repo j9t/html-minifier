@@ -81,6 +81,27 @@ function escapeReferences(value) {
   return value && value.indexOf('&') !== -1 ? value.replace(RE_AMP_REFERENCE_ATTR, '&amp;') : value;
 }
 
+/**
+ * Whether an escaped ampersand runs into a placeholder, for which a template may render the
+ * rest of a character reference (e.g., `&amp;<?= $a ?>`), so that it has to stay escaped
+ * @param {string} value - Attribute value, as written
+ * @param {string[]} markers - What custom fragment and `htmlmin:ignore` placeholders hold
+ * @param {(text: string) => string} toSource - Puts back what placeholders stand for
+ */
+function holdsOpenReference(value, markers, toSource) {
+  if (value.indexOf('&') === -1) {
+    return false;
+  }
+  return markers.some(marker => {
+    if (value.indexOf(marker) === -1) {
+      return false;
+    }
+    const pattern = new RegExp(`&(?:amp|#0*38|#x0*26);?#?[0-9a-z]*((?:\\t|<!--)${marker}[0-9]+${marker})`, 'gi');
+    // Placeholders include the whitespace around what they stand for
+    return Array.from(value.matchAll(pattern)).some(match => !/^\s/.test(toSource(/** @type {string} */ (match[1]))));
+  });
+}
+
 // Validators
 
 /**
@@ -956,8 +977,9 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
           // Left alone (e.g., by `canMinifyCSS`), the value stays as written
           if (result === code) return dropEmpty(attrValue);
           const minified = dropEmpty(result);
-          // With `decodeEntities`, `normalizeAttrFinish` escapes the value
-          return options.decodeEntities ? minified : escapeReferences(minified);
+          // With `decodeEntities`, `normalizeAttrFinish` escapes the value;
+          // decoded template delimiters would be template code
+          return options.decodeEntities ? minified : escapeReferences(minified).replace(/<(?=[?%!])/g, '&lt;');
         } catch (err) {
           if (!options.continueOnMinifyError) throw err;
           options.log(/** @type {Error} */ (err));
@@ -1174,11 +1196,16 @@ function chooseAttributeQuote(attrValue, options) {
  * @param {ProcessedOptions} options
  * @param {Function} minifyHTML
  * @param {string[]} [markers] - What custom fragment and `htmlmin:ignore` placeholders hold
+ * @param {(text: string) => string} [toSource] - Puts back what placeholders stand for
  */
-function normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers) {
+function normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, toSource) {
   const attrName = options.name(attr.name);
   const attrNameOut = nameAttrOut(attr, attrName, options);
   const attrValue = attr.value;
+
+  if (attrValue && markers?.length && toSource && holdsOpenReference(attrValue, markers, toSource)) {
+    return { attr, name: attrNameOut, value: attrValue.replace(RE_FALLBACK_END, '&lt;') };
+  }
 
   // Entity decoding requires a lazy import—async only while that import is unresolved
   if (options.decodeEntities && attrValue && attrValue.indexOf('&') !== -1) {

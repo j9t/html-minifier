@@ -7714,6 +7714,38 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps escaped ampersands escaped where a custom fragment may complete a character reference', async () => {
+    const all = { decodeEntities: true, minifyCSS: true, minifyJS: true };
+    for (const amp of ['&amp;', '&amp', '&#38;', '&#038;', '&#x26;']) {
+      for (const input of [
+        `<p style="--a: '${amp}<?= $a ?>'">x</p>`,
+        `<p style="--a: '${amp}copy<?= $a ?>'">x</p>`,
+        `<p style="--a: '${amp}#<%= a %>39;'">x</p>`,
+        `<p onclick="f( '${amp}<?= $a ?>' )">x</p>`
+      ]) {
+        assert.strictEqual(await minify(input, { minifyCSS: true, minifyJS: true }), input);
+        assert.strictEqual(await minify(input, all), input);
+      }
+      const title = `<p title="${amp}<?= $a ?>">x</p>`;
+      assert.strictEqual(await minify(title, all), title);
+    }
+
+    // References that templates write themselves stay, too; whitespace rules a reference out
+    assert.strictEqual(await minify('<p title="&lt;&#x<?= $a ?>;">x</p>', all), '<p title="<&#x<?= $a ?>;">x</p>');
+    assert.strictEqual(await minify('<p title="a &amp; <?= $a ?>">x</p>', all), '<p title="a & <?= $a ?>">x</p>');
+  });
+
+  test('Keeps escaped template delimiters in `style` attributes escaped', async () => {
+    for (const [input, output] of /** @type {Array<[string, string]>} */ ([
+      ["'&lt;?= 1 ?&gt;'; color: red", '"&lt;?= 1 ?>";color:red'],
+      ["'&lt;%= 1 %&gt;'; color: red", '"&lt;%= 1 %>";color:red'],
+      ["'&lt;!-- htmlmin:ignore --&gt;'; color: red", '"&lt;!-- htmlmin:ignore -->";color:red'],
+      ["'\\3c?= 1 ?&gt;'; color: red", '"&lt;?= 1 ?>";color:red']
+    ])) {
+      assert.strictEqual(await minify(`<p style="--a: ${input}">x</p>`, { minifyCSS: true }), `<p style='--a:${output}'>x</p>`);
+    }
+  });
+
   test('Keeps decoded end tags from ending `noscript`, `noframes`, and `noembed` elements', async () => {
     const code = 'img src=x onerror=alert(1)';
     for (const tag of ['noscript', 'noframes', 'noembed']) {
