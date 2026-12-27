@@ -7634,22 +7634,17 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { decodeEntities: false }), input);
     output = '<div style=\'font: "monospace"\'>foo$</div>';
     assert.strictEqual(await minify(input, { decodeEntities: true }), output);
-    // Lightning CSS can’t read HTML entities, so the CSS is kept
-    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
-    assert.strictEqual(await minify(input, { decodeEntities: false, minifyCSS: true }), input);
-    output = '<div style=\'font:"monospace"\'>foo$</div>'; // With `decodeEntities`, CSS becomes valid
+    // CSS is decoded for Lightning CSS to read, regardless of `decodeEntities`
+    output = '<div style=\'font:"monospace"\'>foo&dollar;</div>';
+    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    assert.strictEqual(await minify(input, { decodeEntities: false, minifyCSS: true }), output);
+    output = '<div style=\'font:"monospace"\'>foo$</div>';
     assert.strictEqual(await minify(input, { decodeEntities: true, minifyCSS: true }), output);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, decodeEntities: false }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, decodeEntities: true }));
-    await assert.rejects(
-      minify(input, { continueOnMinifyError: false, minifyCSS: true }),
-      { message: /Unexpected token/ },
-    );
-    await assert.rejects(
-      minify(input, { continueOnMinifyError: false, decodeEntities: false, minifyCSS: true }),
-      { message: /Unexpected token/ },
-    );
+    await assert.doesNotReject(minify(input, { continueOnMinifyError: false, minifyCSS: true }));
+    await assert.doesNotReject(minify(input, { continueOnMinifyError: false, decodeEntities: false, minifyCSS: true }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, decodeEntities: true, minifyCSS: true }));
 
     input = '<a href="/?foo=1&amp;bar=&lt;2&gt;">baz&lt;moo&gt;&copy;</a>';
@@ -7703,9 +7698,13 @@ describe('HTML', () => {
       [`<a onclick="f(&quot;&amp;amp;&quot;)">x</a>`, `<a onclick="f(&quot;&amp;amp;&quot;)">x</a>`, {}],
       [`<p style="--a:'\\26 #34;;color:red;'">x</p>`, `<p style='--a:"&amp;#34;;color:red;"'>x</p>`, { minifyCSS: true }],
       [`<p style="--a:'\\26 #34;;color:red;'">x</p>`, `<p style='--a:"&amp;#34;;color:red;"'>x</p>`, { minifyCSS: true, decodeEntities: true }],
-      [`<p style="background: url(a?b&amp;c)">x</p>`, `<p style="background:url(a?b&amp;c)">x</p>`, { minifyCSS: true }],
-      // With references in the source, too, which are which couldn’t be told apart
-      [`<p style="--b: '&amp;'; --a: '\\26 #34;;color:red;'">x</p>`, `<p style="--b: '&amp;'; --a: '\\26 #34;;color:red;'">x</p>`, { minifyCSS: true }],
+      [`<p style="background: url(a?b&amp;c)">x</p>`, `<p style="background:url(a?b&c)">x</p>`, { minifyCSS: true }],
+      [`<p style="--b: '&amp;amp;'; --a: '\\26 #34;;color:red;'">x</p>`, `<p style='--b:"&amp;amp;";--a:"&amp;#34;;color:red;"'>x</p>`, { minifyCSS: true }],
+      [`<p style="--a:&/**/quot;color: red">x</p>`, `<p style="--a:&amp;quot;color:red">x</p>`, { minifyCSS: true }],
+      [`<p style="--a:'\\201C'; background: url(https://example.com/a?b&amp;c)">x</p>`, `<p style='--a:"“";background:url(/a?b&c)'>x</p>`, { minifyCSS: true, minifyURLs: 'https://example.com/' }],
+      [`<p style="--a: &quot;&amp;amp;&quot;">x</p>`, `<p style="--a: &quot;&amp;amp;&quot;">x</p>`, {}],
+      // What fails to minify stays as written
+      [`<p style="--a: &quot;&amp;amp;&quot;">x</p>`, `<p style="--a: &quot;&amp;amp;&quot;">x</p>`, { minifyCSS: () => { throw new Error('x'); } }],
       [`<iframe srcdoc="<script>f('\\u0026lt;/script><img src=x onerror=g()>')</script>"></iframe>`, `<iframe srcdoc='<script>f("&amp;lt;/script><img src=x onerror=g()>")</script>'></iframe>`, { minifyJS: true }],
       [`<iframe srcdoc="<style>a{content:'\\26 lt;/style><img src=x onerror=g()>'}</style>"></iframe>`, `<iframe srcdoc='<style>a{content:"&amp;lt;/style><img src=x onerror=g()>"}</style>'></iframe>`, { minifyCSS: true }],
       // An event handler in `srcdoc` is read twice

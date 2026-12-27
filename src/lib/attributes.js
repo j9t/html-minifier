@@ -944,30 +944,27 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
       if (attrValue.endsWith(';') && !/&#?[0-9a-zA-Z]+;$/.test(attrValue)) {
         attrValue = attrValue.slice(0, -1).trimEnd() + ';';
       }
-      const originalAttrValue = attrValue;
-      const holdsReferences = !options.decodeEntities && attrValue.indexOf('&') !== -1;
-      // An escape may stand for an ampersand, which couldn’t be told from those of references
-      if (holdsReferences && attrValue.indexOf('\\') !== -1) {
-        return attrValue;
+      // CSS of nothing but properties without values (`color:`, `margin:;padding:`) is empty
+      const dropEmpty = (/** @type {string} */ css) => css && /^(?:[a-z-]+:[;\s]*)+$/i.test(css) ? '' : css;
+      if (options.minifyCSS === identity) {
+        return dropEmpty(attrValue);
       }
-      const finish = (/** @type {string} */ minified) => options.decodeEntities || holdsReferences ? minified : escapeReferences(minified);
-      const cssResult = options.minifyCSS(attrValue, 'inline', options.cssContext);
-      if (isThenable(cssResult)) {
-        return cssResult
-          .then((/** @type {string} */ minified) => {
-            // CSS of nothing but properties without values (`color:`, `margin:;padding:`) is empty
-            if (minified && /^(?:[a-z-]+:[;\s]*)+$/i.test(minified)) return '';
-            return finish(minified);
-          })
-          .catch((/** @type {Error} */ err) => {
-            if (!options.continueOnMinifyError) throw err;
-            options.log(err);
-            return originalAttrValue;
-          });
+      const minifyStyle = async (/** @type {string} */ code) => {
+        try {
+          const minified = dropEmpty(await options.minifyCSS(code, 'inline', options.cssContext) ?? code);
+          // With `decodeEntities`, `normalizeAttrFinish` escapes the value
+          return options.decodeEntities ? minified : escapeReferences(minified);
+        } catch (err) {
+          if (!options.continueOnMinifyError) throw err;
+          options.log(/** @type {Error} */ (err));
+          return attrValue;
+        }
+      };
+      // As with event handlers, minify what browsers read
+      if (!options.decodeEntities && attrValue.indexOf('&') !== -1) {
+        return getDecodeHTMLAttribute().then(decode => minifyStyle(decode(attrValue)));
       }
-      // Sync path (`minifyCSS` disabled—identity function)
-      if (cssResult && /^(?:[a-z-]+:[;\s]*)+$/i.test(cssResult)) return '';
-      return finish(cssResult ?? attrValue);
+      return minifyStyle(attrValue);
     }
     return attrValue;
   }
