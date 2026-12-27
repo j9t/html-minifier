@@ -10,7 +10,7 @@ import { wrapCSS, unwrapCSS } from './content.js';
 import { createSelectorPruner, findUnusedSymbols, normalizeUnusedCSSOptions } from './unused-css.js';
 import { getPreset, getPresetNames } from '../presets.js';
 import { optionDefinitions, optionDefaults } from './option-definitions.js';
-import { createDelimiters, formsDelimiters, guardCodeMinifier } from './delimiters.js';
+import { createDelimiters, formsTemplateCode, guardCodeMinifier } from './delimiters.js';
 
 /** @import { MinifierOptions, HTMLAttribute } from '../htmlminifier.js' */
 /** @import { Delimiters } from './delimiters.js' */
@@ -721,8 +721,8 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
           return text;
         }
 
-        // The URL parser drops line breaks and tabs, and may resolve what separates delimiters
-        const settle = (/** @type {string} */ result) => formsDelimiters(text, result, options.delimiters) ? text : result;
+        // The URL parser drops line breaks and tabs, which may separate delimiters
+        const settle = (/** @type {string} */ result) => formsTemplateCode(text, result, options.delimiters) ? text : result;
 
         const cached = /** @type {string | undefined} */ (instanceCache.get(text));
         if (cached !== undefined) {

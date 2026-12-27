@@ -90,7 +90,7 @@ import {
   processScript
 } from './lib/content.js';
 
-import { escapeJunction, formsDelimiters, formsDelimitersEscaped, formsDelimitersSpaced } from './lib/delimiters.js';
+import { escapeJunction, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG } from './lib/delimiters.js';
 import { declinesMinify, processOptions } from './lib/options.js';
 import { canScriptFollow, canStyleSheetsJoin, getMergeKey, holdsHashbang, isStrictScript, joinScripts, joinStyleSheets } from './lib/merging.js';
 import { toFragment, replaceCustomFragments, isMinifiedCSSSafe, isMinifiedJSSafe } from './lib/fragments.js';
@@ -1615,6 +1615,17 @@ async function minifyHTML(value, options, partialMarkup) {
     return [before, after];
   }
 
+  // The end of the text written last, back to the markup before it
+  function getTextBefore(/** @type {number} */ length) {
+    let text = '';
+    for (let i = buffer.length - 1; i >= 0 && text.length < length; i--) {
+      const entry = buffer[i] ?? '';
+      if (bufferTags?.[i] || (entry.charCodeAt(0) === 60 /* < */ && entry.charCodeAt(entry.length - 1) === 62 /* > */)) break;
+      text = entry + text;
+    }
+    return text.slice(-length);
+  }
+
   function recordContentOf(/** @type {MergeRecord} */ record) {
     return buffer.slice(record.content, record.end).join('');
   }
@@ -2441,9 +2452,9 @@ async function minifyHTML(value, options, partialMarkup) {
       });
     }
     // What was between this text and the one before may be gone
-    if (text && !rawText && buffer.length) {
-      const before = buffer[findNeighbors(buffer.length)[0]];
-      if (before && before.charCodeAt(before.length - 1) !== 62 /* > */) text = escapeJunction(before, text, options.delimiters);
+    if (text && !rawText) {
+      const before = getTextBefore(options.delimiters.reach);
+      if (before) text = escapeJunction(before, text, options.delimiters);
     }
     currentChars += text;
     if (text) {
@@ -3457,7 +3468,7 @@ async function minifyHTML(value, options, partialMarkup) {
       if (!keepsDelimiters) {
         const result = await minifySVG(source);
         // Also from CSS escapes, and by removing what separates text
-        if (typeof result !== 'string' || !formsDelimitersSpaced(source, result, options.delimiters)) return result;
+        if (typeof result !== 'string' || !formsTemplateCodeSVG(source, result, options.delimiters)) return result;
       }
       options.log('Skipping SVGO for an `svg` element holding escaped text, which SVGO would turn into template code');
       return null;

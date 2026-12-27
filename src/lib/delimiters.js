@@ -7,15 +7,16 @@
  * output instead could break actual template code next to it.
  */
 
-import { findLiteralsCSS, findLiteralsJS, replaceCustomFragments, toFragment } from './fragments.js';
-import { isThenable } from './utils.js';
+import { findLiteralsCSS, findLiteralsJS, hasTopLevelAlternation, replaceCustomFragments, toFragment } from './fragments.js';
+import { identity, isThenable } from './utils.js';
 
 /** @import { ProcessedOptions } from './options.js' */
 
 /**
- * @typedef {{pairs: [string, string][], opener: RegExp, openerAll: RegExp, patterns: ReturnType<typeof toFragment>[]}} Delimiters
- *  Opening and closing delimiters; `opener` finds an opening one, `openerAll` all of them,
- *  overlapping ones included, and `patterns` holds custom fragments without literal delimiters
+ * @typedef {{pairs: [string, string][], opener: RegExp, reach: number, patterns: ReturnType<typeof toFragment>[]}} Delimiters
+ *  Opening and closing delimiters; `opener` finds an opening one, `reach` is how much of the text
+ *  before other text may form one with it, and `patterns` holds custom fragments without literal
+ *  delimiters
  */
 
 // What common template engines and server-side includes use, whether or not `ignoreCustomFragments`
@@ -45,12 +46,16 @@ const pairsDefault = [
 
 const RE_LT = /</g;
 const RE_SPACE = /\s+/g;
+// What separates text and attribute values in SVG
+const RE_SVG_BOUNDARY = /[<>"']/;
+const fragmentStyle = toFragment(/<style[\s\S]*?<\/style>/);
 const RE_REGEXP_SPECIAL = /[\\^$.*+?()[\]{}|]/g;
 // Patterns for what the defaults above cover (like the default for PHP)
-const RE_PATTERN_COVERED = /^<(?:\\?%|\\\?)/;
+const RE_PATTERN_COVERED = /^<(?:\\?%|\\\?)(?![?*{])/;
 
-// No opening delimiter is longer where text meets
-const JUNCTION_LENGTH = 24;
+// How long matches of custom fragments without literal delimiters can’t be known,
+// while looking at all text before would take quadratic time
+const REACH_PATTERNS = 200;
 
 /**
  * @param {RegExp[]} [patterns] - `ignoreCustomFragments`
@@ -65,37 +70,61 @@ function createDelimiters(patterns = []) {
       if (!pairs.some(([open, close]) => open === fragment.open && close === fragment.close)) {
         pairs.push([fragment.open, fragment.close]);
       }
-    } else if (!RE_PATTERN_COVERED.test(pattern.source)) {
+    } else if (!RE_PATTERN_COVERED.test(pattern.source) || hasTopLevelAlternation(pattern.source)) {
       others.push(fragment);
     }
   }
   const source = pairs.map(([open]) => open.replace(RE_REGEXP_SPECIAL, '\\$&')).join('|');
-  return { pairs, opener: new RegExp(source), openerAll: new RegExp(`(?=${source})`, 'g'), patterns: others };
+  const reach = Math.max(others.length ? REACH_PATTERNS : 0, ...pairs.map(([open]) => open.length - 1));
+  return { pairs, opener: new RegExp(source), reach, patterns: others };
+}
+
+/**
+ * Count occurrences, overlapping ones included
+ * @param {string} text
+ * @param {string} part
+ */
+function countOf(text, part) {
+  let count = 0;
+  for (let index = text.indexOf(part); index !== -1; index = text.indexOf(part, index + 1)) count++;
+  return count;
+}
+
+/**
+ * @param {Map<string, number>} counts
+ * @param {string} key
+ */
+function increment(counts, key) {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+
+/**
+ * Whether anything is there more often than before
+ * @param {Map<string, number>} before
+ * @param {Map<string, number>} after
+ */
+function holdsMore(before, after) {
+  for (const [key, count] of after) {
+    if (count > (before.get(key) ?? 0)) return true;
+  }
+  return false;
 }
 
 /**
  * @param {string} text
  * @param {Delimiters} delimiters
+ * @param {(text: string) => string} [decode]
+ * @param {Map<string, number>} [counts]
+ * @returns {Map<string, number>} What custom fragments without literal delimiters match, and how often
  */
-function countOpeners(text, delimiters) {
-  return delimiters.opener.test(text) ? text.match(delimiters.openerAll)?.length ?? 0 : 0;
-}
-
-/**
- * @param {string} text
- * @param {Delimiters} delimiters
- * @returns {string[]} What custom fragments without literal delimiters match
- */
-function matchPatterns(text, delimiters) {
-  /** @type {string[]} */
-  const matches = [];
+function matchPatterns(text, delimiters, decode = identity, counts = new Map()) {
   if (delimiters.patterns.length) {
     replaceCustomFragments(text, delimiters.patterns, match => {
-      matches.push(match.trim());
+      increment(counts, decode(match.trim()));
       return match;
     });
   }
-  return matches;
+  return counts;
 }
 
 /**
@@ -108,12 +137,25 @@ function matchPatterns(text, delimiters) {
  */
 function formsDelimiters(source, output, delimiters) {
   if (source === output) return false;
-  const count = countOpeners(output, delimiters);
-  if (count && count > countOpeners(source, delimiters)) return true;
+  if (delimiters.opener.test(output) && delimiters.pairs.some(([open]) => countOf(output, open) > countOf(source, open))) {
+    return true;
+  }
   const matches = matchPatterns(output, delimiters);
-  if (!matches.length) return false;
-  const known = new Set(matchPatterns(source, delimiters));
-  return matches.some(match => !known.has(match));
+  return matches.size > 0 && holdsMore(matchPatterns(source, delimiters), matches);
+}
+
+/**
+ * Whether text has template code its source doesn’t have, where delimiters may also be gone, so
+ * that counting them wouldn’t tell
+ * @param {string} source
+ * @param {string} output
+ * @param {Delimiters} delimiters
+ * @returns {boolean}
+ */
+function formsTemplateCode(source, output, delimiters) {
+  if (source === output) return false;
+  const code = findTemplateCode([output], delimiters);
+  return code.size > 0 && holdsMore(findTemplateCode([source], delimiters), code);
 }
 
 /**
@@ -127,29 +169,39 @@ function formsDelimitersEscaped(source, output, delimiters) {
 }
 
 /**
- * As `formsDelimiters`, for markup in which code may have lost whitespace (`@media print { #a {`)
+ * As `formsTemplateCode`, for text and attribute values in SVG, while style sheets, which may
+ * hold the same characters once they lose whitespace (`@media print { #a {`), only have
+ * delimiters counted
  * @param {string} source
  * @param {string} output
  * @param {Delimiters} delimiters
  */
-function formsDelimitersSpaced(source, output, delimiters) {
-  return formsDelimiters(source, output, delimiters) &&
-    formsDelimiters(source.replace(RE_SPACE, ''), output.replace(RE_SPACE, ''), delimiters);
+function formsTemplateCodeSVG(source, output, delimiters) {
+  if (!delimiters.opener.test(output) && !delimiters.patterns.length) return false;
+  const findCode = (/** @type {string} */ svg) =>
+    findTemplateCode(replaceCustomFragments(svg, [fragmentStyle], () => ' ').split(RE_SVG_BOUNDARY), delimiters);
+  return holdsMore(findCode(source), findCode(output)) ||
+    (formsDelimiters(source, output, delimiters) &&
+      formsDelimiters(source.replace(RE_SPACE, ''), output.replace(RE_SPACE, ''), delimiters));
 }
 
 /**
  * Escape the start of text that would form a template delimiter with the text it now follows
- * @param {string} before
+ * @param {string} before - As much of it as `reach` tells
  * @param {string} text
  * @param {Delimiters} delimiters
  * @returns {string}
  */
 function escapeJunction(before, text, delimiters) {
-  const end = before.slice(-JUNCTION_LENGTH);
-  const start = text.slice(0, JUNCTION_LENGTH);
-  return countOpeners(end + start, delimiters) > countOpeners(end, delimiters) + countOpeners(start, delimiters)
-    ? `&#${text.charCodeAt(0)};${text.slice(1)}`
-    : text;
+  const joined = before + text.slice(0, delimiters.reach);
+  const forms = delimiters.pairs.some(([open]) => {
+    const start = joined.lastIndexOf(open, before.length - 1);
+    return start !== -1 && start + open.length > before.length;
+  }) || (delimiters.patterns.length > 0 &&
+    holdsMore(matchPatterns(text, delimiters, identity, matchPatterns(before, delimiters)), matchPatterns(before + text, delimiters)));
+  if (!forms) return text;
+  const code = /** @type {number} */ (text.codePointAt(0));
+  return `&#${code};${text.slice(code > 0xFFFF ? 2 : 1)}`;
 }
 
 // Minifiers change how code in literals is escaped, so it’s compared with its escapes decoded
@@ -171,23 +223,24 @@ function toCharacter(code) {
 
 /**
  * What template engines would read as template code in literals, each piece up to its closing
- * delimiter, or the end of the literal
+ * delimiter, or the end of the literal, and how often
  * @param {string[]} literals
  * @param {Delimiters} delimiters
- * @param {(text: string) => string} decode
- * @returns {Set<string>}
+ * @param {(text: string) => string} [decode]
+ * @returns {Map<string, number>}
  */
-function findTemplateCode(literals, delimiters, decode) {
-  const found = new Set();
+function findTemplateCode(literals, delimiters, decode = identity) {
+  /** @type {Map<string, number>} */
+  const found = new Map();
   for (const literal of literals) {
-    for (const match of matchPatterns(literal, delimiters)) found.add(decode(match));
+    matchPatterns(literal, delimiters, decode, found);
     if (!delimiters.opener.test(literal)) continue;
     for (const [open, close] of delimiters.pairs) {
       let start = literal.indexOf(open);
       while (start !== -1) {
         const closeStart = literal.indexOf(close, start + open.length);
         const end = closeStart === -1 ? literal.length : closeStart + close.length;
-        found.add(decode(literal.slice(start, end)));
+        increment(found, decode(literal.slice(start, end)));
         start = literal.indexOf(open, end);
       }
     }
@@ -213,10 +266,7 @@ function guardCodeMinifier(minify, isJS, options) {
       return output;
     }
     const settle = (/** @type {string[] | null} */ literals, /** @type {string[] | null} */ literalsSource) => {
-      if (literals && literalsSource) {
-        const known = findCode(literalsSource);
-        if ([...findCode(literals)].every(code => known.has(code))) return output;
-      }
+      if (literals && literalsSource && !holdsMore(findCode(literalsSource), findCode(literals))) return output;
       options.log('Keeping CSS or JavaScript as written, as minifying would turn escaped text into template code');
       return source;
     };
@@ -237,6 +287,7 @@ export {
   escapeJunction,
   formsDelimiters,
   formsDelimitersEscaped,
-  formsDelimitersSpaced,
+  formsTemplateCode,
+  formsTemplateCodeSVG,
   guardCodeMinifier
 };

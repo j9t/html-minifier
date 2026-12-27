@@ -723,6 +723,7 @@ async function findLiteralsJS(source, inline, isModule) {
 export {
   findLiteralsCSS,
   findLiteralsJS,
+  hasTopLevelAlternation,
   toDelimitedFragment,
   toFragment,
   replaceCustomFragments,
