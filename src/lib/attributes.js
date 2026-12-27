@@ -73,6 +73,50 @@ function escapeAttribute(value) {
   return value.replace(RE_ATTRIBUTE_ESCAPE, char => attributeEscapes[/** @type {'"' | '&' | '\u00A0'} */ (char)]);
 }
 
+/**
+ * Escape the ampersands that browsers would read as starting a character reference
+ * @param {string} value - Attribute value, decoded
+ */
+function escapeReferences(value) {
+  return value && value.indexOf('&') !== -1 ? value.replace(RE_AMP_REFERENCE_ATTR, '&amp;') : value;
+}
+
+const RE_REFERENCE = /&#?[0-9a-z]+;?/gi;
+const RE_DELIMITER_CHARS = /[#$%@[\]{}]/g;
+
+/**
+ * Escape the characters template delimiters consist of (e.g., `{{`) that a value refers to,
+ * as decoded they could be template code
+ * @param {string} value - Attribute value, minified
+ * @param {string} source - Attribute value, as written
+ * @param {(text: string) => string} decode - `decodeHTMLAttribute`
+ */
+function escapeDelimiters(value, source, decode) {
+  const referenced = new Set((source.match(RE_REFERENCE) ?? []).flatMap(reference => [...decode(reference)]));
+  return value.replace(RE_DELIMITER_CHARS, char => referenced.has(char) ? `&#${char.charCodeAt(0)};` : char);
+}
+
+/**
+ * Whether an escaped ampersand runs into a placeholder, for which a template may render the
+ * rest of a character reference (e.g., `&amp;<?= $a ?>`), so that it has to stay escaped
+ * @param {string} value - Attribute value, as written
+ * @param {string[]} markers - What custom fragment and `htmlmin:ignore` placeholders hold
+ * @param {(text: string) => string} toSource - Puts back what placeholders stand for
+ */
+function holdsOpenReference(value, markers, toSource) {
+  if (value.indexOf('&') === -1) {
+    return false;
+  }
+  return markers.some(marker => {
+    if (value.indexOf(marker) === -1) {
+      return false;
+    }
+    const pattern = new RegExp(`&(?:amp|#0*38|#x0*26);?#?[0-9a-z]*((?:\\t|<!--)${marker}[0-9]+(?:${marker}|-->))`, 'gi');
+    // Placeholders include the whitespace around what they stand for
+    return Array.from(value.matchAll(pattern)).some(match => !/^\s/.test(toSource(/** @type {string} */ (match[1]))));
+  });
+}
+
 // Validators
 
 /**
@@ -870,32 +914,28 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
 
   if (isEventAttr) {
     attrValue = trimWhitespace(attrValue).replace(/^javascript:\s*/i, '');
+    if (options.minifyJS === identity) {
+      return attrValue;
+    }
+    const minifyHandler = (/** @type {string} */ code) => {
+      const result = options.minifyJS(code, true);
+      // With `decodeEntities`, `normalizeAttrFinish` escapes the value
+      const finish = (/** @type {string} */ minified) => options.decodeEntities ? minified : escapeReferences(minified);
+      if (isThenable(result)) {
+        return result.then(finish, (/** @type {Error} */ err) => {
+          if (!options.continueOnMinifyError) throw err;
+          options.log(err);
+          return attrValue;
+        });
+      }
+      return finish(result);
+    };
     // Browsers decode attribute values before running event-handler JS—
     // decode first so the minifier gets valid JavaScript
-    if (!options.decodeEntities && options.minifyJS !== identity && attrValue.indexOf('&') !== -1) {
-      return getDecodeHTMLAttribute().then(decode => {
-        const decoded = decode(attrValue);
-        const result = options.minifyJS(decoded, true);
-        const reEncode = (/** @type {string} */ v) => (v && v.indexOf('&') !== -1) ? v.replace(RE_AMP_REFERENCE_ATTR, '&amp;') : v;
-        if (isThenable(result)) {
-          return result.then(reEncode, (/** @type {Error} */ err) => {
-            if (!options.continueOnMinifyError) throw err;
-            options.log(err);
-            return attrValue;
-          });
-        }
-        return reEncode(result);
-      });
+    if (!options.decodeEntities && attrValue.indexOf('&') !== -1) {
+      return getDecodeHTMLAttribute().then(decode => minifyHandler(decode(attrValue)));
     }
-    const result = options.minifyJS(attrValue, true);
-    if (isThenable(result)) {
-      return result.catch((/** @type {Error} */ err) => {
-        if (!options.continueOnMinifyError) throw err;
-        options.log(err);
-        return attrValue;
-      });
-    }
-    return result;
+    return minifyHandler(attrValue);
   }
 
   if (attrName === 'class') {
@@ -940,24 +980,35 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
       if (attrValue.endsWith(';') && !/&#?[0-9a-zA-Z]+;$/.test(attrValue)) {
         attrValue = attrValue.slice(0, -1).trimEnd() + ';';
       }
-      const originalAttrValue = attrValue;
-      const cssResult = options.minifyCSS(attrValue, 'inline', options.cssContext);
-      if (isThenable(cssResult)) {
-        return cssResult
-          .then((/** @type {string} */ minified) => {
-            // CSS of nothing but properties without values (`color:`, `margin:;padding:`) is empty
-            if (minified && /^(?:[a-z-]+:[;\s]*)+$/i.test(minified)) return '';
-            return minified;
-          })
-          .catch((/** @type {Error} */ err) => {
-            if (!options.continueOnMinifyError) throw err;
-            options.log(err);
-            return originalAttrValue;
-          });
+      // CSS of nothing but properties without values (`color:`, `margin:;padding:`) is empty,
+      // except for custom properties (`--x:`)
+      const dropEmpty = (/** @type {string} */ css) => css && /^(?:(?!--)[a-z-]+:[;\s]*)+$/i.test(css) ? '' : css;
+      if (options.minifyCSS === identity) {
+        return dropEmpty(attrValue);
       }
-      // Sync path (`minifyCSS` disabled—identity function)
-      if (cssResult && /^(?:[a-z-]+:[;\s]*)+$/i.test(cssResult)) return '';
-      return cssResult ?? attrValue;
+      const minifyStyle = async (/** @type {string} */ code, /** @type {(text: string) => string} */ decode = identity) => {
+        try {
+          const result = await options.minifyCSS(code, 'inline', options.cssContext) ?? code;
+          // Left alone (e.g., by `canMinifyCSS`), the value stays as written
+          if (result === code) return dropEmpty(attrValue);
+          const minified = dropEmpty(result);
+          // With `decodeEntities`, `normalizeAttrFinish` escapes the value
+          if (options.decodeEntities) return minified;
+          // Decoded template delimiters would be template code (unlike placeholders)
+          const escaped = escapeReferences(minified).replace(/<(?=[?%!])/g, (char, offset, text) =>
+            markers.some(marker => text.startsWith('<!--' + marker, offset)) ? char : '&lt;');
+          return escapeDelimiters(escaped, attrValue, decode);
+        } catch (err) {
+          if (!options.continueOnMinifyError) throw err;
+          options.log(/** @type {Error} */ (err));
+          return attrValue;
+        }
+      };
+      // As with event handlers, minify what browsers read
+      if (!options.decodeEntities && attrValue.indexOf('&') !== -1) {
+        return getDecodeHTMLAttribute().then(decode => minifyStyle(decode(attrValue), /** @type {(text: string) => string} */ (decode)));
+      }
+      return minifyStyle(attrValue);
     }
     return attrValue;
   }
@@ -1090,8 +1141,8 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
  *
  * Browsers resolve character references before parsing `srcdoc`, so an
  * entity-encoded document is decoded first (unless `decodeEntities` already
- * did) and re-encoded afterwards—but only then, so a literal value passes
- * through byte-identical.
+ * did) and re-encoded afterwards—but only then; in a literal value, only
+ * ampersands that would start a character reference are escaped.
  *
  * @param {string} attrValue
  * @param {ProcessedOptions} options
@@ -1121,7 +1172,9 @@ async function minifySrcdoc(attrValue, options, minifyHTMLSelf) {
 
   try {
     const minified = await minifyHTMLSelf(markup, srcdocOptions, true);
-    return wasEncoded ? escapeAttribute(minified) : minified;
+    if (wasEncoded) return escapeAttribute(minified);
+    // Minifying may have written references, too (e.g., from CSS and JavaScript escapes)
+    return options.decodeEntities ? minified : escapeReferences(minified);
   } catch (err) {
     if (!options.continueOnMinifyError) throw err;
     options.log(/** @type {Error} */ (err));
@@ -1161,11 +1214,25 @@ function chooseAttributeQuote(attrValue, options) {
  * @param {ProcessedOptions} options
  * @param {Function} minifyHTML
  * @param {string[]} [markers] - What custom fragment and `htmlmin:ignore` placeholders hold
+ * @param {(text: string) => string} [toSource] - Puts back what placeholders stand for
  */
-function normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers) {
+function normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, toSource) {
   const attrName = options.name(attr.name);
   const attrNameOut = nameAttrOut(attr, attrName, options);
   const attrValue = attr.value;
+
+  // What SVGO reads is decoded and has all its ampersands escaped
+  if (attrValue && markers?.length && toSource && !(options.insideSVG && options.minifySVG)) {
+    const minifiesDecoded = isEventAttribute(attrName, options, attrNameOut)
+      ? options.minifyJS !== identity
+      : attrName === 'style' && options.minifyCSS !== identity;
+    if ((minifiesDecoded || options.decodeEntities) && holdsOpenReference(attrValue, markers, toSource)) {
+      if (minifiesDecoded) {
+        return { attr, name: attrNameOut, value: attrValue.replace(RE_FALLBACK_END, '&lt;') };
+      }
+      options = { ...options, decodeEntities: false };
+    }
+  }
 
   // Entity decoding requires a lazy import—async only while that import is unresolved
   if (options.decodeEntities && attrValue && attrValue.indexOf('&') !== -1) {
@@ -1232,9 +1299,7 @@ function normalizeAttrFinish(attrName, attrNameOut, attrValue, attr, tag, tagOut
   if (attrValue && options.insideSVG && options.minifySVG) {
     attrValue = escapeXML(attrValue, true);
   } else if (options.decodeEntities && attrValue) {
-    if (attrValue.indexOf('&') !== -1) {
-      attrValue = attrValue.replace(RE_AMP_REFERENCE_ATTR, '&amp;');
-    }
+    attrValue = escapeReferences(attrValue);
     if (attrValue.indexOf('\r') !== -1) {
       attrValue = attrValue.replace(RE_CR, '&#13;');
     }

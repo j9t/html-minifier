@@ -4,10 +4,14 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [5.6.3] - 2026-12-27
 
 ### Fixed
 
+* Fixed the encoding of ampersands in attribute values with `minifyCSS` and `minifyJS` ([GHSA-xj2w-hgmw-33h3](https://github.com/j9t/html-minifier/security/advisories/GHSA-xj2w-hgmw-33h3)—thanks [@Jobzakung](https://github.com/Jobzakung)); `style` attributes that hold character references are now decoded before minification
+  - `style` and event handler attributes in which an escaped ampersand directly precedes a custom fragment (e.g., `&amp;<?= $a ?>`) or `htmlmin:ignore` block are now kept as written
+  - Functions passed to `minifyCSS` and `minifyJS` need to return code for attributes unescaped (e.g., `"`, not `&quot;`), as what they return is now always escaped
+* Fixed `style` attributes losing empty custom properties (e.g., `style="--x:"`), by default
 * Fixed `collapseNoBreakSpaces` taking quadratic time on long whitespace in text before `<html>`, or where a custom `canTrimWhitespace` returns `false`
 
 ## [5.6.2] - 2026-12-26

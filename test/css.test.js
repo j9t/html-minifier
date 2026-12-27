@@ -209,7 +209,13 @@ describe('CSS', () => {
     output = '<div>Test</div>';
     assert.strictEqual(await minify(input, { minifyCSS: true, removeEmptyAttributes: true }), output);
 
-    // Multiple invalid properties
+    // Multiple invalid properties; custom properties may be empty, which differs from not being set
+    for (const css of ['--a:', '--a:;color:', 'color:;--a:']) {
+      input = `<div style="${css}">Test</div>`;
+      assert.strictEqual(await minify(input), input);
+      assert.match(await minify(input, { minifyCSS: true }), /--a:/);
+    }
+
     input = '<div style="color:;margin:;padding:">Test</div>';
     output = '<div>Test</div>';
     assert.strictEqual(await minify(input, { minifyCSS: true, removeEmptyAttributes: true }), output);
@@ -1110,6 +1116,8 @@ describe('CSS', () => {
     test('Leaves the CSS unminified on a `false` return', async () => {
       const input = '<style>body { color: red; font-size: 12px; }</style>';
       assert.strictEqual(await minify(input, { minifyCSS: true, canMinifyCSS: () => false }), input);
+      const encoded = '<p style="font-family: &quot;Open Sans&quot;">x</p>';
+      assert.strictEqual(await minify(encoded, { minifyCSS: true, canMinifyCSS: () => false }), encoded);
       assert.strictEqual(
         await minify(input, { minifyCSS: true, canMinifyCSS: () => true }),
         '<style>body{color:red;font-size:12px}</style>'

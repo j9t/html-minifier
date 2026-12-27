@@ -476,6 +476,8 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         };
 
         // Skip the costly `replaceAsync` when URL minification is off
+        //
+        // @@ Skip `url()` in CSS strings, which is text (mind quadratic time on unclosed quotes)
         if (options.minifyURLs !== identity) {
           text = await replaceAsync(
             text,

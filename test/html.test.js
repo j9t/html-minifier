@@ -7634,22 +7634,17 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { decodeEntities: false }), input);
     output = '<div style=\'font: "monospace"\'>foo$</div>';
     assert.strictEqual(await minify(input, { decodeEntities: true }), output);
-    // Lightning CSS can’t read HTML entities, so the CSS is kept
-    assert.strictEqual(await minify(input, { minifyCSS: true }), input);
-    assert.strictEqual(await minify(input, { decodeEntities: false, minifyCSS: true }), input);
-    output = '<div style=\'font:"monospace"\'>foo$</div>'; // With `decodeEntities`, CSS becomes valid
+    // CSS is decoded for Lightning CSS to read, regardless of `decodeEntities`
+    output = '<div style=\'font:"monospace"\'>foo&dollar;</div>';
+    assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    assert.strictEqual(await minify(input, { decodeEntities: false, minifyCSS: true }), output);
+    output = '<div style=\'font:"monospace"\'>foo$</div>';
     assert.strictEqual(await minify(input, { decodeEntities: true, minifyCSS: true }), output);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, decodeEntities: false }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, decodeEntities: true }));
-    await assert.rejects(
-      minify(input, { continueOnMinifyError: false, minifyCSS: true }),
-      { message: /Unexpected token/ },
-    );
-    await assert.rejects(
-      minify(input, { continueOnMinifyError: false, decodeEntities: false, minifyCSS: true }),
-      { message: /Unexpected token/ },
-    );
+    await assert.doesNotReject(minify(input, { continueOnMinifyError: false, minifyCSS: true }));
+    await assert.doesNotReject(minify(input, { continueOnMinifyError: false, decodeEntities: false, minifyCSS: true }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, decodeEntities: true, minifyCSS: true }));
 
     input = '<a href="/?foo=1&amp;bar=&lt;2&gt;">baz&lt;moo&gt;&copy;</a>';
@@ -7691,6 +7686,108 @@ describe('HTML', () => {
     const options = { decodeEntities: true };
     assert.strictEqual(await minify('<p title="&copy b &#169 c">x</p>', options), '<p title="© b © c">x</p>');
     assert.strictEqual(await minify('<a href="?a&copy=1&copyb">x</a>', options), '<a href="?a&copy=1&copyb">x</a>');
+  });
+
+  test('Keeps ampersands that CSS and JavaScript escapes stand for from forming character references in attributes', async () => {
+    for (const [input, output, options] of /** @type {Array<[string, string, object]>} */ ([
+      [`<a onclick="f('\\u0026#34;);g()//')">x</a>`, `<a onclick='f("&amp;#34;);g()//")'>x</a>`, { minifyJS: true }],
+      [`<a onclick="f('\\x26quot\\x3B);g()//')">x</a>`, `<a onclick='f("&amp;quot;);g()//")'>x</a>`, { minifyJS: { engine: 'swc' } }],
+      [`<a onclick="f('\\u0026#34;);g()//')">x</a>`, `<a onclick='f("&amp;#34;);g()//")'>x</a>`, { minifyJS: true, decodeEntities: true }],
+      [`<a onclick="f('a \\u0026 b')">x</a>`, `<a onclick='f("a & b")'>x</a>`, { minifyJS: true }],
+      [`<a onclick="f('\\u0026#34;')">x</a>`, `<a onclick="f('&amp;#34;')">x</a>`, { minifyJS: (/** @type {string} */ text) => text.replace('\\u0026', '&') }],
+      [`<a onclick="f(&quot;&amp;amp;&quot;)">x</a>`, `<a onclick="f(&quot;&amp;amp;&quot;)">x</a>`, {}],
+      [`<p style="--a:'\\26 #34;;color:red;'">x</p>`, `<p style='--a:"&amp;#34;;color:red;"'>x</p>`, { minifyCSS: true }],
+      [`<p style="--a:'\\26 #34;;color:red;'">x</p>`, `<p style='--a:"&amp;#34;;color:red;"'>x</p>`, { minifyCSS: true, decodeEntities: true }],
+      [`<p style="background: url(a?b&amp;c)">x</p>`, `<p style="background:url(a?b&c)">x</p>`, { minifyCSS: true }],
+      [`<p style="--b: '&amp;amp;'; --a: '\\26 #34;;color:red;'">x</p>`, `<p style='--b:"&amp;amp;";--a:"&amp;#34;;color:red;"'>x</p>`, { minifyCSS: true }],
+      [`<p style="--a:&/**/quot;color: red">x</p>`, `<p style="--a:&amp;quot;color:red">x</p>`, { minifyCSS: true }],
+      [`<p style="--a:'\\201C'; background: url(https://example.com/a?b&amp;c)">x</p>`, `<p style='--a:"“";background:url(/a?b&c)'>x</p>`, { minifyCSS: true, minifyURLs: 'https://example.com/' }],
+      [`<p style="--a: &quot;&amp;amp;&quot;">x</p>`, `<p style="--a: &quot;&amp;amp;&quot;">x</p>`, {}],
+      // What fails to minify stays as written
+      [`<p style="--a: &quot;&amp;amp;&quot;">x</p>`, `<p style="--a: &quot;&amp;amp;&quot;">x</p>`, { minifyCSS: () => { throw new Error('x'); } }],
+      [`<iframe srcdoc="<script>f('\\u0026lt;/script><img src=x onerror=g()>')</script>"></iframe>`, `<iframe srcdoc='<script>f("&amp;lt;/script><img src=x onerror=g()>")</script>'></iframe>`, { minifyJS: true }],
+      [`<iframe srcdoc="<style>a{content:'\\26 lt;/style><img src=x onerror=g()>'}</style>"></iframe>`, `<iframe srcdoc='<style>a{content:"&amp;lt;/style><img src=x onerror=g()>"}</style>'></iframe>`, { minifyCSS: true }],
+      // An event handler in `srcdoc` is read twice
+      [`<iframe srcdoc="<a onclick='f(\`\\u0026#96;);g()//\`)'>x</a>"></iframe>`, `<iframe srcdoc="<a onclick='f(\`&amp;amp;#96;);g()//\`)'>x</a>"></iframe>`, { minifyJS: (/** @type {string} */ text) => text.replace('\\u0026', '&') }]
+    ])) {
+      assert.strictEqual(await minify(input, options), output);
+    }
+  });
+
+  test('Keeps escaped ampersands escaped where a custom fragment may complete a character reference', async () => {
+    const all = { decodeEntities: true, minifyCSS: true, minifyJS: true };
+    for (const amp of ['&amp;', '&amp', '&#38;', '&#038;', '&#x26;']) {
+      for (const input of [
+        `<p style="--a: '${amp}<?= $a ?>'">x</p>`,
+        `<p style="--a: '${amp}copy<?= $a ?>'">x</p>`,
+        `<p style="--a: '${amp}#<%= a %>39;'">x</p>`,
+        `<p onclick="f( '${amp}<?= $a ?>' )">x</p>`
+      ]) {
+        assert.strictEqual(await minify(input, { minifyCSS: true, minifyJS: true }), input);
+        assert.strictEqual(await minify(input, all), input);
+      }
+      const title = `<p title="${amp}<?= $a ?>">x</p>`;
+      assert.strictEqual(await minify(title, all), title);
+    }
+
+    // The same goes for ignored blocks
+    const ignore = '<!-- htmlmin:ignore -->';
+    for (const [input, output] of [[`&amp;${ignore}lt;${ignore}`, '&amp;lt;'], [`&amp;l${ignore}t${ignore};`, '&amp;lt;'], [`&#38;#${ignore}60;${ignore}`, '&#38;#60;']]) {
+      for (const decodeEntities of [false, true]) {
+        const options = { decodeEntities, minifyCSS: (/** @type {string} */ css) => css.replace(': ', ':'), minifyJS: (/** @type {string} */ js) => js.replace('( ', '(') };
+        assert.strictEqual(await minify(`<p style="--a: '${input}'">x</p>`, options), `<p style="--a: '${output}'">x</p>`);
+        assert.strictEqual(await minify(`<p onclick="f( '${input}')">x</p>`, options), `<p onclick="f( '${output}')">x</p>`);
+        assert.strictEqual(await minify(`<p title="${input}">x</p>`, options), `<p title="${output}">x</p>`);
+      }
+    }
+
+    // References that templates write themselves stay, too; whitespace rules a reference out
+    assert.strictEqual(await minify('<p title="&lt;&#x<?= $a ?>;">x</p>', all), '<p title="<&#x<?= $a ?>;">x</p>');
+    assert.strictEqual(await minify('<p title="a &amp; <?= $a ?>">x</p>', all), '<p title="a & <?= $a ?>">x</p>');
+
+    // Everything else still applies
+    const link = '<a href="https://example.com/?a&amp;<?= $a ?>">x</a>';
+    const minifyURLs = (/** @type {string} */ url) => url.replace('https://example.com', '');
+    for (const decodeEntities of [false, true]) {
+      assert.strictEqual(await minify(link, { decodeEntities, minifyURLs }), '<a href="/?a&amp;<?= $a ?>">x</a>');
+      assert.strictEqual(
+        await minify('<svg><path d="M0 0L9 9" aria-label="a&b&amp;<?= $a ?>"/></svg>', { decodeEntities, minifySVG: true }),
+        '<svg><path d="m0 0 9 9" aria-label="a&amp;b&amp;<?= $a ?>"/></svg>'
+      );
+    }
+  });
+
+  test('Keeps escaped template delimiters in `style` attributes escaped', async () => {
+    for (const [input, output] of /** @type {Array<[string, string]>} */ ([
+      ["'&lt;?= 1 ?&gt;'; color: red", '"&lt;?= 1 ?>";color:red'],
+      ["'&lt;%= 1 %&gt;'; color: red", '"&lt;%= 1 %>";color:red'],
+      ["'&lt;!-- htmlmin:ignore --&gt;'; color: red", '"&lt;!-- htmlmin:ignore -->";color:red'],
+      ["'\\3c?= 1 ?&gt;'; color: red", '"&lt;?= 1 ?>";color:red']
+    ])) {
+      assert.strictEqual(await minify(`<p style="--a: ${input}">x</p>`, { minifyCSS: true }), `<p style='--a:${output}'>x</p>`);
+    }
+
+    // Delimiters that `ignoreCustomFragments` may name
+    for (const [open, close] of [['&#123;&#123;', '&#125;&#125;'], ['&lbrace;&percnt;', '&percnt;&rbrace;'], ['&#x5b;&#x5b', '&#93;&#93;'], ['&lt;&#35;', '&#35;&gt;']]) {
+      const output = await minify(`<p style="--a: '${open} a ${close}'; width: 1%">x</p>`, { minifyCSS: (/** @type {string} */ css) => css.replace(/: /g, ':') });
+      assert.doesNotMatch(output, /\{\{|\{%|\[\[|<#/);
+      assert.match(output, /--a:'/);
+    }
+    assert.strictEqual(
+      await minify(`<p style="--a: '&#123;&#123;a&#125;&#125;'; color: #fff">x</p>`, { minifyCSS: true }),
+      `<p style='--a:"&#123;&#123;a&#125;&#125;";color:#fff'>x</p>`
+    );
+
+    // Blocks that are ignored are put back
+    const block = '<!-- htmlmin:ignore -->b<!-- htmlmin:ignore -->';
+    assert.strictEqual(
+      await minify(`<p style="--a: 'a${block}c &lt;!-- htmlmin:ignore --&gt;'">x</p>`, { minifyCSS: true }),
+      `<p style='--a:"abc &lt;!-- htmlmin:ignore -->"'>x</p>`
+    );
+    assert.strictEqual(
+      await minify(`<p style="--a: 'a${block}c'">x</p>`, { minifyCSS: (/** @type {string} */ css) => css.replace(': ', ':') }),
+      `<p style="--a:'abc'">x</p>`
+    );
   });
 
   test('Keeps decoded end tags from ending `noscript`, `noframes`, and `noembed` elements', async () => {

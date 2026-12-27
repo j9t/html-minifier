@@ -2982,7 +2982,7 @@ async function minifyHTML(value, options, partialMarkup) {
         const attr = /** @type {HTMLAttribute} */ (attrs[i]);
         const result = opaqueAttrs.has(attr)
           ? { name: attr.name, value: undefined, attr }
-          : normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers);
+          : normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, toSource);
         if (!anyThenable && isThenable(result)) {
           anyThenable = true;
         }
