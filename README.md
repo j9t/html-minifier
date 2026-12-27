@@ -817,6 +817,8 @@ HM can’t tell template code from text that looks like it. If you minify render
 
 HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in attribute values, scripts, style sheets, and comments. Where a block starts in one of them and ends elsewhere, so that browsers read the markup differently, HM keeps everything from there on as written (and reports it through `log`). This doesn’t cover delimiters in regular text, which patterns of your own may match without a `<` (e.g., `{{ … }}`).
 
+If a template engine runs after HM, text may hold that engine’s delimiters in escaped form (e.g., `&lt;%`, `\x3c%`, or `&#123;&#123;`). HM keeps them escaped, which includes the delimiters of common template engines and those of your `ignoreCustomFragments` patterns—CSS and JavaScript, attribute values, and text in which minifying would turn them into template code stay as written, or partially so. This doesn’t cover what functions of your own return for `minifyURLs`.
+
 **Important:** HM is no sanitizer. Escape or sanitize untrusted content before it gets into a page.
 
 ### ReDoS Protection

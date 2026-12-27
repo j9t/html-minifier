@@ -10,8 +10,10 @@ import { wrapCSS, unwrapCSS } from './content.js';
 import { createSelectorPruner, findUnusedSymbols, normalizeUnusedCSSOptions } from './unused-css.js';
 import { getPreset, getPresetNames } from '../presets.js';
 import { optionDefinitions, optionDefaults } from './option-definitions.js';
+import { createDelimiters, formsDelimiters, guardCodeMinifier } from './delimiters.js';
 
 /** @import { MinifierOptions, HTMLAttribute } from '../htmlminifier.js' */
+/** @import { Delimiters } from './delimiters.js' */
 
 /**
  * Per-document state handed to `minifyCSS`. Its closure hangs off the memoized
@@ -49,6 +51,7 @@ import { optionDefinitions, optionDefaults } from './option-definitions.js';
  *   canMinifyJS: ((text: string, inline?: boolean) => boolean) | null,
  *   canMinifySVG: ((text: string) => boolean) | null,
  *   removeUnusedCSS: {safelist: Array<string | RegExp>, scripts: boolean} | null,
+ *   delimiters: Delimiters,
  *   cssContext?: CSSContext,
  *   baseState?: {hasBase: boolean | undefined, selectedAttrs?: Set<string>, source: string},
  *   parallelJS?: boolean,
@@ -343,7 +346,8 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
     canMinifyCSS: null,
     canMinifyJS: null,
     canMinifySVG: null,
-    removeUnusedCSS: null
+    removeUnusedCSS: null,
+    delimiters: createDelimiters()
   };
 
   const parseRegExpArray = (/** @type {unknown} */ arr) => {
@@ -717,15 +721,18 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
           return text;
         }
 
+        // The URL parser drops line breaks and tabs, and may resolve what separates delimiters
+        const settle = (/** @type {string} */ result) => formsDelimiters(text, result, options.delimiters) ? text : result;
+
         const cached = /** @type {string | undefined} */ (instanceCache.get(text));
         if (cached !== undefined) {
-          return cached;
+          return settle(cached);
         }
 
         try {
           const result = relate(text);
           instanceCache.set(text, result);
-          return result;
+          return settle(result);
         } catch (err) {
           // Don’t cache errors
           if (!options.continueOnMinifyError) {
@@ -876,6 +883,10 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
       settledOptions[option] = null;
     }
   }
+
+  options.delimiters = createDelimiters(options.ignoreCustomFragments);
+  if (options.minifyCSS !== identity) options.minifyCSS = guardCodeMinifier(options.minifyCSS, false, options);
+  if (options.minifyJS !== identity) options.minifyJS = guardCodeMinifier(options.minifyJS, true, options);
 
   return options;
 };
