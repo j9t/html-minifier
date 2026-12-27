@@ -7693,6 +7693,28 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<a href="?a&copy=1&copyb">x</a>', options), '<a href="?a&copy=1&copyb">x</a>');
   });
 
+  test('Keeps ampersands that CSS and JavaScript escapes stand for from forming character references in attributes', async () => {
+    for (const [input, output, options] of /** @type {Array<[string, string, object]>} */ ([
+      [`<a onclick="f('\\u0026#34;);g()//')">x</a>`, `<a onclick='f("&amp;#34;);g()//")'>x</a>`, { minifyJS: true }],
+      [`<a onclick="f('\\x26quot\\x3B);g()//')">x</a>`, `<a onclick='f("&amp;quot;);g()//")'>x</a>`, { minifyJS: { engine: 'swc' } }],
+      [`<a onclick="f('\\u0026#34;);g()//')">x</a>`, `<a onclick='f("&amp;#34;);g()//")'>x</a>`, { minifyJS: true, decodeEntities: true }],
+      [`<a onclick="f('a \\u0026 b')">x</a>`, `<a onclick='f("a & b")'>x</a>`, { minifyJS: true }],
+      [`<a onclick="f('\\u0026#34;')">x</a>`, `<a onclick="f('&amp;#34;')">x</a>`, { minifyJS: (/** @type {string} */ text) => text.replace('\\u0026', '&') }],
+      [`<a onclick="f(&quot;&amp;amp;&quot;)">x</a>`, `<a onclick="f(&quot;&amp;amp;&quot;)">x</a>`, {}],
+      [`<p style="--a:'\\26 #34;;color:red;'">x</p>`, `<p style='--a:"&amp;#34;;color:red;"'>x</p>`, { minifyCSS: true }],
+      [`<p style="--a:'\\26 #34;;color:red;'">x</p>`, `<p style='--a:"&amp;#34;;color:red;"'>x</p>`, { minifyCSS: true, decodeEntities: true }],
+      [`<p style="background: url(a?b&amp;c)">x</p>`, `<p style="background:url(a?b&amp;c)">x</p>`, { minifyCSS: true }],
+      // With references in the source, too, which are which couldn’t be told apart
+      [`<p style="--b: '&amp;'; --a: '\\26 #34;;color:red;'">x</p>`, `<p style="--b: '&amp;'; --a: '\\26 #34;;color:red;'">x</p>`, { minifyCSS: true }],
+      [`<iframe srcdoc="<script>f('\\u0026lt;/script><img src=x onerror=g()>')</script>"></iframe>`, `<iframe srcdoc='<script>f("&amp;lt;/script><img src=x onerror=g()>")</script>'></iframe>`, { minifyJS: true }],
+      [`<iframe srcdoc="<style>a{content:'\\26 lt;/style><img src=x onerror=g()>'}</style>"></iframe>`, `<iframe srcdoc='<style>a{content:"&amp;lt;/style><img src=x onerror=g()>"}</style>'></iframe>`, { minifyCSS: true }],
+      // An event handler in `srcdoc` is read twice
+      [`<iframe srcdoc="<a onclick='f(\`\\u0026#96;);g()//\`)'>x</a>"></iframe>`, `<iframe srcdoc="<a onclick='f(\`&amp;amp;#96;);g()//\`)'>x</a>"></iframe>`, { minifyJS: (/** @type {string} */ text) => text.replace('\\u0026', '&') }]
+    ])) {
+      assert.strictEqual(await minify(input, options), output);
+    }
+  });
+
   test('Keeps decoded end tags from ending `noscript`, `noframes`, and `noembed` elements', async () => {
     const code = 'img src=x onerror=alert(1)';
     for (const tag of ['noscript', 'noframes', 'noembed']) {
