@@ -249,6 +249,20 @@ function findTemplateCode(literals, delimiters, decode = identity) {
 }
 
 /**
+ * Whether CSS has template delimiters its source doesn’t have outside of strings and URLs,
+ * as in custom properties: Characters that were escaped keep a backslash there, while `<`
+ * before others is nothing CSS uses. Whitespace doesn’t count, as in `.a\* {`.
+ * @param {string} source
+ * @param {string} output
+ * @param {Delimiters} delimiters
+ */
+function formsDelimitersInNames(source, output, delimiters) {
+  const sourceDense = output.indexOf('\\') === -1 ? '' : source.replace(RE_SPACE, '');
+  return delimiters.pairs.some(([open]) => countOf(output, '\\' + open) > countOf(sourceDense, '\\' + open) ||
+    (open.startsWith('<') && countOf(output, open) > countOf(source, open)));
+}
+
+/**
  * Have a code minifier return its input where the output would hold template code in strings,
  * regular expressions, and the like that the input doesn’t; anywhere else, code may well hold
  * the same characters (`[[1,2]]`, `class{#a}`), but nothing escaped
@@ -266,7 +280,8 @@ function guardCodeMinifier(minify, isJS, options) {
       return output;
     }
     const settle = (/** @type {string[] | null} */ literals, /** @type {string[] | null} */ literalsSource) => {
-      if (literals && literalsSource && !holdsMore(findCode(literalsSource), findCode(literals))) return output;
+      if (literals && literalsSource && !holdsMore(findCode(literalsSource), findCode(literals)) &&
+        (isJS || !formsDelimitersInNames(source, /** @type {string} */ (output), delimiters))) return output;
       options.log('Keeping CSS or JavaScript as written, as minifying would turn escaped text into template code');
       return source;
     };

@@ -7805,6 +7805,10 @@ describe('HTML', () => {
       ['<style>a::after{content: "\\7b\\7b a}}"}</style>', css],
       ['<style>a{background: url("\\7b\\7b a}}")}</style>', css],
       ['<style>[title="\\7b\\7b a}}"]{color: red}</style>', css],
+      ['<style>a{--a: \\3c%= a %>}</style>', css],
+      ['<style>a{--a: \\24{a}}</style>', css],
+      [`<p style="--a: \\3c%= a %>; color: red">x</p>`, css],
+      ['<p style="--a: \\3c?= a ?>; color: red">x</p>', { ...css, ...decode }],
       // SVG
       ['<svg><path d="M0 0L9 9" aria-label="&#123;&#123;a}}"></path></svg>', svg],
       ['<svg><text>&#123;&#123;a}}</text></svg>', svg],
@@ -7877,6 +7881,7 @@ describe('HTML', () => {
       ['<script>class A { #a = "\\x7b"; b() { return `${ this.#a }` } }</script>', '<script>class A{#a="{";b(){return`${this.#a}`}}</script>', all],
       ['<p onclick="f( [ [ 1 ] ], &quot;&#91;&quot; )">x</p>', `<p onclick='f([[1]],"[")'>x</p>`, all],
       ['<style>@media print { #a { content: "\\7b" } .a\\:b { color: red } }</style>', '<style>@media print{#a{content:"{"}.a\\:b{color:red}}</style>', all],
+      ['<style>.a\\* { color: red } .b\\{ { color: red }</style>', '<style>.a\\*,.b\\{{color:red}</style>', all],
       ['<iframe srcdoc="&lt;style&gt;@media print { #a { color: red } }&lt;/style&gt;"></iframe>', '<iframe srcdoc="<style>@media print{#a{color:red}}</style>"></iframe>', { minifyCSS: true }],
       ['<svg><g class="a-[[b].c]:d"><path d="M0 0L9 9" /></g></svg>', '<svg><g class="a-[[b].c]:d"><path d="m0 0 9 9"/></g></svg>', { minifySVG: true }],
       // Text that has no delimiters once escaped again
