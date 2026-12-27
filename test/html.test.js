@@ -7730,6 +7730,17 @@ describe('HTML', () => {
       assert.strictEqual(await minify(title, all), title);
     }
 
+    // The same goes for ignored blocks
+    const ignore = '<!-- htmlmin:ignore -->';
+    for (const [input, output] of [[`&amp;${ignore}lt;${ignore}`, '&amp;lt;'], [`&amp;l${ignore}t${ignore};`, '&amp;lt;'], [`&#38;#${ignore}60;${ignore}`, '&#38;#60;']]) {
+      for (const decodeEntities of [false, true]) {
+        const options = { decodeEntities, minifyCSS: (/** @type {string} */ css) => css.replace(': ', ':'), minifyJS: (/** @type {string} */ js) => js.replace('( ', '(') };
+        assert.strictEqual(await minify(`<p style="--a: '${input}'">x</p>`, options), `<p style="--a: '${output}'">x</p>`);
+        assert.strictEqual(await minify(`<p onclick="f( '${input}')">x</p>`, options), `<p onclick="f( '${output}')">x</p>`);
+        assert.strictEqual(await minify(`<p title="${input}">x</p>`, options), `<p title="${output}">x</p>`);
+      }
+    }
+
     // References that templates write themselves stay, too; whitespace rules a reference out
     assert.strictEqual(await minify('<p title="&lt;&#x<?= $a ?>;">x</p>', all), '<p title="<&#x<?= $a ?>;">x</p>');
     assert.strictEqual(await minify('<p title="a &amp; <?= $a ?>">x</p>', all), '<p title="a & <?= $a ?>">x</p>');

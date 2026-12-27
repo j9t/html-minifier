@@ -92,8 +92,8 @@ const RE_DELIMITER_CHARS = /[#$%@[\]{}]/g;
  * @param {(text: string) => string} decode - `decodeHTMLAttribute`
  */
 function escapeDelimiters(value, source, decode) {
-  const referenced = (source.match(RE_REFERENCE) ?? []).map(reference => decode(reference)).join('');
-  return value.replace(RE_DELIMITER_CHARS, char => referenced.includes(char) ? `&#${char.charCodeAt(0)};` : char);
+  const referenced = new Set((source.match(RE_REFERENCE) ?? []).flatMap(reference => [...decode(reference)]));
+  return value.replace(RE_DELIMITER_CHARS, char => referenced.has(char) ? `&#${char.charCodeAt(0)};` : char);
 }
 
 /**
@@ -111,7 +111,7 @@ function holdsOpenReference(value, markers, toSource) {
     if (value.indexOf(marker) === -1) {
       return false;
     }
-    const pattern = new RegExp(`&(?:amp|#0*38|#x0*26);?#?[0-9a-z]*((?:\\t|<!--)${marker}[0-9]+${marker})`, 'gi');
+    const pattern = new RegExp(`&(?:amp|#0*38|#x0*26);?#?[0-9a-z]*((?:\\t|<!--)${marker}[0-9]+(?:${marker}|-->))`, 'gi');
     // Placeholders include the whitespace around what they stand for
     return Array.from(value.matchAll(pattern)).some(match => !/^\s/.test(toSource(/** @type {string} */ (match[1]))));
   });
