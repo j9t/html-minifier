@@ -7766,6 +7766,17 @@ describe('HTML', () => {
       await minify(`<p style="--a: '&#123;&#123;a&#125;&#125;'; color: #fff">x</p>`, { minifyCSS: true }),
       `<p style='--a:"&#123;&#123;a&#125;&#125;";color:#fff'>x</p>`
     );
+
+    // Blocks that are ignored are put back
+    const block = '<!-- htmlmin:ignore -->b<!-- htmlmin:ignore -->';
+    assert.strictEqual(
+      await minify(`<p style="--a: 'a${block}c &lt;!-- htmlmin:ignore --&gt;'">x</p>`, { minifyCSS: true }),
+      `<p style='--a:"abc &lt;!-- htmlmin:ignore -->"'>x</p>`
+    );
+    assert.strictEqual(
+      await minify(`<p style="--a: 'a${block}c'">x</p>`, { minifyCSS: (/** @type {string} */ css) => css.replace(': ', ':') }),
+      `<p style="--a:'abc'">x</p>`
+    );
   });
 
   test('Keeps decoded end tags from ending `noscript`, `noframes`, and `noembed` elements', async () => {

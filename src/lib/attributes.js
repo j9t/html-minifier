@@ -994,8 +994,9 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
           const minified = dropEmpty(result);
           // With `decodeEntities`, `normalizeAttrFinish` escapes the value
           if (options.decodeEntities) return minified;
-          // Decoded template delimiters would be template code
-          const escaped = escapeReferences(minified).replace(/<(?=[?%!])/g, '&lt;');
+          // Decoded template delimiters would be template code (unlike placeholders)
+          const escaped = escapeReferences(minified).replace(/<(?=[?%!])/g, (char, offset, text) =>
+            markers.some(marker => text.startsWith('<!--' + marker, offset)) ? char : '&lt;');
           return escapeDelimiters(escaped, attrValue, decode);
         } catch (err) {
           if (!options.continueOnMinifyError) throw err;
