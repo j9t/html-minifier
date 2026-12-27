@@ -7733,6 +7733,17 @@ describe('HTML', () => {
     // References that templates write themselves stay, too; whitespace rules a reference out
     assert.strictEqual(await minify('<p title="&lt;&#x<?= $a ?>;">x</p>', all), '<p title="<&#x<?= $a ?>;">x</p>');
     assert.strictEqual(await minify('<p title="a &amp; <?= $a ?>">x</p>', all), '<p title="a & <?= $a ?>">x</p>');
+
+    // Everything else still applies
+    const link = '<a href="https://example.com/?a&amp;<?= $a ?>">x</a>';
+    const minifyURLs = (/** @type {string} */ url) => url.replace('https://example.com', '');
+    for (const decodeEntities of [false, true]) {
+      assert.strictEqual(await minify(link, { decodeEntities, minifyURLs }), '<a href="/?a&amp;<?= $a ?>">x</a>');
+      assert.strictEqual(
+        await minify('<svg><path d="M0 0L9 9" aria-label="a&b&amp;<?= $a ?>"/></svg>', { decodeEntities, minifySVG: true }),
+        '<svg><path d="m0 0 9 9" aria-label="a&amp;b&amp;<?= $a ?>"/></svg>'
+      );
+    }
   });
 
   test('Keeps escaped template delimiters in `style` attributes escaped', async () => {
@@ -7744,6 +7755,17 @@ describe('HTML', () => {
     ])) {
       assert.strictEqual(await minify(`<p style="--a: ${input}">x</p>`, { minifyCSS: true }), `<p style='--a:${output}'>x</p>`);
     }
+
+    // Delimiters that `ignoreCustomFragments` may name
+    for (const [open, close] of [['&#123;&#123;', '&#125;&#125;'], ['&lbrace;&percnt;', '&percnt;&rbrace;'], ['&#x5b;&#x5b', '&#93;&#93;'], ['&lt;&#35;', '&#35;&gt;']]) {
+      const output = await minify(`<p style="--a: '${open} a ${close}'; width: 1%">x</p>`, { minifyCSS: (/** @type {string} */ css) => css.replace(/: /g, ':') });
+      assert.doesNotMatch(output, /\{\{|\{%|\[\[|<#/);
+      assert.match(output, /--a:'/);
+    }
+    assert.strictEqual(
+      await minify(`<p style="--a: '&#123;&#123;a&#125;&#125;'; color: #fff">x</p>`, { minifyCSS: true }),
+      `<p style='--a:"&#123;&#123;a&#125;&#125;";color:#fff'>x</p>`
+    );
   });
 
   test('Keeps decoded end tags from ending `noscript`, `noframes`, and `noembed` elements', async () => {

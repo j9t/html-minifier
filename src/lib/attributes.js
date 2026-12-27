@@ -81,6 +81,21 @@ function escapeReferences(value) {
   return value && value.indexOf('&') !== -1 ? value.replace(RE_AMP_REFERENCE_ATTR, '&amp;') : value;
 }
 
+const RE_REFERENCE = /&#?[0-9a-z]+;?/gi;
+const RE_DELIMITER_CHARS = /[#$%@[\]{}]/g;
+
+/**
+ * Escape the characters template delimiters consist of (e.g., `{{`) that a value refers to,
+ * as decoded they could be template code
+ * @param {string} value - Attribute value, minified
+ * @param {string} source - Attribute value, as written
+ * @param {(text: string) => string} decode - `decodeHTMLAttribute`
+ */
+function escapeDelimiters(value, source, decode) {
+  const referenced = (source.match(RE_REFERENCE) ?? []).map(reference => decode(reference)).join('');
+  return value.replace(RE_DELIMITER_CHARS, char => referenced.includes(char) ? `&#${char.charCodeAt(0)};` : char);
+}
+
 /**
  * Whether an escaped ampersand runs into a placeholder, for which a template may render the
  * rest of a character reference (e.g., `&amp;<?= $a ?>`), so that it has to stay escaped
@@ -971,15 +986,17 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
       if (options.minifyCSS === identity) {
         return dropEmpty(attrValue);
       }
-      const minifyStyle = async (/** @type {string} */ code) => {
+      const minifyStyle = async (/** @type {string} */ code, /** @type {(text: string) => string} */ decode = identity) => {
         try {
           const result = await options.minifyCSS(code, 'inline', options.cssContext) ?? code;
           // Left alone (e.g., by `canMinifyCSS`), the value stays as written
           if (result === code) return dropEmpty(attrValue);
           const minified = dropEmpty(result);
-          // With `decodeEntities`, `normalizeAttrFinish` escapes the value;
-          // decoded template delimiters would be template code
-          return options.decodeEntities ? minified : escapeReferences(minified).replace(/<(?=[?%!])/g, '&lt;');
+          // With `decodeEntities`, `normalizeAttrFinish` escapes the value
+          if (options.decodeEntities) return minified;
+          // Decoded template delimiters would be template code
+          const escaped = escapeReferences(minified).replace(/<(?=[?%!])/g, '&lt;');
+          return escapeDelimiters(escaped, attrValue, decode);
         } catch (err) {
           if (!options.continueOnMinifyError) throw err;
           options.log(/** @type {Error} */ (err));
@@ -988,7 +1005,7 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
       };
       // As with event handlers, minify what browsers read
       if (!options.decodeEntities && attrValue.indexOf('&') !== -1) {
-        return getDecodeHTMLAttribute().then(decode => minifyStyle(decode(attrValue)));
+        return getDecodeHTMLAttribute().then(decode => minifyStyle(decode(attrValue), /** @type {(text: string) => string} */ (decode)));
       }
       return minifyStyle(attrValue);
     }
@@ -1203,8 +1220,17 @@ function normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, t
   const attrNameOut = nameAttrOut(attr, attrName, options);
   const attrValue = attr.value;
 
-  if (attrValue && markers?.length && toSource && holdsOpenReference(attrValue, markers, toSource)) {
-    return { attr, name: attrNameOut, value: attrValue.replace(RE_FALLBACK_END, '&lt;') };
+  // What SVGO reads is decoded and has all its ampersands escaped
+  if (attrValue && markers?.length && toSource && !(options.insideSVG && options.minifySVG)) {
+    const minifiesDecoded = isEventAttribute(attrName, options, attrNameOut)
+      ? options.minifyJS !== identity
+      : attrName === 'style' && options.minifyCSS !== identity;
+    if ((minifiesDecoded || options.decodeEntities) && holdsOpenReference(attrValue, markers, toSource)) {
+      if (minifiesDecoded) {
+        return { attr, name: attrNameOut, value: attrValue.replace(RE_FALLBACK_END, '&lt;') };
+      }
+      options = { ...options, decodeEntities: false };
+    }
   }
 
   // Entity decoding requires a lazy import—async only while that import is unresolved
