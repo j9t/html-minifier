@@ -1110,6 +1110,8 @@ describe('CSS', () => {
     test('Leaves the CSS unminified on a `false` return', async () => {
       const input = '<style>body { color: red; font-size: 12px; }</style>';
       assert.strictEqual(await minify(input, { minifyCSS: true, canMinifyCSS: () => false }), input);
+      const encoded = '<p style="font-family: &quot;Open Sans&quot;">x</p>';
+      assert.strictEqual(await minify(encoded, { minifyCSS: true, canMinifyCSS: () => false }), encoded);
       assert.strictEqual(
         await minify(input, { minifyCSS: true, canMinifyCSS: () => true }),
         '<style>body{color:red;font-size:12px}</style>'

@@ -951,7 +951,10 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
       }
       const minifyStyle = async (/** @type {string} */ code) => {
         try {
-          const minified = dropEmpty(await options.minifyCSS(code, 'inline', options.cssContext) ?? code);
+          const result = await options.minifyCSS(code, 'inline', options.cssContext) ?? code;
+          // Left alone (e.g., by `canMinifyCSS`), the value stays as written
+          if (result === code) return dropEmpty(attrValue);
+          const minified = dropEmpty(result);
           // With `decodeEntities`, `normalizeAttrFinish` escapes the value
           return options.decodeEntities ? minified : escapeReferences(minified);
         } catch (err) {
