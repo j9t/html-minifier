@@ -20,10 +20,12 @@ import { identity, isThenable } from './utils.js';
  */
 
 // What common template engines and server-side includes use, whether or not `ignoreCustomFragments`
-// names it; opening delimiters decide, as closing ones have no meaning without them
+// names it; opening delimiters decide, as closing ones have no meaning without them—except for
+// `%>`, which EJS removes anywhere, joining what’s around it (`&%>lt;`), so it’s listed by itself
 /** @type {[string, string][]} */
 const pairsDefault = [
   ['<%', '%>'],
+  ['%>', ''],
   ['<?', '?>'],
   ['<#', '>'],
   ['<@', '>'],
@@ -249,6 +251,15 @@ function escapeJunction(before, text, delimiters) {
   return forms(escaped) || formsDelimiters(text, escaped, delimiters) ? '<!---->' + text : escaped;
 }
 
+/**
+ * Write the end of a tag, which must not complete `%>` in a template
+ * @param {string} text - The tag up to its `>`
+ * @param {boolean | undefined} holdsTemplateCode
+ */
+function closeTag(text, holdsTemplateCode) {
+  return text + (holdsTemplateCode && text.endsWith('%') ? ' >' : '>');
+}
+
 // Minifiers change how code in literals is escaped, so it’s compared with its escapes decoded
 const decodeEscapesCSS = (/** @type {string} */ text) => text.indexOf('\\') === -1 ? text : text.replace(
   /\\(?:([0-9a-f]{1,6})\s?|(\n)|([^]))/gi,
@@ -327,8 +338,8 @@ function revealsEscaped(before, after, decode, find, joins = false) {
  * @param {Delimiters} delimiters
  */
 function formsDelimitersInNames(source, output, delimiters) {
-  // `<` before other characters is nothing CSS uses
-  if (delimiters.pairs.some(([open]) => open.startsWith('<') && countOf(output, open) > countOf(source, open))) return true;
+  // `<` before other characters, or `%>`, is nothing CSS uses
+  if (delimiters.pairs.some(([open]) => (open.startsWith('<') || open === '%>') && countOf(output, open) > countOf(source, open))) return true;
   // Comments may have separated others, while whitespace doesn’t count, as in `.a\{ {`
   if (source.indexOf('/*') !== -1) {
     // Ordinary CSS holds `*{`, and `{#` without its closing delimiter (`@media print{#a{`)
@@ -391,6 +402,7 @@ function guardCodeMinifier(minify, isJS, options) {
 }
 
 export {
+  closeTag,
   createDelimiters,
   escapeDelimiters,
   escapeJunction,

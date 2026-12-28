@@ -4,6 +4,13 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.6.5] - 2026-12-28
+
+### Fixed
+
+* Fixed cross-site scripting through closing template delimiters (`%>`) that minification forms in untrusted text and attribute values, and that EJS removes even without an opening one, with `decodeEntities`, `minifyCSS`, `minifyJS`, `minifyJSON`, `minifySVG`, and `removeAttributeQuotes`, and where what separates their characters is removed ([GHSA-83jv-p6jp-3v33](https://github.com/j9t/html-minifier/security/advisories/GHSA-83jv-p6jp-3v33)); escaped delimiters now stay escaped
+  - In files that contain `<%`, tags that would end in `%>` are now written with a space, as when `removeAttributeQuotes` turns `<p style="width:50%">` into `<p style=width:50% >`
+
 ## [5.6.4] - 2026-12-28
 
 ### Fixed

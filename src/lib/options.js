@@ -54,6 +54,7 @@ import { createDelimiters, formsTemplateCode, guardCodeMinifier } from './delimi
  *   delimiters: Delimiters,
  *   cssContext?: CSSContext,
  *   baseState?: {hasBase: boolean | undefined, selectedAttrs?: Set<string>, source: string},
+ *   holdsTemplateCode?: boolean,
  *   parallelJS?: boolean,
  *   usesSVGO?: boolean,
  *   nameParent?: ((name: string) => string) | undefined,
