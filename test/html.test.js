@@ -7899,6 +7899,7 @@ describe('HTML', () => {
       // The end of the tag would complete the delimiter
       ['<p title="a%"> onclick=a() x</p>', quotes, '<p title=a% > onclick=a() x</p>'],
       ['<p title=a%>x</p>', {}, '<p title=a% >x</p>'],
+      ['<p a% >x</p>', {}],
       ['<p title="a%" class="b">x</p>', quotes, '<p title=a% class=b>x</p>'],
       // Template code itself is fine
       ['<p title="<% a %>"><% b %></p>', { ...decode, ...quotes }]

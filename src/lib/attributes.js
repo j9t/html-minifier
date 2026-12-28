@@ -1375,7 +1375,9 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
   if (typeof attrValue === 'undefined' ||
       (options.collapseBooleanAttributes && !options.insideForeignContent && collapsesToBooleanName(options.namesAsWritten ? attrName.toLowerCase() : attrName, attrValue, tag, markers)) ||
       (options.collapseEmptyAttributes && attrValue === '' && (attr.customAssign ?? '=') === '=')) {
-    return attr.customOpen + attrName + (isLast ? '' : ' ') + attr.customClose;
+    // `>` would complete the template delimiter `%>`
+    const needsSpace = !isLast || (!hasUnarySlash && attrName.endsWith('%'));
+    return attr.customOpen + attrName + (needsSpace ? ' ' : '') + attr.customClose;
   }
 
   const shouldAddQuotes = (
