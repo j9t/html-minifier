@@ -2453,7 +2453,7 @@ async function minifyHTML(value, options, partialMarkup) {
     }
     // What was between this text and the one before may be gone
     if (text && !rawText) {
-      const before = getTextBefore(options.delimiters.reach);
+      const before = getTextBefore(options.delimiters.reach + 1);
       if (before) text = escapeJunction(before, text, options.delimiters);
     }
     currentChars += text;

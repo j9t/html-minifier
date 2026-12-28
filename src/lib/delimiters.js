@@ -48,14 +48,20 @@ const RE_LT = /</g;
 const RE_SPACE = /\s+/g;
 // What separates text and attribute values in SVG
 const RE_SVG_BOUNDARY = /[<>"']/;
+// Comments after an escape, which minifying removes
+const RE_ESCAPE_COMMENTS = /(\\(?:[\da-f]{1,6}\s?|[^]))(?:\/\*[^]*?(?:\*\/|$))+/gi;
 const fragmentStyle = toFragment(/<style[\s\S]*?<\/style>/);
 const RE_REGEXP_SPECIAL = /[\\^$.*+?()[\]{}|]/g;
-// Patterns for what the defaults above cover (like the default for PHP)
-const RE_PATTERN_COVERED = /^<(?:\\?%|\\\?)(?![?*{])/;
+// Patterns starting with an opening delimiter from above (like the default for PHP);
+// digits after `{` would make for a quantifier
+const RE_PATTERN_COVERED = /^(?:<(?:\\?[%#@]|\\\?)|\\?\{(?:\\?[{%#!]|\\\$)|(?:\\?[#@]|\\[$*])\\?\{|\\\[(?:\\?[%#]|\\[[(]))(?![?*{\d])/;
 
 // How long matches of custom fragments without literal delimiters can’t be known,
-// while looking at all text before would take quadratic time
+// while looking at all text before would take quadratic time, so text following
+// more than this is always escaped
 const REACH_PATTERNS = 200;
+// Character references and placeholders (for custom fragments and SVG text) escaping would break
+const RE_UNESCAPABLE = /^(?:&#?\w+;?|\s*u[\da-f]{32}\d+u[\da-f]{32}\t?|\/\*!u[\da-f]{32}\d+\*\/)+/;
 
 /**
  * @param {RegExp[]} [patterns] - `ignoreCustomFragments`
@@ -182,12 +188,15 @@ function formsTemplateCodeSVG(source, output, delimiters) {
     findTemplateCode(replaceCustomFragments(svg, [fragmentStyle], () => ' ').split(RE_SVG_BOUNDARY), delimiters);
   return holdsMore(findCode(source), findCode(output)) ||
     (formsDelimiters(source, output, delimiters) &&
-      formsDelimiters(source.replace(RE_SPACE, ''), output.replace(RE_SPACE, ''), delimiters));
+      formsDelimiters(source.replace(RE_SPACE, ''), output.replace(RE_SPACE, ''), delimiters)) ||
+    (source.indexOf('\\') !== -1 &&
+      revealsEscaped([source], [output], decodeEscapesCSS, (texts, decode) => findTemplateCode(texts, delimiters, decode)));
 }
 
 /**
- * Escape the start of text that would form a template delimiter with the text it now follows
- * @param {string} before - As much of it as `reach` tells
+ * Escape the start of text that would form a template delimiter with the text it now follows,
+ * or might, where that’s too long to tell
+ * @param {string} before - As much of it as `reach` tells, and one more character if there is any
  * @param {string} text
  * @param {Delimiters} delimiters
  * @returns {string}
@@ -197,11 +206,13 @@ function escapeJunction(before, text, delimiters) {
   const forms = delimiters.pairs.some(([open]) => {
     const start = joined.lastIndexOf(open, before.length - 1);
     return start !== -1 && start + open.length > before.length;
-  }) || (delimiters.patterns.length > 0 &&
-    holdsMore(matchPatterns(text, delimiters, identity, matchPatterns(before, delimiters)), matchPatterns(before + text, delimiters)));
+  }) || (delimiters.patterns.length > 0 && (before.length > delimiters.reach ||
+    holdsMore(matchPatterns(text, delimiters, identity, matchPatterns(before, delimiters)), matchPatterns(before + text, delimiters))));
   if (!forms) return text;
-  const code = /** @type {number} */ (text.codePointAt(0));
-  return `&#${code};${text.slice(code > 0xFFFF ? 2 : 1)}`;
+  const start = RE_UNESCAPABLE.exec(text)?.[0].length ?? 0;
+  const code = text.codePointAt(start);
+  if (code === undefined) return text;
+  return `${text.slice(0, start)}&#${code};${text.slice(start + (code > 0xFFFF ? 2 : 1))}`;
 }
 
 // Minifiers change how code in literals is escaped, so it’s compared with its escapes decoded
@@ -249,17 +260,51 @@ function findTemplateCode(literals, delimiters, decode = identity) {
 }
 
 /**
- * Whether CSS has template delimiters its source doesn’t have outside of strings and URLs,
- * as in custom properties: Characters that were escaped keep a backslash there, while `<`
- * before others is nothing CSS uses. Whitespace doesn’t count, as in `.a\* {`.
+ * Whether escaped template code is gone where the same code is live, so that it may be
+ * what was escaped: Counting live code alone doesn’t tell when the minifier also removed some
+ * @param {string[]} before
+ * @param {string[]} after
+ * @param {(text: string) => string} decode
+ * @param {(texts: string[], decode?: (text: string) => string) => Map<string, number>} find
+ * @param {boolean} [joins] - Whether to also take what’s spread across texts as escaped
+ */
+function revealsEscaped(before, after, decode, find, joins = false) {
+  const live = find(after, decode);
+  if (!live.size) return false;
+  const liveBefore = find(before, decode);
+  const findAll = (/** @type {string[]} */ texts) => {
+    const decoded = texts.map(decode);
+    return find(joins ? [decoded.join('')] : decoded);
+  };
+  const all = findAll(after);
+  const allBefore = findAll(before);
+  for (const [key, count] of live) {
+    const escapedBefore = (allBefore.get(key) ?? 0) - (liveBefore.get(key) ?? 0);
+    if (escapedBefore > Math.max(0, (all.get(key) ?? 0) - count)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether CSS has template delimiters its source doesn’t have outside of strings and URLs, as in
+ * custom properties, where they’re only counted, as whitespace in template code may change
  * @param {string} source
  * @param {string} output
  * @param {Delimiters} delimiters
  */
 function formsDelimitersInNames(source, output, delimiters) {
-  const sourceDense = output.indexOf('\\') === -1 ? '' : source.replace(RE_SPACE, '');
-  return delimiters.pairs.some(([open]) => countOf(output, '\\' + open) > countOf(sourceDense, '\\' + open) ||
-    (open.startsWith('<') && countOf(output, open) > countOf(source, open)));
+  // `<` before other characters is nothing CSS uses
+  if (delimiters.pairs.some(([open]) => open.startsWith('<') && countOf(output, open) > countOf(source, open))) return true;
+  if (source.indexOf('\\') === -1) return false;
+  return revealsEscaped([source], [output], css => decodeEscapesCSS(css.replace(RE_ESCAPE_COMMENTS, '$1')), ([css = '']) => {
+    /** @type {Map<string, number>} */
+    const counts = matchPatterns(css, delimiters, () => '');
+    for (const [open] of delimiters.pairs) {
+      const count = countOf(css, open);
+      if (count) counts.set(open, count);
+    }
+    return counts;
+  });
 }
 
 /**
@@ -274,14 +319,20 @@ function formsDelimitersInNames(source, output, delimiters) {
  */
 function guardCodeMinifier(minify, isJS, options) {
   const { delimiters } = options;
-  const findCode = (/** @type {string[]} */ literals) => findTemplateCode(literals, delimiters, isJS ? decodeEscapesJS : decodeEscapesCSS);
+  const decode = isJS ? decodeEscapesJS : decodeEscapesCSS;
+  const find = (/** @type {string[]} */ literals, /** @type {((text: string) => string) | undefined} */ decoder) =>
+    findTemplateCode(literals, delimiters, decoder);
+  const findCode = (/** @type {string[]} */ literals) => find(literals, decode);
   const check = (/** @type {string} */ source, /** @type {unknown} */ output, /** @type {any[]} */ args) => {
     if (typeof output !== 'string' || output === source || (!delimiters.opener.test(output) && !delimiters.patterns.length)) {
       return output;
     }
     const settle = (/** @type {string[] | null} */ literals, /** @type {string[] | null} */ literalsSource) => {
       if (literals && literalsSource && !holdsMore(findCode(literalsSource), findCode(literals)) &&
-        (isJS || !formsDelimitersInNames(source, /** @type {string} */ (output), delimiters))) return output;
+        !revealsEscaped(literalsSource, literals, decode, find) &&
+        !(isJS ? revealsEscaped(literalsSource, literals, decode, find, true) : formsDelimitersInNames(source, /** @type {string} */ (output), delimiters))) {
+        return output;
+      }
       options.log('Keeping CSS or JavaScript as written, as minifying would turn escaped text into template code');
       return source;
     };

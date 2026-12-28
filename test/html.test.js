@@ -7809,6 +7809,14 @@ describe('HTML', () => {
       ['<style>a{--a: \\24{a}}</style>', css],
       [`<p style="--a: \\3c%= a %>; color: red">x</p>`, css],
       ['<p style="--a: \\3c?= a ?>; color: red">x</p>', { ...css, ...decode }],
+      ['<style>a{--a: \\5b/**/#a]}</style>', css],
+      ['<style>a{--a: \\53 TART a END}</style>', { ...css, ignoreCustomFragments: [/START[\s\S]*?END/] }],
+      ['<p style="--a: \\40 raw(a); color: red">x</p>', { ...css, ignoreCustomFragments: [/@(?:var|raw)\([^)]*\)/] }],
+      // Next to the same template code, which is removed
+      ['<style>a{font-family: "{{ a }}"; font-family: "\\7b\\7b  a }}"}</style>', css],
+      ['<script>if (0) f("{{ a }}"); f( "\\x7b{ a }}" )</script>', js],
+      ['<svg><style>a{font-family:"{{ a }}";font-family:"\\7b\\7b  a }}"}</style><path d="M0 0L9 9"/></svg>', { minifySVG: true }],
+      ['<script>if (0) f("{{ a }}"); f( "{" + "{ a }}" )</script>', js],
       // SVG
       ['<svg><path d="M0 0L9 9" aria-label="&#123;&#123;a}}"></path></svg>', svg],
       ['<svg><text>&#123;&#123;a}}</text></svg>', svg],
@@ -7859,7 +7867,13 @@ describe('HTML', () => {
       ['<p>@<!-- a -->@<b></b>@a!!</p>', '<p>@@&#64;a!!</p>', { removeComments: true, removeEmptyElements: true, ignoreCustomFragments: [/@@@[\s\S]*?!!/] }],
       [`<p>@${'a'.repeat(30)}<!-- a -->${'b'.repeat(30)}!!</p>`, `<p>@${'a'.repeat(30)}&#98;${'b'.repeat(29)}!!</p>`, { removeComments: true, ignoreCustomFragments: [new RegExp(`@${'a'.repeat(30)}${'b'.repeat(30)}[\\s\\S]*?!!`)] }],
       ['<p>@<!-- a -->raw(a)</p>', '<p>@&#114;aw(a)</p>', { removeComments: true, ignoreCustomFragments: [/@(?:var|raw)\([^)]*\)/] }],
-      ['<p>{<!-- a -->😀a!!</p>', '<p>{&#128512;a!!</p>', { removeComments: true, ignoreCustomFragments: [/\{😀[\s\S]*?!!/] }]
+      ['<p>{<!-- a -->😀a!!</p>', '<p>{&#128512;a!!</p>', { removeComments: true, ignoreCustomFragments: [/\{😀[\s\S]*?!!/] }],
+      // Beyond what’s looked at of the text before
+      [`<p>@${'a'.repeat(300)}<!-- a -->raw(a)</p>`, `<p>@${'a'.repeat(300)}&#114;aw(a)</p>`, { removeComments: true, ignoreCustomFragments: [/@a*raw\([^)]*\)/] }],
+      [`<p>${'a'.repeat(300)}<!-- a -->@raw(a) b</p>`, `<p>${'a'.repeat(300)}@raw(a) &#98;</p>`, { removeComments: true, ignoreCustomFragments: [/@a*raw\([^)]*\)/] }],
+      [`<p>${'a'.repeat(300)}<!-- a -->b</p>`, `<p>${'a'.repeat(300)}b</p>`, { removeComments: true, ignoreCustomFragments: [/\{\{[^}]*\}\}/, /{%.*?%}/] }],
+      // With a character reference first
+      ['<p>@<!-- a -->&amp;raw(a)</p>', '<p>@&amp;&#114;aw(a)</p>', { removeComments: true, ignoreCustomFragments: [/@(?:a|&amp;)raw\([^)]*\)/] }]
     ])) {
       assert.strictEqual(await minify(input, options), output);
     }
