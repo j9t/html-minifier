@@ -418,6 +418,7 @@ const svgoPluginsInline = [{
       moveGroupAttrsToElems: false,
       removeEmptyAttrs: false,
       removeHiddenElems: false,
+      // @@ Allow `unknownAttrs` once SVGO keeps valid attributes (svg/svgo#2373)
       removeUnknownsAndDefaults: { defaultAttrs: false, unknownAttrs: false, uselessOverrides: false },
       removeUselessStrokeAndFill: false
     }

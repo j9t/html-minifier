@@ -647,7 +647,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
             // Engines don’t know what a placeholder stands for, so they may not compute from it
             // (SWC does even with `evaluate: false`), and Terser is to keep the quotes around it
             //
-            // @@ Check (next: mid-2027) if SWC respects `evaluate: false`, to replace `compress`
+            // @@ Replace `compress` once SWC respects `evaluate: false` (swc-project/swc#12942)
             const holdsFragment = RE_FRAGMENT_PLACEHOLDER.test(code);
             const formatKey = 'output' in terserOptions ? 'output' : 'format'; // Terser takes only one of them
             const swcCallOptions = holdsFragment ? { ...swcOptions, compress: false } : swcOptions;
