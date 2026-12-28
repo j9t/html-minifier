@@ -38,7 +38,7 @@ import {
 import { trimWhitespace, collapseWhitespaceAll } from './whitespace.js';
 import { shouldMinifyInnerHTML } from './options.js';
 import { collectUsage } from './unused-css.js';
-import { formsDelimiters, formsDelimitersEscaped } from './delimiters.js';
+import { escapeDelimiters, formsDelimiters, formsDelimitersEscaped } from './delimiters.js';
 import { escapeXML, findAttr, identity, isThenable, lowercase, uniqueId } from './utils.js';
 
 /** @import { ProcessedOptions } from './options.js' */
@@ -1258,12 +1258,17 @@ function normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, t
       const decoded = decode(attrValue);
       // SVGO writes every `<` escaped
       const forms = options.insideSVG && options.minifySVG ? formsDelimitersEscaped : formsDelimiters;
-      if (forms(attrValue, decoded, options.delimiters)) {
+      const normalized = normalizeAttrContinue(attrName, attrNameOut, options.decodeEntities ? decoded : attrValue, attr, attrs, tag, tagOut, options, minifyHTML, markers);
+      if (!forms(attrValue, decoded, options.delimiters)) return normalized;
+      const guard = (/** @type {ReturnType<typeof normalizeAttrFinish>} */ result) => {
+        if (!result?.value) return result;
+        const escaped = escapeDelimiters(attrValue, result.value, options.delimiters);
+        if (escaped !== null) return { ...result, value: escaped, keepsDelimiters: escaped !== result.value };
         const isCode = Boolean(options.insideSVG && options.minifySVG) || minifiesDecodedValue(tag, attrName, attrNameOut, options);
         const value = isCode ? attrValue : decodeAroundDelimiters(attrValue, decode, options.delimiters);
         return { attr, name: attrNameOut, value: value.replace(RE_FALLBACK_END, '&lt;'), keepsDelimiters: true };
-      }
-      return normalizeAttrContinue(attrName, attrNameOut, options.decodeEntities ? decoded : attrValue, attr, attrs, tag, tagOut, options, minifyHTML, markers);
+      };
+      return isThenable(normalized) ? normalized.then(guard) : guard(normalized);
     };
     return decodeHTMLAttributeFn ? settle(decodeHTMLAttributeFn) : getDecodeHTMLAttribute().then(decode => settle(/** @type {(text: string) => string} */ (decode)));
   }

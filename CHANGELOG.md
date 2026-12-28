@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
-* Fixed escaped template delimiters in untrusted text (e.g., `&lt;%`, `\x3c%`, or `&#123;&#123;`) turning into template code, with `decodeEntities`, `minifyCSS`, `minifyJS`, `minifyJSON`, `minifySVG`, `processScripts`, and minified `srcdoc` attributes ([GHSA-fqqw-8w82-9whr](https://github.com/j9t/html-minifier/security/advisories/GHSA-fqqw-8w82-9whr)); such values are now kept as written, or partially decoded
+* Fixed escaped template delimiters in untrusted text (e.g., `&lt;%`, `\x3c%`, or `&#123;&#123;`) turning into template code, with `decodeEntities`, `minifyCSS`, `minifyJS`, `minifyJSON`, `minifySVG`, `processScripts`, and minified `srcdoc` attributes ([GHSA-fqqw-8w82-9whr](https://github.com/j9t/html-minifier/security/advisories/GHSA-fqqw-8w82-9whr)); these delimiters now stay escaped
   - Fixed the same for delimiters that only form when strings are joined, or whitespace, comments, or empty elements in them removed
 
 ## [5.6.3] - 2026-12-27

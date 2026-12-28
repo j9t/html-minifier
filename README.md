@@ -556,7 +556,7 @@ const result = await minify(html, {
 **Important:**
 
 * SVG minification only applies within `<svg>` elements
-  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, template blocks with quotes in attribute values, escaped template delimiters, or certain `style` and `script` types as described above); plugins you configured (e.g., `removeScripts`) then don’t run on them—nor on SVG in an `iframe srcdoc` value kept as written because of template blocks or escaped template delimiters—and can’t be relied on to sanitize all SVG
+  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, template blocks with quotes in attribute values, escaped template delimiters, or certain `style` and `script` types as described above); plugins you configured (e.g., `removeScripts`) then don’t run on them and can’t be relied on to sanitize all SVG
 * Case sensitivity and self-closing slashes are automatically preserved in SVG (regardless of global settings); where SVGO reads, names are written the way HTML reads them (e.g., `viewbox` as `viewBox`), and attributes without a value get an empty one (e.g., Vue’s `data-v-…` markers), which `collapseEmptyAttributes` removes again after SVGO
 * SVG that uses `xlink:` attributes without declaring the XLink namespace, which HTML needs not, gets the declaration for SVGO, which reads XML, and loses it again after
 * For maximum compression, use `minifySVG` together with `collapseWhitespace` and other options
@@ -817,7 +817,7 @@ HM can’t tell template code from text that looks like it. If you minify render
 
 HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in attribute values, scripts, style sheets, and comments. Where a block starts in one of them and ends elsewhere, so that browsers read the markup differently, HM keeps everything from there on as written (and reports it through `log`). This doesn’t cover delimiters in regular text, which patterns of your own may match without a `<` (e.g., `{{ … }}`).
 
-If a template engine runs after HM, text may hold that engine’s delimiters in escaped form (e.g., `&lt;%`, `\x3c%`, or `&#123;&#123;`). HM keeps them escaped, which includes the delimiters of common template engines and those of your `ignoreCustomFragments` patterns—CSS and JavaScript, attribute values, and text in which minifying would turn them into template code stay as written, or partially so. This doesn’t cover what functions of your own return for `minifyURLs`.
+If a template engine runs after HM, text may hold that engine’s delimiters in escaped form (e.g., `&lt;%`, `\x3c%`, or `&#123;&#123;`). HM keeps them escaped, for common template engines and your `ignoreCustomFragments` patterns, which may leave some code and values as written. This doesn’t cover what functions of your own return for `minifyURLs`.
 
 **Important:** HM is no sanitizer. Escape or sanitize untrusted content before it gets into a page.
 

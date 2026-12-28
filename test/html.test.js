@@ -7764,29 +7764,29 @@ describe('HTML', () => {
     const decode = { decodeEntities: true };
     const svg = { minifySVG: true };
     const processScripts = ['text/x-template'];
-    for (const [input, options] of /** @type {Array<[string, object]>} */ ([
+    for (const [input, options, output = input] of /** @type {Array<[string, object, string?]>} */ ([
       // Attributes
-      [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, js],
-      [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, decode],
-      [`<p onclick="f( '&#123;&#123;a}}' )">x</p>`, { ...js, ...decode }],
+      [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, js, `<p onclick='f("&lt;%= a %>")'>x</p>`],
+      [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, decode, `<p onclick="f( '&lt;%= a %>' )">x</p>`],
+      [`<p onclick="f( '&#123;&#123;a}}' )">x</p>`, { ...js, ...decode }, `<p onclick='f("&#123;{a}}")'>x</p>`],
       [`<p onclick="f( '\\x7b\\x7ba}}' )">x</p>`, swc],
-      [`<p style="--a: '&lt;?= 1 ?&gt;'; color: red">x</p>`, css],
-      [`<p style="--a: '&lt;!-- htmlmin:ignore --&gt;'; color: red">x</p>`, css],
+      [`<p style="--a: '&lt;?= 1 ?&gt;'; color: red">x</p>`, css, `<p style='--a:"&lt;?= 1 ?>";color:red'>x</p>`],
+      [`<p style="--a: '&lt;!-- htmlmin:ignore --&gt;'; color: red">x</p>`, css, `<p style='--a:"&lt;!-- htmlmin:ignore -->";color:red'>x</p>`],
       [`<p style="--a: '\\3c?= 1 ?&gt;'; color: red">x</p>`, css],
-      [`<p style="--a: '&#x5b;&#x5b a ]]'; color: red">x</p>`, css],
+      [`<p style="--a: '&#x5b;&#x5b a ]]'; color: red">x</p>`, css, `<p style='--a:"&#91;[ a ]]";color:red'>x</p>`],
       [`<p style="--a: '\\7b\\7b a}}'">x</p>`, css],
       [`<p style="--a: '\\7b\\7b a}}'">x</p>`, { ...css, ...decode }],
-      ['<p title="&lt;%= a %&gt;">x</p>', decode],
-      ['<p title="{&#123;a}}">x</p>', decode],
-      ['<p title="&lcub;&percnt; a %}">x</p>', decode],
-      ['<p title="&lt;!--#exec cmd=\'a\' --&gt;">x</p>', decode],
+      ['<p title="&lt;%= a %&gt;">x</p>', decode, '<p title="&lt;%= a %>">x</p>'],
+      ['<p title="{&#123;a}}">x</p>', decode, '<p title="&#123;{a}}">x</p>'],
+      ['<p title="&lcub;&percnt; a %}">x</p>', decode, '<p title="&#123;% a %}">x</p>'],
+      ['<p title="&lt;!--#exec cmd=\'a\' --&gt;">x</p>', decode, `<p title="&lt;!--#exec cmd='a' -->">x</p>`],
       // Text
       ['<p>&#123;&#123;a}}</p>', decode],
       ['<title>&lt;%= a %&gt;</title>', decode],
       ['<textarea>&lt;?= a ?&gt;</textarea>', decode],
       ['<noscript>&#123;&#123;a}}</noscript>', decode],
       // `srcdoc`
-      ['<iframe srcdoc="<p>&lt;%= a %&gt;  b</p>"></iframe>', { collapseWhitespace: true }],
+      ['<iframe srcdoc="<p>&lt;%= a %&gt;  b</p>"></iframe>', { collapseWhitespace: true }, '<iframe srcdoc="<p>&lt;%= a %> b</p>"></iframe>'],
       ['<iframe srcdoc="<p>&amp;#123;&amp;#123;a}}</p>"></iframe>', { ...decode, collapseWhitespace: true }],
       ['<iframe srcdoc="<script>f( \'\\x7b\\x7ba}}\' )</script>"></iframe>', js],
       // Scripts
@@ -7818,7 +7818,7 @@ describe('HTML', () => {
       ['<svg><style>a{font-family:"{{ a }}";font-family:"\\7b\\7b  a }}"}</style><path d="M0 0L9 9"/></svg>', { minifySVG: true }],
       ['<script>if (0) f("{{ a }}"); f( "{" + "{ a }}" )</script>', js],
       // SVG
-      ['<svg><path d="M0 0L9 9" aria-label="&#123;&#123;a}}"></path></svg>', svg],
+      ['<svg><path d="M0 0L9 9" aria-label="&#123;&#123;a}}"></path></svg>', svg, '<svg><path d="M0 0L9 9" aria-label="&#123;{a}}"></path></svg>'],
       ['<svg><text>&#123;&#123;a}}</text></svg>', svg],
       ['<svg><text><![CDATA[{]]><![CDATA[{a}}]]></text></svg>', svg],
       ['<svg><foreignObject><p>&#123;&#123;a}}</p></foreignObject></svg>', svg],
@@ -7839,7 +7839,19 @@ describe('HTML', () => {
       ['<p title="&#64;raw(a)">x</p>', { ...decode, ignoreCustomFragments: [/<%[\s\S]*?%>|@(?:var|raw)\([^)]*\)/] }],
       ['<script>f( "\\x40@a@@" )</script>', { ...js, ignoreCustomFragments: [/@@[\s\S]*?@@/] }]
     ])) {
-      assert.strictEqual(await minify(input, options), input);
+      assert.strictEqual(await minify(input, options), output);
+    }
+
+    // Functions still get the values, and SVGO the markup
+    for (const [input, output, options] of /** @type {Array<[string, string, object]>} */ ([
+      ['<p onclick="f(\'&#123;&#123;a}}\')">x</p>', '<p onclick="0">x</p>', { minifyJS: (/** @type {string} */ code) => code === "f('{{a}}')" ? '0' : code }],
+      ['<p style="--a: \'&#123;&#123;a}}\'">x</p>', '<p style="--b:\'&#123;{a}}\'">x</p>', { minifyCSS: () => "--b:'{{a}}'" }],
+      ['<a href="/&#123;&#123;a}}">x</a>', '<a href="/b">x</a>', { ...decode, minifyURLs: (/** @type {string} */ url) => url === '/{{a}}' ? '/b' : url }],
+      ['<a href="/{{a}}&#123;{a}}">x</a>', '<a href="/b">x</a>', { ...decode, minifyURLs: () => '/b' }],
+      ['<a href="/{{a}}&#123;{a}}">x</a>', '<a href="/{{a}}&#123;{a}}">x</a>', { ...decode, minifyURLs: () => '/{{a}}' }],
+      ['<iframe srcdoc="<svg><script>a()</script><path d=\'M0 0L9 9\'/></svg>&lt;%= a %&gt;"></iframe>', '<iframe srcdoc="<svg><path d=&quot;m0 0 9 9&quot;/></svg>&lt;%= a %>"></iframe>', { minifySVG: { plugins: ['preset-default', 'removeScripts'] } }]
+    ])) {
+      assert.strictEqual(await minify(input, options), output);
     }
 
     // Decoding what forms no delimiter is fine

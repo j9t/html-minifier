@@ -194,6 +194,27 @@ function formsTemplateCodeSVG(source, output, delimiters) {
 }
 
 /**
+ * Escape template delimiters in an attribute value where all of them must come from escaped text
+ * @param {string} source
+ * @param {string} output
+ * @param {Delimiters} delimiters
+ * @returns {string | null} `null` if the source has template code, too, or escaping isn’t possible
+ */
+function escapeDelimiters(source, output, delimiters) {
+  const holds = (/** @type {string} */ text) => delimiters.opener.test(text) || matchPatterns(text, delimiters).size > 0;
+  if (!holds(output)) return output;
+  if (holds(source)) return null;
+  const escape = (/** @type {string} */ char) => char === '<' ? '&lt;' : `&#${char.codePointAt(0)};`;
+  // Escaping `&` could break a character reference
+  const escaped = replaceCustomFragments(
+    output.replace(new RegExp(`(?=${delimiters.opener.source})[^&]`, 'gu'), escape),
+    delimiters.patterns,
+    match => match.replace(/[^\s&]/u, escape)
+  );
+  return holds(escaped) ? null : escaped;
+}
+
+/**
  * Escape the start of text that would form a template delimiter with the text it now follows,
  * or might, where that’s too long to tell
  * @param {string} before - As much of it as `reach` tells, and one more character if there is any
@@ -350,6 +371,7 @@ function guardCodeMinifier(minify, isJS, options) {
 
 export {
   createDelimiters,
+  escapeDelimiters,
   escapeJunction,
   formsDelimiters,
   formsDelimitersEscaped,
