@@ -696,7 +696,34 @@ async function isMinifiedJSSafe(source, output, placeholder, inline = false, isM
   return keepsStarts(starts, after, output, placeholder) && keepsPlacements(before, after);
 }
 
+/**
+ * What strings and unquoted URLs in CSS hold, as written
+ * @param {string} source
+ * @returns {string[]}
+ */
+function findLiteralsCSS(source) {
+  return findCSSSpans(source).filter(span => span.context !== 'comment')
+    .map(span => span.context === 'url' ? source.slice(span.start, span.end) : source.slice(span.start + 1, span.end - 1));
+}
+
+/**
+ * What strings, template literals, and regular expressions in JavaScript hold, as written
+ * @param {string} source
+ * @param {boolean} inline
+ * @param {boolean} isModule
+ * @returns {Promise<string[] | null>} Null where the code does not parse
+ */
+async function findLiteralsJS(source, inline, isModule) {
+  const acorn = await (acornPromise ??= import('acorn'));
+  const read = parseJS(acorn, source, inline, isModule);
+  return read && read.spans.filter(span => span.context !== 'comment')
+    .map(span => span.context === '`' || span.context === '/' ? source.slice(span.start, span.end) : source.slice(span.start + 1, span.end - 1));
+}
+
 export {
+  findLiteralsCSS,
+  findLiteralsJS,
+  hasTopLevelAlternation,
   toDelimitedFragment,
   toFragment,
   replaceCustomFragments,

@@ -9,6 +9,7 @@ import {
   jsonScriptTypes
 } from './constants.js';
 import { isExecutableScript } from './attributes.js';
+import { formsDelimitersEscaped } from './delimiters.js';
 import { findAttr, findTagEnd } from './utils.js';
 import { trimWhitespace } from './whitespace.js';
 
@@ -57,9 +58,13 @@ function isJsonWhitespace(code) {
 }
 
 // Remove whitespace between tokens of valid JSON in one pass, copying strings as written
-// unless they hold escapes (re-serialized to shorten them) or `<` (escaped)
-/** @param {string} text */
-function stripJsonWhitespace(text) {
+// unless they hold escapes (re-serialized to shorten them, except where that would write
+// template delimiters) or `<` (escaped)
+/**
+ * @param {string} text
+ * @param {ProcessedOptions['delimiters']} delimiters
+ */
+function stripJsonWhitespace(text, delimiters) {
   const length = text.length;
   let out = '';
   let start = 0;
@@ -83,7 +88,10 @@ function stripJsonWhitespace(text) {
       }
       if (hasEscape || hasLt) {
         let string = text.slice(i, end + 1);
-        if (hasEscape) string = JSON.stringify(JSON.parse(string));
+        if (hasEscape) {
+          const serialized = JSON.stringify(JSON.parse(string));
+          if (!formsDelimitersEscaped(string, serialized, delimiters)) string = serialized;
+        }
         out += text.slice(start, i) + string.replace(RE_ESCAPE_LT, '\\u003C');
         start = end + 1;
       }
@@ -104,12 +112,12 @@ function stripJsonWhitespace(text) {
 // as serializing the parsed value would change some values (e.g., large numbers)
 /**
  * @param {string} text
- * @param {{continueOnMinifyError?: boolean, log: Function}} options
+ * @param {ProcessedOptions} options
  */
 function minifyJson(text, options) {
   try {
     JSON.parse(text);
-    return stripJsonWhitespace(text);
+    return stripJsonWhitespace(text, options.delimiters);
   }
   catch (err) {
     if (!options.continueOnMinifyError) {

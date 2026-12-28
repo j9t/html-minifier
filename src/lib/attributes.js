@@ -38,7 +38,8 @@ import {
 import { trimWhitespace, collapseWhitespaceAll } from './whitespace.js';
 import { shouldMinifyInnerHTML } from './options.js';
 import { collectUsage } from './unused-css.js';
-import { escapeXML, findAttr, identity, isThenable, lowercase } from './utils.js';
+import { escapeDelimiters, formsDelimiters, formsDelimitersEscaped } from './delimiters.js';
+import { escapeXML, findAttr, identity, isThenable, lowercase, uniqueId } from './utils.js';
 
 /** @import { ProcessedOptions } from './options.js' */
 
@@ -82,18 +83,24 @@ function escapeReferences(value) {
 }
 
 const RE_REFERENCE = /&#?[0-9a-z]+;?/gi;
-const RE_DELIMITER_CHARS = /[#$%@[\]{}]/g;
 
 /**
- * Escape the characters template delimiters consist of (e.g., `{{`) that a value refers to,
- * as decoded they could be template code
- * @param {string} value - Attribute value, minified
- * @param {string} source - Attribute value, as written
+ * Decode an attribute value except for what may be part of template delimiters
+ * @param {string} value - Attribute value, as written
  * @param {(text: string) => string} decode - `decodeHTMLAttribute`
+ * @param {ProcessedOptions['delimiters']} delimiters
  */
-function escapeDelimiters(value, source, decode) {
-  const referenced = new Set((source.match(RE_REFERENCE) ?? []).flatMap(reference => [...decode(reference)]));
-  return value.replace(RE_DELIMITER_CHARS, char => referenced.has(char) ? `&#${char.charCodeAt(0)};` : char);
+function decodeAroundDelimiters(value, decode, delimiters) {
+  // Custom fragments without literal delimiters don’t tell what they consist of
+  if (delimiters.patterns.length) return value;
+  const uid = uniqueId(value);
+  /** @type {string[]} */
+  const references = [];
+  // The placeholders start and end so that they don’t affect how references next to them are read
+  const masked = value.replace(RE_REFERENCE, reference =>
+    delimiters.pairs.some(([open]) => open.includes(decode(reference))) ? `<${uid}${references.push(reference) - 1}>` : reference);
+  return escapeReferences(decode(masked)).replace(RE_CR, '&#13;')
+    .replace(new RegExp(`<${uid}([0-9]+)>`, 'g'), (match, index) => references[+index] ?? match);
 }
 
 /**
@@ -986,18 +993,14 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
       if (options.minifyCSS === identity) {
         return dropEmpty(attrValue);
       }
-      const minifyStyle = async (/** @type {string} */ code, /** @type {(text: string) => string} */ decode = identity) => {
+      const minifyStyle = async (/** @type {string} */ code) => {
         try {
           const result = await options.minifyCSS(code, 'inline', options.cssContext) ?? code;
           // Left alone (e.g., by `canMinifyCSS`), the value stays as written
           if (result === code) return dropEmpty(attrValue);
           const minified = dropEmpty(result);
           // With `decodeEntities`, `normalizeAttrFinish` escapes the value
-          if (options.decodeEntities) return minified;
-          // Decoded template delimiters would be template code (unlike placeholders)
-          const escaped = escapeReferences(minified).replace(/<(?=[?%!])/g, (char, offset, text) =>
-            markers.some(marker => text.startsWith('<!--' + marker, offset)) ? char : '&lt;');
-          return escapeDelimiters(escaped, attrValue, decode);
+          return options.decodeEntities ? minified : escapeReferences(minified);
         } catch (err) {
           if (!options.continueOnMinifyError) throw err;
           options.log(/** @type {Error} */ (err));
@@ -1006,7 +1009,7 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
       };
       // As with event handlers, minify what browsers read
       if (!options.decodeEntities && attrValue.indexOf('&') !== -1) {
-        return getDecodeHTMLAttribute().then(decode => minifyStyle(decode(attrValue), /** @type {(text: string) => string} */ (decode)));
+        return getDecodeHTMLAttribute().then(decode => minifyStyle(decode(attrValue)));
       }
       return minifyStyle(attrValue);
     }
@@ -1081,12 +1084,13 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
   }
 
   if (attrName === 'content' && isMetaViewport(tag, attrs)) {
-    return attrValue.replace(/\s+/g, '').replace(/(?<![0-9])[0-9]+\.[0-9]+/g, function (numString) {
+    const collapsed = attrValue.replace(/\s+/g, '').replace(/(?<![0-9])[0-9]+\.[0-9]+/g, function (numString) {
       // 0.90000 → 0.9
       // 1.0 → 1
       // 1.0001 → 1.0001 (unchanged)
       return (+numString).toString();
     });
+    return formsDelimiters(attrValue, collapsed, options.delimiters) ? attrValue : collapsed;
   }
 
   if (attrName.toLowerCase() === 'content' && isContentSecurityPolicy(tag, attrs)) {
@@ -1094,7 +1098,8 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
   }
 
   if (options.customAttrCollapse && options.customAttrCollapse.test(attrNameOut)) {
-    return trimWhitespace(attrValue.replace(/ ?[\n\r]+ ?/g, '').replace(/\s{2,}/g, options.conservativeCollapse ? ' ' : ''));
+    const collapsed = trimWhitespace(attrValue.replace(/ ?[\n\r]+ ?/g, '').replace(/\s{2,}/g, options.conservativeCollapse ? ' ' : ''));
+    return formsDelimiters(attrValue, collapsed, options.delimiters) ? attrValue : collapsed;
   }
 
   if (tag === 'script' && attrName === 'type') {
@@ -1204,6 +1209,19 @@ function chooseAttributeQuote(attrValue, options) {
   return apos < quot ? '\'' : '"';
 }
 
+/**
+ * Whether a value is minified as browsers read it, with its character references decoded
+ * @param {string} tag
+ * @param {string} attrName
+ * @param {string} attrNameOut
+ * @param {ProcessedOptions} options
+ */
+function minifiesDecodedValue(tag, attrName, attrNameOut, options) {
+  if (isEventAttribute(attrName, options, attrNameOut)) return options.minifyJS !== identity;
+  if (attrName === 'style') return options.minifyCSS !== identity;
+  return tag === 'iframe' && attrName === 'srcdoc' && shouldMinifyInnerHTML(options);
+}
+
 // Returns the normalized attribute object directly (sync) or as a Promise (async);
 // callers must handle both cases—use `isThenable()` to distinguish
 /**
@@ -1235,13 +1253,24 @@ function normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, t
   }
 
   // Entity decoding requires a lazy import—async only while that import is unresolved
-  if (options.decodeEntities && attrValue && attrValue.indexOf('&') !== -1) {
-    if (decodeHTMLAttributeFn) {
-      return normalizeAttrContinue(attrName, attrNameOut, decodeHTMLAttributeFn(attrValue), attr, attrs, tag, tagOut, options, minifyHTML, markers);
-    }
-    return getDecodeHTMLAttribute().then(decode => {
-      return normalizeAttrContinue(attrName, attrNameOut, decode(attrValue), attr, attrs, tag, tagOut, options, minifyHTML, markers);
-    });
+  if (attrValue && attrValue.indexOf('&') !== -1 && (options.decodeEntities || minifiesDecodedValue(tag, attrName, attrNameOut, options))) {
+    const settle = (/** @type {(text: string) => string} */ decode) => {
+      const decoded = decode(attrValue);
+      // SVGO writes every `<` escaped
+      const forms = options.insideSVG && options.minifySVG ? formsDelimitersEscaped : formsDelimiters;
+      const normalized = normalizeAttrContinue(attrName, attrNameOut, options.decodeEntities ? decoded : attrValue, attr, attrs, tag, tagOut, options, minifyHTML, markers);
+      if (!forms(attrValue, decoded, options.delimiters)) return normalized;
+      const guard = (/** @type {ReturnType<typeof normalizeAttrFinish>} */ result) => {
+        if (!result?.value) return result;
+        const escaped = escapeDelimiters(attrValue, result.value, options.delimiters, decode);
+        if (escaped !== null) return { ...result, value: escaped, keepsDelimiters: escaped !== result.value };
+        const isCode = Boolean(options.insideSVG && options.minifySVG) || minifiesDecodedValue(tag, attrName, attrNameOut, options);
+        const value = isCode ? attrValue : decodeAroundDelimiters(attrValue, decode, options.delimiters);
+        return { attr, name: attrNameOut, value: value.replace(RE_FALLBACK_END, '&lt;'), keepsDelimiters: true };
+      };
+      return isThenable(normalized) ? normalized.then(guard) : guard(normalized);
+    };
+    return decodeHTMLAttributeFn ? settle(decodeHTMLAttributeFn) : getDecodeHTMLAttribute().then(decode => settle(/** @type {(text: string) => string} */ (decode)));
   }
 
   return normalizeAttrContinue(attrName, attrNameOut, attrValue, attr, attrs, tag, tagOut, options, minifyHTML, markers);
