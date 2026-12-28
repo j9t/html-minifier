@@ -7896,15 +7896,27 @@ describe('HTML', () => {
       ['<style>a{content: "%\\3e "}</style>', css],
       ['<style>a{--a: %\\3e }</style>', css, '<style>a{--a:%\\>}</style>'],
       ['<svg><text>a %&gt; b</text></svg>', { minifySVG: true }],
-      // The end of the tag would complete the delimiter
-      ['<p title="a%"> onclick=a() x</p>', quotes, '<p title=a% > onclick=a() x</p>'],
-      ['<p title=a%>x</p>', {}, '<p title=a% >x</p>'],
-      ['<p a% >x</p>', {}],
-      ['<p title="a%" class="b">x</p>', quotes, '<p title=a% class=b>x</p>'],
       // Template code itself is fine
       ['<p title="<% a %>"><% b %></p>', { ...decode, ...quotes }]
     ])) {
       assert.strictEqual(await minify(input, options), output);
+    }
+  });
+
+  test('Keeps tags from ending in closing template delimiters where there is template code', async () => {
+    const quotes = { removeAttributeQuotes: true };
+    for (const [input, options, outputTemplate, output] of /** @type {Array<[string, object, string, string]>} */ ([
+      ['<p title="a%"> onclick=a() x</p>', quotes, '<p title=a% > onclick=a() x</p>', '<p title=a%> onclick=a() x</p>'],
+      ['<p title=a% >x</p>', {}, '<p title=a% >x</p>', '<p title=a%>x</p>'],
+      ['<p a% >x</p>', {}, '<p a% >x</p>', '<p a%>x</p>'],
+      ['<p% class="">x</p%\n>', { removeEmptyAttributes: true }, '<p% >x</p% >', '<p%>x</p%>'],
+      ['<iframe srcdoc="<p title=\'a%\'>x</p>"></iframe>', { ...quotes, removeComments: true }, '<iframe srcdoc="<p title=a% >x</p>"></iframe>', '<iframe srcdoc="<p title=a%>x</p>"></iframe>'],
+      ['<p title="a%" class="b">x</p>', quotes, '<p title=a% class=b>x</p>', '<p title=a% class=b>x</p>']
+    ])) {
+      assert.strictEqual(await minify(input, options), output);
+      assert.strictEqual(await minify(`<b><%= b %></b>${input}`, options), `<b><%= b %></b>${outputTemplate}`);
+      // Whether or not HM is to keep the template code
+      assert.strictEqual(await minify(`${input}<b title="<%"></b>`, { ...options, ignoreCustomFragments: [] }), `${outputTemplate}<b title="<%"></b>`);
     }
   });
 

@@ -1375,9 +1375,7 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
   if (typeof attrValue === 'undefined' ||
       (options.collapseBooleanAttributes && !options.insideForeignContent && collapsesToBooleanName(options.namesAsWritten ? attrName.toLowerCase() : attrName, attrValue, tag, markers)) ||
       (options.collapseEmptyAttributes && attrValue === '' && (attr.customAssign ?? '=') === '=')) {
-    // `>` would complete the template delimiter `%>`
-    const needsSpace = !isLast || (!hasUnarySlash && attrName.endsWith('%'));
-    return attr.customOpen + attrName + (needsSpace ? ' ' : '') + attr.customClose;
+    return attr.customOpen + attrName + (isLast ? '' : ' ') + attr.customClose;
   }
 
   const shouldAddQuotes = (
@@ -1426,13 +1424,11 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
     if (!isLast && !options.removeTagWhitespace) {
       emittedAttrValue += ' ';
     }
-  } else if (isLast && !hasUnarySlash && !attrValue.endsWith('%')) {
-    // Last attribute in a non-self-closing tag: No space needed,
-    // unless `>` would complete the template delimiter `%>`
+  } else if (isLast && !hasUnarySlash) {
+    // Last attribute in a non-self-closing tag: No space needed
     emittedAttrValue = attrValue;
   } else {
-    // Not last attribute, a self-closing tag, or a value ending in `%`:
-    // Unquoted values need a space to delimit them
+    // Not last attribute, or a self-closing tag: Unquoted values need a space to delimit them
     emittedAttrValue = attrValue + ' ';
   }
 

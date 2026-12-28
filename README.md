@@ -819,6 +819,8 @@ HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in attribute
 
 If a template engine runs after HM, text may hold that engine’s delimiters in escaped form (e.g., `&lt;%`, `%&gt;`, `\x3c%`, or `&#123;&#123;`). HM keeps them escaped for common template engines and your `ignoreCustomFragments` patterns, which may leave some code and values as written (even where functions of your own return something else). This doesn’t cover what functions of your own return for `minifyURLs`.
 
+EJS removes `%>` when there’s no `<%` before it. In files that contain `<%`, HM therefore keeps tags from ending in `%>` (`<p style=width:50% >`). If you run EJS on files without any `<%` (e.g., static partials), don’t use `removeAttributeQuotes`.
+
 **Important:** HM is no sanitizer. Escape or sanitize untrusted content before it gets into a page.
 
 ### ReDoS Protection

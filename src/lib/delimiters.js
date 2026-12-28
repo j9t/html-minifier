@@ -251,6 +251,15 @@ function escapeJunction(before, text, delimiters) {
   return forms(escaped) || formsDelimiters(text, escaped, delimiters) ? '<!---->' + text : escaped;
 }
 
+/**
+ * Write the end of a tag, which must not complete `%>` in a template
+ * @param {string} text - The tag up to its `>`
+ * @param {boolean | undefined} holdsTemplateCode
+ */
+function closeTag(text, holdsTemplateCode) {
+  return text + (holdsTemplateCode && text.endsWith('%') ? ' >' : '>');
+}
+
 // Minifiers change how code in literals is escaped, so it’s compared with its escapes decoded
 const decodeEscapesCSS = (/** @type {string} */ text) => text.indexOf('\\') === -1 ? text : text.replace(
   /\\(?:([0-9a-f]{1,6})\s?|(\n)|([^]))/gi,
@@ -393,6 +402,7 @@ function guardCodeMinifier(minify, isJS, options) {
 }
 
 export {
+  closeTag,
   createDelimiters,
   escapeDelimiters,
   escapeJunction,

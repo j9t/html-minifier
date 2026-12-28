@@ -90,7 +90,7 @@ import {
   processScript
 } from './lib/content.js';
 
-import { escapeDelimiters, escapeJunction, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG } from './lib/delimiters.js';
+import { closeTag, escapeDelimiters, escapeJunction, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG } from './lib/delimiters.js';
 import { declinesMinify, processOptions } from './lib/options.js';
 import { canScriptFollow, canStyleSheetsJoin, getMergeKey, holdsHashbang, isStrictScript, joinScripts, joinStyleSheets } from './lib/merging.js';
 import { toFragment, replaceCustomFragments, isMinifiedCSSSafe, isMinifiedJSSafe } from './lib/fragments.js';
@@ -2660,7 +2660,7 @@ async function minifyHTML(value, options, partialMarkup) {
       optionalStartTag = tag;
     }
 
-    bufferSet(buffer.length - 1, (buffer[buffer.length - 1] ?? '') + tagText + (hasUnarySlash ? '/' : '') + '>');
+    bufferSet(buffer.length - 1, closeTag((buffer[buffer.length - 1] ?? '') + tagText + (hasUnarySlash ? '/' : ''), options.holdsTemplateCode));
     if (recordIDs) {
       recordIDs.startTag = { written: buffer.slice(recordIDs.start), withoutIDs: buildStartTagWithoutIDs(normalizedAttrs, tag, tagHead, hasUnarySlash, optionsTag) };
     }
@@ -2690,7 +2690,7 @@ async function minifyHTML(value, options, partialMarkup) {
     const entries = bufferTags
       ? [tagHead, ...(attrsBuilt.length ? [' ', ...attrsBuilt] : [])]
       : [tagHead + (attrsBuilt.length ? ' ' + attrsBuilt.join('') : '')];
-    entries[entries.length - 1] += (hasUnarySlash ? '/' : '') + '>';
+    entries.push(closeTag(entries.pop() + (hasUnarySlash ? '/' : ''), options.holdsTemplateCode));
     return entries;
   }
 
@@ -3054,7 +3054,7 @@ async function minifyHTML(value, options, partialMarkup) {
       tag = name(tag);
       // As in `start`
       const tagOut = namesAsWritten && name === lowercase ? tagSource : tag;
-      let endTagText = '</' + tagOut + '>';
+      let endTagText = closeTag('</' + tagOut, options.holdsTemplateCode);
       const endsMergeRecord = mergeRecord !== null && (tag.length === 5 || tag.length === 6) && tag.toLowerCase() === mergeRecord.kind;
       if (endsMergeRecord && mergeRecord && mergeRecord.content === -1) {
         // A place for the content of what is merged into this one
@@ -3073,7 +3073,7 @@ async function minifyHTML(value, options, partialMarkup) {
         // Anything else an end tag holds is dropped, as without fragments
         const marker = uidAttr;
         const fragments = Array.from(rest.matchAll(/** @type {RegExp} */ (uidPattern)), uid => marker + (uid[2] ?? '') + marker);
-        endTagText = '</' + tagOut + (joinsTag ? '' : ' ') + fragments.join(' ') + '>';
+        endTagText = closeTag('</' + tagOut + (joinsTag ? '' : ' ') + fragments.join(' '), options.holdsTemplateCode);
         // Which a slash would drop
         selfCloses = false;
       }
@@ -3829,6 +3829,8 @@ export const minify = async function (value, options) {
     ...processedBase,
     cssContext,
     baseState,
+    // As EJS and others write it; also goes for `srcdoc` content, which is part of the template
+    holdsTemplateCode: value.includes('<%'),
     insideForeignContent: false,
     insideSrcdoc: false,
     insideSVG: false,
