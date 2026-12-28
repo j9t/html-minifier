@@ -26,6 +26,10 @@ const RE_LEGACY_ENTITIES = new RegExp(`&((?:${LEGACY_REFERENCE_NAMES})(?!;)|[0-9
 // followed by `=` or an alphanumeric does not)
 const RE_AMP_REFERENCE_ATTR = new RegExp(`&(?=(?:${LEGACY_REFERENCE_NAMES})(?![=0-9a-zA-Z])|[0-9a-zA-Z]+;|#[0-9]|#[xX][0-9a-fA-F])`, 'g');
 const RE_ESCAPE_LT = /</g;
+const RE_START_TAG = /^<[^/!]/;
+// Text whose first `<` that browsers read as the start of a tag or the like leaves no attribute
+// value or comment open, which would take in more than what is up to the next `>`
+const RE_TAG_OPEN = /^(?:[^<]|<(?![a-z!/?]))*<(?=[a-z!/?])(?!!--)(?:[^=]|=\s*(?:"[^"]*"|'[^']*')|=(?!\s*["']))*$/i;
 // A `base` element, also as character references may write it, or as a script may name it
 // (e.g., `createElement('base')`)
 const RE_BASE_ELEMENT = /(?:<|&lt;?|&#0*60;?|&#x0*3c;?)base[\s/>]|(["'`])base\1/i;
@@ -470,6 +474,8 @@ export {
   RE_LINE_BREAK_CR,
   RE_LEGACY_ENTITIES,
   RE_ESCAPE_LT,
+  RE_START_TAG,
+  RE_TAG_OPEN,
   RE_ATTR_SELECTOR,
   RE_ENDS_COLLAPSIBLE,
   RE_BASE_ELEMENT,

@@ -286,7 +286,7 @@ Most HTML is served compressed, so the Gzip or Brotli size is often what counts�
 | `sortAttributes`, `removeAttributeQuotes: false`, `quoteCharacter: '"'` | +1.68% | +0.20% | −0.02% | −0.30% |
 | `removeEmptyElements` | −1.37% | −0.76% | −0.65% | −0.66% |
 
-* **Gzip or on-the-fly Brotli:** Add `sortAttributes`. The gain is small and uneven, however, and sorting can double minification time for very large documents.
+* **Gzip or on-the-fly Brotli:** Add `sortAttributes`. The gain is small and uneven, however, and sorting can take up to about 40% more time for very large documents.
 * **Brotli precompressed at quality 11** (as for static files compressed at build time): Add `sortAttributes`, don’t remove attribute quotes, and make the quotes double quotes. Raw and Gzip output grow, so this only pays off when clients receive the precompressed Brotli files.
 * **`removeEmptyElements`** saves more than either, but may change the respective document—see [“Removing Empty Elements”](#removing-empty-elements) before enabling it.
 
@@ -801,7 +801,7 @@ Template blocks within values (`color: <?= $color ?>`) are safe—here, the code
 
 As HM can’t know what a template block renders, scripts and event handlers that hold one are minified without computing values: Terser runs with `evaluate: false` (and, unless you set it, `quote_style: 3`, which keeps quotes), and SWC with `compress: false`. A `minifyJS` function of your own sees placeholders for these blocks and should do the same.
 
-Whitespace next to template blocks is collapsed but kept, as it may matter once the template renders. `trimCustomFragments` removes it where HTML Minifier would remove whitespace anyway, as between block-level elements: `<ul> <?php foreach ($items as $item): ?> <li>` loses it, `Hello <?= $name ?>!` keeps it. Tags keep the spacing of their source, and whitespace next to template blocks in attribute values, CSS, and JavaScript is always kept.
+Whitespace next to template blocks is collapsed but kept, as it may matter once the template renders. `trimCustomFragments` removes it where HTML Minifier would remove whitespace anyway, as between block-level elements: `<ul> <?php foreach ($items as $item): ?> <li>` loses it, `Hello <?= $name ?>!` keeps it. Tags keep the spacing of their source, and whitespace next to template blocks in attribute values, CSS, and JavaScript stays as written, unless that code or value is minified itself.
 
 Where pages are rendered ahead of serving, as with static exports or full-page caches, you can also minify the rendered HTML instead, which makes this a non-issue. Set `ignoreCustomFragments` to `[]` then, as there are no template blocks left to preserve, while text in the page may still hold their delimiters (see [“Untrusted Content”](#untrusted-content)).
 

@@ -169,6 +169,25 @@ describe('Caches', () => {
     assert.ok(result2.includes('2222'), 'Second result should contain the correct value');
   });
 
+  test('Shares minified style sheets between documents that differ in what the style sheet doesn’t name', async () => {
+    const options = { minifyCSS: true, removeUnusedCSS: true };
+    const page = (body) => `<style>.shared-sheet { color: red } em { color: blue }</style><p class="shared-sheet">${body}`;
+    await minify(page('<script>var pageOne</script>'), options);
+    const before = getCacheStats().css;
+    assert.doesNotMatch(await minify(page('<script>var pageTwo</script>'), options), /em\{/);
+    assert.strictEqual(getCacheStats().css.hits, before.hits + 1);
+    assert.match(await minify(page('<em>a</em>'), options), /em\{/);
+  });
+
+  test('Checks cached scripts against the custom fragments of each call', async () => {
+    const input = '<script>f("\\x5b\\x5bcached\\x5d\\x5d")</script>';
+    const kept = [];
+    const guarded = { minifyJS: true, ignoreCustomFragments: [/\[\[[\s\S]*?\]\]/], log: message => kept.push(message) };
+    assert.strictEqual(await minify(input, guarded), input);
+    assert.strictEqual(await minify(input, guarded), input);
+    assert.strictEqual(kept.filter(message => /as written/.test(String(message))).length, 2);
+  });
+
   test('Reflects hits and misses in `getCacheStats()`', async () => {
     // Unique selector so this test’s lookups are unaffected by entries other tests left behind
     const input = '<style>.cache-stats-probe { color: rebeccapurple; }</style>';

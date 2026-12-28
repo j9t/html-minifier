@@ -4965,7 +4965,7 @@ describe('HTML', () => {
 
     input = '<style>body{color:red\t<?=foo?>\t}</style>';
     assert.strictEqual(await minify(input), input);
-    assert.strictEqual(await minify(input, { minifyCSS: true }), input); // ReDoS protection skips minification
+    assert.strictEqual(await minify(input, { minifyCSS: true }), '<style>body{color:red <?=foo?>\t}</style>');
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, minifyCSS: true }));
 
@@ -6820,6 +6820,40 @@ describe('HTML', () => {
     assert.strictEqual(await minify(`a ${ignore} x ${ignore} b`), `a  x  b`);
   });
 
+  test('Keeps whitespace next to custom fragments where it keeps other whitespace', async () => {
+    const inputs = [
+      '<script>f() // a\n\t<%= b %>\n\tg()</script>',
+      '<script>f()\n<%= b %>\ng()</script>',
+      '<script>let a = `b\n\t<%= c %>\n\td`</script>',
+      '<script type="text/x-a">b\n\t<%= c %>\n\td</script>',
+      '<style>a { color: red }\n\n<%= b %>\n\nc { color: blue }</style>',
+      '<svg><script>f() // a\n\t<%= b %>\n\tg()</script></svg>',
+      '<p onclick="f() // a\n\t<%= b %>\n\tg()">c</p>',
+      '<p title="a\n\t<%= b %>\n\tc">d</p>',
+      '<pre>a\n\t<%= b %>\n\tc</pre>'
+    ];
+    for (const input of inputs) {
+      for (const options of [{}, { trimCustomFragments: true }, { preserveLineBreaks: true }, { minifyCSS: true, minifyJS: true }, { collapseAttributeWhitespace: true }]) {
+        assert.strictEqual(await minify(input, { collapseWhitespace: true, ...options }), input);
+      }
+    }
+  });
+
+  test('Collapses whitespace next to custom fragments where it collapses other whitespace', async () => {
+    const options = { collapseWhitespace: true };
+    assert.strictEqual(await minify('<p>a\n\t<%= b %>\n\tc</p>', options), '<p>a <%= b %> c</p>');
+    assert.strictEqual(await minify('<p class="a\n\t<%= b %>\n\tc">d</p>', options), '<p class="a <%= b %> c">d</p>');
+    assert.strictEqual(await minify('<p data-a="b\n\t<%= c %>\n\td">e</p>', { ...options, collapseAttributeWhitespace: true }), '<p data-a="b <%= c %> d">e</p>');
+    assert.strictEqual(await minify('<script>\n\t\t<%= a %>\n\t</script>', options), '<script> <%= a %> </script>');
+  });
+
+  test('Writes no line breaks between `return` and custom fragments', async () => {
+    const input = '<script>function f() { let a =\n\t<%= b %>\n\t; return a } f()</script>';
+    for (const options of [{}, { collapseWhitespace: true }, { collapseWhitespace: true, preserveLineBreaks: true }]) {
+      assert.match(await minify(input, { minifyJS: true, ...options }), /return <%= b %>/);
+    }
+  });
+
   test('Drops whitespace between custom fragments and `htmlmin:ignore` blocks under `trimCustomFragments`', async () => {
     const ignore = '<!-- htmlmin:ignore -->';
     const input = `a {{ x }} ${ignore} y ${ignore} {{ z }} b`;
@@ -7308,7 +7342,7 @@ describe('HTML', () => {
       '<link href="baz.css">';
     assert.strictEqual(await minify(input, { sortAttributes: true }), output);
     output = '<link href="foo.css">' +
-      '<link href="bar.css" rel="stylesheet" type="text/abc">' +
+      '<link href="bar.css" type="text/abc" rel="stylesheet">' +
       '<link href="baz.css">';
     assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true, sortAttributes: true }), output);
 
@@ -9086,7 +9120,7 @@ describe('HTML', () => {
     assert.ok(!resultWithComments.includes('<!-- Regular comment (should be removed) -->'), 'Should remove regular comments');
   });
 
-  test('Converts RegExp options from strings, edge cases included', async () => {
+  test('Converts regular expression options from strings, edge cases included', async () => {
     // Test that string-based RegExp options produce the same results as RegExp-based options
     // This verifies the string-to-RegExp conversion is working correctly
     const html = '<div ng-click="alert(1 + 2)">test</div>';

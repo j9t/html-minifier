@@ -7,10 +7,10 @@ import { LRU, MAX_CACHE_ENTRY_SIZE, stableStringify, hashContent, identity, isTh
 import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, svgoPluginsInline, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
 import { canCollapseWhitespace, canTrimWhitespace } from './whitespace.js';
 import { wrapCSS, unwrapCSS } from './content.js';
-import { createSelectorPruner, findUnusedSymbols, normalizeUnusedCSSOptions } from './unused-css.js';
+import { collectNamesCSS, createSelectorPruner, findUnusedSymbols, normalizeUnusedCSSOptions } from './unused-css.js';
 import { getPreset, getPresetNames } from '../presets.js';
 import { optionDefinitions, optionDefaults } from './option-definitions.js';
-import { createDelimiters, formsTemplateCode, guardCodeMinifier } from './delimiters.js';
+import { MESSAGE_KEPT, createDelimiters, formsTemplateCode, formsTemplateCodeJS, guardCodeMinifier } from './delimiters.js';
 
 /** @import { MinifierOptions, HTMLAttribute } from '../htmlminifier.js' */
 /** @import { Delimiters } from './delimiters.js' */
@@ -20,7 +20,7 @@ import { createDelimiters, formsTemplateCode, guardCodeMinifier } from './delimi
  * options object that every `minify()` call with those options shares, so state
  * belonging to one document has to be passed in rather than captured.
  *
- * @typedef {{usedSymbols?: Set<string>, ignoresCase?: boolean, usedElements?: Set<string>, usedElementsKey?: string, warned: Set<string>}} CSSContext
+ * @typedef {{usedSymbols?: Set<string>, ignoresCase?: boolean, usedElements?: Set<string>, warned: Set<string>}} CSSContext
  */
 
 /**
@@ -152,6 +152,9 @@ function shouldMinifyInnerHTML(options) {
 // configuration, so entries can be shared across `minify()` calls; bounded so
 // batch runs with many distinct sites can’t grow memory without limit
 const MAX_URL_CACHE_SITES = 20;
+// What each style sheet names, for `removeUnusedCSS`, as pages tend to share style sheets
+const namesCSSCache = new LRU(200);
+
 /** @type {Map<string, LRU>} */
 const urlMinifyCaches = new Map();
 
@@ -274,6 +277,17 @@ function declinesMinify(options, name, ...args) {
 function minifyCacheKey(content, suffix) {
   if (content.length > MAX_CACHE_ENTRY_SIZE) return undefined;
   return (content.length > 2048 ? hashContent(content) : content) + '|' + suffix;
+}
+
+/** @param {string} css */
+function readNamesCSS(css) {
+  const key = minifyCacheKey(css, '');
+  let names = key === undefined ? undefined : /** @type {ReturnType<typeof collectNamesCSS> | undefined} */ (namesCSSCache.get(key));
+  if (!names) {
+    names = collectNamesCSS(css);
+    if (key !== undefined) namesCSSCache.set(key, names);
+  }
+  return names;
 }
 
 // Runs `compute` once per key: Concurrent callers share the in-flight promise, which the
@@ -512,8 +526,9 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
 
         // Unused-symbol removal applies to style sheets only
         const unusedCSSConfig = type === undefined ? options.removeUnusedCSS : undefined;
-        const unusedSymbols = (unusedCSSConfig && context?.usedSymbols)
-          ? findUnusedSymbols(text, context.usedSymbols, unusedCSSConfig.safelist, context.ignoresCase)
+        const namesCSS = unusedCSSConfig && context?.usedSymbols ? readNamesCSS(text) : undefined;
+        const unusedSymbols = (unusedCSSConfig && namesCSS && context?.usedSymbols)
+          ? findUnusedSymbols(namesCSS.symbols, context.usedSymbols, unusedCSSConfig.safelist, context.ignoresCase)
           : undefined;
         // Selectors are pruned one by one, too—unless a `visitor` of the caller’s own is
         // set, or the sheet uses `@scope`, whose preludes the visitor reaches as well and
@@ -533,7 +548,8 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
           opts: lightningCssOptions,
           cont: !!options.continueOnMinifyError,
           unused: unusedSymbols && unusedSymbols.length ? unusedSymbols.slice().sort() : undefined,
-          elements: pruneSelectors ? context?.usedElementsKey : undefined,
+          // Only names the style sheet shares with the document, so that documents share entries
+          elements: pruneSelectors ? namesCSS?.elements.filter(name => context?.usedElements?.has(name)) : undefined,
           safelist: pruneSelectors ? unusedCSSConfig?.safelist : undefined
         });
         const cssKey = minifyCacheKey(inputCSS, type + '|' + cssSig);
@@ -640,10 +656,13 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         }
 
         const optsSig = engine === 'terser' ? terserSig : swcSig;
-        const jsKey = minifyCacheKey(code, (inline ? '1' : '0') + '|' + (isModule ? 'm' : '') + '|' + engine + '|' + optsSig);
+        const jsKey = minifyCacheKey(code, (inline ? '1' : '0') + '|' + (isModule ? 'm' : '') + '|' + engine + '|' + optsSig + '|' + options.delimiters.key);
 
         try {
-          return await cachedMinify(jsMinifyCache, jsKey, async () => {
+          // The check takes about as long as minifying, so what it says is cached, too (as `null`)
+          const guard = async (/** @type {string} */ output) =>
+            await formsTemplateCodeJS(code, output, options.delimiters, inline, isModule) ? null : output;
+          const minified = await cachedMinify(jsMinifyCache, jsKey, async () => {
             // Engines don’t know what a placeholder stands for, so they may not compute from it
             // (SWC does even with `evaluate: false`), and Terser is to keep the quotes around it
             //
@@ -669,7 +688,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
               };
               const terser = await getTerser();
               const result = await terser(code, terserCallOptions);
-              return result.code.replace(RE_TRAILING_SEMICOLON, '');
+              return guard(result.code.replace(RE_TRAILING_SEMICOLON, ''));
             } else {
               const swc = await getSwc();
               if (inline) {
@@ -686,7 +705,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
                     minify: { compress: true, mangle: true, ...swcCallOptions }
                   }
                 });
-                return result.code.replace(RE_TRAILING_SEMICOLON, '');
+                return guard(result.code.replace(RE_TRAILING_SEMICOLON, ''));
               }
               // `swc.minify()` takes compress and mangle directly as options
               const result = await swc.minify(code, {
@@ -695,9 +714,12 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
                 ...swcCallOptions,
                 ...(isModule ? { module: true } : {}) // Overrides user options: module detection takes precedence for `<script type=module>`
               });
-              return result.code.replace(RE_TRAILING_SEMICOLON, '');
+              return guard(result.code.replace(RE_TRAILING_SEMICOLON, ''));
             }
           });
+          if (minified !== null) return minified;
+          options.log(MESSAGE_KEPT);
+          return text;
         } catch (err) {
           if (!options.continueOnMinifyError || isMissingDependency(err)) {
             throw err;
@@ -902,7 +924,8 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
 
   options.delimiters = createDelimiters(options.ignoreCustomFragments);
   if (options.minifyCSS !== identity) options.minifyCSS = guardCodeMinifier(options.minifyCSS, false, options);
-  if (options.minifyJS !== identity) options.minifyJS = guardCodeMinifier(options.minifyJS, true, options);
+  // The built-in `minifyJS` checks its output itself, to cache the result
+  if (typeof effectiveInput.minifyJS === 'function') options.minifyJS = guardCodeMinifier(options.minifyJS, true, options);
 
   return options;
 };

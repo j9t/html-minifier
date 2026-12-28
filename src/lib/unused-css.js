@@ -2,7 +2,7 @@
  * Unused-CSS removal
  */
 
-import { findTagEnd, hashContent } from './utils.js';
+import { findTagEnd } from './utils.js';
 
 // Attributes whose values name elements by ID or hold space-separated ID lists
 const idReferenceAttributes = new Set([
@@ -59,6 +59,8 @@ const cssIdentifierPattern = /(?<!\\)[.#]((?:[-_a-zA-Z]|\\[0-9a-fA-F]{1,6}[ \t\n
 // `unusedSymbols` also drops `@keyframes` and `@counter-style` rules by name, so any
 // name used there is off limits even when no element carries it as a class or ID
 const reservedAtRulePattern = /@(?:-\w+-)?(?:keyframes|counter-style)\s+(-?[_a-zA-Z][\w-]*)/gi;
+// As a type selector may read, and much else, which only adds names
+const cssNamePattern = /(?<![-\w.#@\\])(?:[-_a-zA-Z\x80-\uFFFF]|\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n0-9a-fA-F])(?:[-\w\x80-\uFFFF]|\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n0-9a-fA-F])*/g;
 const escapePattern = /\\(?:([0-9a-fA-F]{1,6})[ \t\n]?|(.))/g;
 // Matches inside comments and scripts only add names
 const startTagPattern = /<([a-z][^\s/>]*)/gi;
@@ -314,39 +316,42 @@ function collectUsedSymbols(html, includeScripts, decode, elements) {
 }
 
 /**
- * Determine which class/ID symbols a style sheet defines but the document doesn’t reference.
+ * What a style sheet names, which doesn’t depend on the document
+ * @typedef {{symbols: string[], elements: string[]}} NamesCSS
+ */
+
+/**
+ * Collect the class/ID symbols a style sheet defines, less those its at-rules reserve, and the
+ * names that may be type selectors.
  * @param {string} css - Style sheet contents
+ * @returns {NamesCSS}
+ */
+function collectNamesCSS(css) {
+  const reserved = new Set();
+  for (const match of css.matchAll(reservedAtRulePattern)) {
+    reserved.add(match[1]);
+  }
+  const symbols = new Set();
+  for (const match of css.matchAll(cssIdentifierPattern)) {
+    symbols.add(unescapeIdentifier(match[1] ?? ''));
+  }
+  const elements = new Set();
+  for (const name of new Set(css.match(cssNamePattern))) {
+    elements.add(unescapeIdentifier(name).toLowerCase());
+  }
+  return { symbols: [...symbols].filter(symbol => !reserved.has(symbol)), elements: [...elements] };
+}
+
+/**
+ * Determine which class/ID symbols of a style sheet the document doesn’t reference.
+ * @param {string[]} symbols - From `collectNamesCSS`
  * @param {Set<string>} used - Symbols the document references
  * @param {Array<string | RegExp>} safelist - Symbols to keep regardless
  * @param {boolean} [ignoresCase] - Whether selectors match regardless of ASCII case, for which `used` has to be in lowercase
  * @returns {string[]} Symbols safe to remove
  */
-function findUnusedSymbols(css, used, safelist, ignoresCase) {
-  const reserved = new Set();
-  reservedAtRulePattern.lastIndex = 0;
-  let match;
-  while ((match = reservedAtRulePattern.exec(css))) {
-    if (match[1]) {
-      reserved.add(match[1]);
-    }
-  }
-
-  const unused = [];
-  const seen = new Set();
-  cssIdentifierPattern.lastIndex = 0;
-  while ((match = cssIdentifierPattern.exec(css))) {
-    const symbol = unescapeIdentifier(match[1] ?? '');
-    if (seen.has(symbol)) {
-      continue;
-    }
-    seen.add(symbol);
-    if (used.has(ignoresCase ? lowercaseASCII(symbol) : symbol) || reserved.has(symbol) || isSafelisted(symbol, safelist, ignoresCase)) {
-      continue;
-    }
-    unused.push(symbol);
-  }
-
-  return unused;
+function findUnusedSymbols(symbols, used, safelist, ignoresCase) {
+  return symbols.filter(symbol => !used.has(ignoresCase ? lowercaseASCII(symbol) : symbol) && !isSafelisted(symbol, safelist, ignoresCase));
 }
 
 /**
@@ -403,7 +408,7 @@ function collectUsedElements(html, skipped, elements) {
  * @param {boolean} includeScripts - Also treat identifiers inside inline `script` elements as used
  * @param {((text: string) => string)} [decode] - Resolves character references in attribute values and foreign script contents
  * @param {boolean} [ignoresCase] - Whether classes and IDs match selectors regardless of ASCII case, as in quirks mode
- * @returns {{usedSymbols: Set<string>, ignoresCase: boolean, usedElements: Set<string>, usedElementsKey: string}}
+ * @returns {{usedSymbols: Set<string>, ignoresCase: boolean, usedElements: Set<string>}}
  */
 function collectUsage(html, includeScripts, decode, ignoresCase = false) {
   // A script may create the elements a rule is for, so its identifiers count as names, too
@@ -421,10 +426,7 @@ function collectUsage(html, includeScripts, decode, ignoresCase = false) {
   return {
     usedSymbols: ignoresCase ? new Set([...usedSymbols].map(lowercaseASCII)) : usedSymbols,
     ignoresCase,
-    usedElements,
-    // The CSS cache outlives a document, so its keys tell element sets apart. The set
-    // is in document order, so the same elements in another order only miss the cache.
-    usedElementsKey: String(hashContent([...usedElements].join(' ')))
+    usedElements
   };
 }
 
@@ -524,6 +526,7 @@ function normalizeUnusedCSSOptions(option, warn) {
 }
 
 export {
+  collectNamesCSS,
   collectUsage,
   collectUsedSymbols,
   createSelectorPruner,

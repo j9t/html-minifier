@@ -13,10 +13,10 @@ import { identity, isThenable } from './utils.js';
 /** @import { ProcessedOptions } from './options.js' */
 
 /**
- * @typedef {{pairs: [string, string][], opener: RegExp, reach: number, patterns: ReturnType<typeof toFragment>[]}} Delimiters
+ * @typedef {{pairs: [string, string][], opener: RegExp, reach: number, patterns: ReturnType<typeof toFragment>[], key: string}} Delimiters
  *  Opening and closing delimiters; `opener` finds an opening one, `reach` is how much of the text
  *  before other text may form one with it, and `patterns` holds custom fragments without literal
- *  delimiters
+ *  delimiters; `key` tells sets of them apart
  */
 
 // What common template engines and server-side includes use, whether or not `ignoreCustomFragments`
@@ -45,6 +45,8 @@ const pairsDefault = [
   ['[%', '%]'],
   ['[#', ']']
 ];
+
+const MESSAGE_KEPT = 'Keeping CSS or JavaScript as written, as minifying would turn escaped text into template code';
 
 const RE_LT = /</g;
 const RE_SPACE = /\s+/g;
@@ -85,7 +87,7 @@ function createDelimiters(patterns = []) {
   }
   const source = pairs.map(([open]) => open.replace(RE_REGEXP_SPECIAL, '\\$&')).join('|');
   const reach = Math.max(others.length ? REACH_PATTERNS : 0, ...pairs.map(([open]) => open.length - 1));
-  return { pairs, opener: new RegExp(source), reach, patterns: others };
+  return { pairs, opener: new RegExp(source), reach, patterns: others, key: patterns.map(String).join() };
 }
 
 /**
@@ -361,9 +363,61 @@ function formsDelimitersInNames(source, output, delimiters) {
 }
 
 /**
- * Have a code minifier return its input where the output would hold template code in strings,
- * regular expressions, and the like that the input doesn’t; anywhere else, code may well hold
- * the same characters (`[[1,2]]`, `class{#a}`), but nothing escaped
+ * Whether minified code holds template code in strings, regular expressions, and the like that its
+ * source doesn’t; anywhere else, code may well hold the same characters (`[[1,2]]`, `class{#a}`),
+ * but nothing escaped
+ * @param {string} source
+ * @param {unknown} output - Anything but a string, from a minifier of one’s own, passes
+ * @param {Delimiters} delimiters
+ * @returns {boolean}
+ */
+function formsTemplateCodeCSS(source, output, delimiters) {
+  if (typeof output !== 'string' || output === source || !mayHoldTemplateCode(output, delimiters)) return false;
+  const find = createLiteralSearch(delimiters);
+  const literals = findLiteralsCSS(output);
+  const literalsSource = findLiteralsCSS(source);
+  return holdsMore(find(literalsSource, decodeEscapesCSS), find(literals, decodeEscapesCSS)) ||
+    revealsEscaped(literalsSource, literals, decodeEscapesCSS, find) ||
+    formsDelimitersInNames(source, output, delimiters);
+}
+
+/**
+ * As `formsTemplateCodeCSS`, for JavaScript, also true where it can’t be told as the code
+ * doesn’t parse
+ * @param {string} source
+ * @param {unknown} output - Anything but a string, from a minifier of one’s own, passes
+ * @param {Delimiters} delimiters
+ * @param {boolean} [inline] - Whether the code is an event handler
+ * @param {boolean} [isModule]
+ * @returns {Promise<boolean>}
+ */
+async function formsTemplateCodeJS(source, output, delimiters, inline = false, isModule = false) {
+  if (typeof output !== 'string' || output === source || !mayHoldTemplateCode(output, delimiters)) return false;
+  const find = createLiteralSearch(delimiters);
+  const literals = await findLiteralsJS(output, inline, isModule);
+  if (literals && !find(literals, decodeEscapesJS).size) return false;
+  const literalsSource = await findLiteralsJS(source, inline, isModule);
+  return !literals || !literalsSource || holdsMore(find(literalsSource, decodeEscapesJS), find(literals, decodeEscapesJS)) ||
+    revealsEscaped(literalsSource, literals, decodeEscapesJS, find) ||
+    revealsEscaped(literalsSource, literals, decodeEscapesJS, find, true);
+}
+
+/**
+ * @param {string} code
+ * @param {Delimiters} delimiters
+ */
+function mayHoldTemplateCode(code, delimiters) {
+  return delimiters.opener.test(code) || delimiters.patterns.length > 0;
+}
+
+/** @param {Delimiters} delimiters */
+function createLiteralSearch(delimiters) {
+  return (/** @type {string[]} */ literals, /** @type {((text: string) => string) | undefined} */ decode) =>
+    findTemplateCode(literals, delimiters, decode);
+}
+
+/**
+ * Have a code minifier return its input where the output would turn escaped text into template code
  * @template {ProcessedOptions['minifyCSS'] | ProcessedOptions['minifyJS']} T
  * @param {T} minify
  * @param {boolean} isJS
@@ -371,30 +425,15 @@ function formsDelimitersInNames(source, output, delimiters) {
  * @returns {T}
  */
 function guardCodeMinifier(minify, isJS, options) {
-  const { delimiters } = options;
-  const decode = isJS ? decodeEscapesJS : decodeEscapesCSS;
-  const find = (/** @type {string[]} */ literals, /** @type {((text: string) => string) | undefined} */ decoder) =>
-    findTemplateCode(literals, delimiters, decoder);
-  const findCode = (/** @type {string[]} */ literals) => find(literals, decode);
-  const check = (/** @type {string} */ source, /** @type {unknown} */ output, /** @type {any[]} */ args) => {
-    if (typeof output !== 'string' || output === source || (!delimiters.opener.test(output) && !delimiters.patterns.length)) {
-      return output;
-    }
-    const settle = (/** @type {string[] | null} */ literals, /** @type {string[] | null} */ literalsSource) => {
-      if (literals && literalsSource && !holdsMore(findCode(literalsSource), findCode(literals)) &&
-        !revealsEscaped(literalsSource, literals, decode, find) &&
-        !(isJS ? revealsEscaped(literalsSource, literals, decode, find, true) : formsDelimitersInNames(source, /** @type {string} */ (output), delimiters))) {
-        return output;
-      }
-      options.log('Keeping CSS or JavaScript as written, as minifying would turn escaped text into template code');
-      return source;
-    };
-    if (!isJS) return settle(findLiteralsCSS(output), findLiteralsCSS(source));
-    // `args` are the inline and module flags `minifyJS` is called with
-    const read = (/** @type {string} */ code) => findLiteralsJS(code, Boolean(args[0]), Boolean(args[1]));
-    return read(output).then(literals =>
-      literals && !findCode(literals).size ? output : read(source).then(literalsSource => settle(literals, literalsSource)));
+  const settle = (/** @type {string} */ source, /** @type {unknown} */ output, /** @type {boolean} */ forms) => {
+    if (!forms) return output;
+    options.log(MESSAGE_KEPT);
+    return source;
   };
+  const check = (/** @type {string} */ source, /** @type {unknown} */ output, /** @type {any[]} */ args) => isJS
+    // `args` are the inline and module flags `minifyJS` is called with
+    ? formsTemplateCodeJS(source, output, options.delimiters, Boolean(args[0]), Boolean(args[1])).then(forms => settle(source, output, forms))
+    : settle(source, output, formsTemplateCodeCSS(source, output, options.delimiters));
   return /** @type {T} */ ((/** @type {string} */ source, /** @type {any[]} */ ...args) => {
     const result = /** @type {Function} */ (minify)(source, ...args);
     return isThenable(result) ? Promise.resolve(result).then(output => check(source, output, args)) : check(source, result, args);
@@ -402,6 +441,7 @@ function guardCodeMinifier(minify, isJS, options) {
 }
 
 export {
+  MESSAGE_KEPT,
   closeTag,
   createDelimiters,
   escapeDelimiters,
@@ -409,6 +449,7 @@ export {
   formsDelimiters,
   formsDelimitersEscaped,
   formsTemplateCode,
+  formsTemplateCodeJS,
   formsTemplateCodeSVG,
   guardCodeMinifier
 };
