@@ -448,7 +448,7 @@ function placePlaceholders(source, placeholder, spans) {
       let end = match.index + match[0].length;
       while (start > 0 && RE_WHITESPACE.test(source[start - 1] ?? '')) start--;
       while (end < source.length && RE_WHITESPACE.test(source[end] ?? '')) end++;
-      const escape = RE_ESCAPE_END.exec(source.slice(Math.max(0, start - 16), start))?.[0] ?? '';
+      const escape = RE_ESCAPE_END.exec(source.slice(Math.max(span?.start ?? 0, start - 16), start))?.[0] ?? '';
       padding = escape + source.slice(start, match.index) + '|' + source.slice(match.index + match[0].length, end);
     }
     placements.push({ text: match[0], index: match.index, context, padding });

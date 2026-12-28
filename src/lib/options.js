@@ -649,7 +649,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
             //
             // @@ Replace `compress` once SWC respects `evaluate: false` (swc-project/swc#12942)
             const holdsFragment = RE_FRAGMENT_PLACEHOLDER.test(code);
-            const formatKey = 'output' in terserOptions ? 'output' : 'format'; // Terser takes only one of them
+            const formatKey = terserOptions.output ? 'output' : 'format'; // Terser takes only one of them
             const swcCallOptions = holdsFragment ? { ...swcOptions, compress: false } : swcOptions;
             if (engine === 'terser') {
               // Create a copy to avoid mutating shared `terserOptions` (race condition)

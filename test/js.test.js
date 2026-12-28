@@ -783,6 +783,16 @@ describe('JS', () => {
     }
   });
 
+  test('Minifies code with escapes in strings before the one with a custom fragment', async () => {
+    assert.strictEqual(
+      await minify('<script>f( "é" , "<?= $a ?>" )</script>', { minifyJS: { format: { ascii_only: true } } }),
+      '<script>f("\\xe9","<?= $a ?>")</script>'
+    );
+    // An escape right before the fragment might continue in it
+    const input = '<script>f( "é<?= $a ?>" )</script>';
+    assert.strictEqual(await minify(input, { minifyJS: { format: { ascii_only: true } } }), input);
+  });
+
   test('Minifies JavaScript around `htmlmin:ignore` blocks', async () => {
     const ignore = '<!-- htmlmin:ignore -->';
     const sources = [
@@ -800,7 +810,13 @@ describe('JS', () => {
       assert.strictEqual(await minify(source, { minifyJS: { engine: 'swc' } }), outputSWC);
     }
     // Terser takes either `format` or `output`
-    assert.strictEqual(await minify(sources[0]?.[0] ?? '', { minifyJS: { output: { ascii_only: true } } }), sources[0]?.[1]);
+    const options = { ascii_only: true };
+    for (const minifyJS of [{ output: options }, { output: undefined, format: options }, { output: null, format: options }]) {
+      assert.strictEqual(
+        await minify(`<script>f( 'é' , '${ignore}b${ignore}' )</script>`, { minifyJS, continueOnMinifyError: false }),
+        "<script>f('\\xe9','b')</script>"
+      );
+    }
   });
 
   test('Keeps JavaScript as written where minifying could break or lose an `htmlmin:ignore` block', async () => {

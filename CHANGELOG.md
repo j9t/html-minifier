@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed `minifyCSS`, `minifyJS`, and `minifyJSON` losing `htmlmin:ignore` blocks in style sheets, scripts, and event handlers, leaving internal placeholders in the output or dropping code after a block; the code around a block is minified where that’s safe, as with blocks in strings, and otherwise kept as written and reported through `log`
 * Fixed `minifyJS` computing values from the placeholders of custom fragments, which could remove code (e.g., all of `if ("<?= $a ?>" === "1") { … }`) or change values (e.g., `"<?= $a ?>".length`); in scripts and event handlers with custom fragments, Terser now runs with `evaluate: false` and `quote_style: 3` (so that code with fragments in single quotes is now minified, too), and SWC with `compress: false`
 * Fixed `minifyCSS` moving declarations with custom fragments in their property names before others, which could then override them (e.g., `margin: 0; margin-<?= $side ?>: 1px`); CSS with such declarations is now kept as written
+* Fixed `minifyJS` keeping scripts with custom fragments as written when a string shortly before a fragment’s held an escape, as with Terser’s `ascii_only`
 
 ## [5.6.4] - 2026-12-28
 
