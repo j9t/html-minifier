@@ -93,7 +93,7 @@ import {
 import { closeTag, escapeDelimiters, escapeJunction, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG } from './lib/delimiters.js';
 import { declinesMinify, processOptions } from './lib/options.js';
 import { canScriptFollow, canStyleSheetsJoin, getMergeKey, holdsHashbang, isStrictScript, joinScripts, joinStyleSheets } from './lib/merging.js';
-import { toFragment, replaceCustomFragments, isMinifiedCSSSafe, isMinifiedJSSafe } from './lib/fragments.js';
+import { guardPlaceholders, replaceCustomFragments, toFragment } from './lib/fragments.js';
 
 /** @import { ProcessedOptions } from './lib/options.js' */
 
@@ -1287,36 +1287,25 @@ async function minifyHTML(value, options, partialMarkup) {
     const marker = uidIgnore;
     const pattern = new RegExp('<!--' + marker + '(\\d+)-->', 'g');
     const patternInCode = new RegExp(marker + '(\\d+)' + marker, 'g');
-
-    /**
-     * @param {(text: string, ...args: any[]) => any} fn
-     * @param {boolean} isJS
-     * @returns {any}
-     */
-    const wrapIgnoring = (fn, isJS) => (/** @type {string} */ text, /** @type {any[]} */ ...args) => {
-      if (!text.includes(marker)) return fn(text, ...args);
-
-      /** @type {Map<string, string>} */
-      const contents = new Map();
-      const source = text.replace(pattern, (_match, index) => {
-        const placeholder = marker + index + marker;
-        contents.set(placeholder, ignoredMarkupChunks[+index] ?? '');
-        return placeholder;
-      });
-      const settle = (/** @type {unknown} */ output, /** @type {boolean} */ isSafe) => {
-        if (isSafe && typeof output === 'string') return output.replace(patternInCode, `<!--${marker}$1-->`);
-        options.log('Keeping CSS or JavaScript as written, as minifying could break or lose an `htmlmin:ignore` block');
-        return text;
-      };
-      // `args` are what `minifyCSS` (type) and `minifyJS` (inline and module flags) are called with
-      const finish = (/** @type {any} */ output) => isJS
-        ? isMinifiedJSSafe(source, output, patternInCode, Boolean(args[0]), Boolean(args[1]), contents).then(isSafe => settle(output, isSafe))
-        : settle(output, isMinifiedCSSSafe(source, output, patternInCode, args[0] === 'inline', contents));
-      const result = fn(source, ...args);
-      return isThenable(result) ? Promise.resolve(result).then(finish) : finish(result);
+    const placeholders = {
+      marker,
+      subject: 'an `htmlmin:ignore` block',
+      log: options.log,
+      prepare: (/** @type {string} */ text) => {
+        /** @type {Map<string, string>} */
+        const contents = new Map();
+        const source = text.replace(pattern, (_match, index) => {
+          const placeholder = marker + index + marker;
+          contents.set(placeholder, ignoredMarkupChunks[+index] ?? '');
+          return placeholder;
+        });
+        const restore = (/** @type {unknown} */ output) =>
+          typeof output === 'string' ? output.replace(patternInCode, `<!--${marker}$1-->`) : text;
+        return { source, written: text, contents, restore };
+      }
     };
-    if (options.minifyCSS !== identity) options.minifyCSS = wrapIgnoring(options.minifyCSS, false);
-    if (options.minifyJS !== identity) options.minifyJS = wrapIgnoring(options.minifyJS, true);
+    if (options.minifyCSS !== identity) options.minifyCSS = guardPlaceholders(options.minifyCSS, false, placeholders);
+    if (options.minifyJS !== identity) options.minifyJS = guardPlaceholders(options.minifyJS, true, placeholders);
   }
 
   // Sort functions are created after `htmlmin:ignore` processing but before custom fragment UID
@@ -1337,36 +1326,20 @@ async function minifyHTML(value, options, partialMarkup) {
         uidAttrTrailingPattern = new RegExp(uidAttr + '(\\d+)' + uidAttr + '\\s*$');
         uidAttrExactPattern = new RegExp('^' + uidAttr + '(\\d+)' + uidAttr + '$');
 
-        const uidPlaceholderPattern = new RegExp(uidAttr + '\\d+' + uidAttr, 'g');
-
-        /**
-         * @param {(text: string, ...args: any[]) => any} fn
-         * @param {boolean} isJS
-         * @returns {any}
-         */
-        const wrapCodeMinifier = (fn, isJS) => (/** @type {string} */ text, /** @type {any[]} */ ...args) => {
-          if (!text.includes(/** @type {string} */ (uidAttr))) return fn(text, ...args);
-
-          const source = text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ _match, /** @type {string} */ _prefix, /** @type {string} */ index) {
-            const chunks = ignoredCustomMarkupChunks[+index];
-            customMarkupInCode.add(+index);
-            return (chunks?.[1] ?? '') + uidAttr + index + uidAttr + (chunks?.[2] ?? '');
-          });
-          const result = fn(source, ...args);
-          const settle = (/** @type {string} */ output, /** @type {boolean} */ isSafe) => {
-            if (isSafe) return output;
-            options.log('Keeping CSS or JavaScript as written, as minifying could break or lose a custom fragment');
-            return source;
-          };
-          // `args` are the inline and module flags `minifyJS` is called with
-          const finish = (/** @type {string} */ output) => isJS
-            ? isMinifiedJSSafe(source, output, uidPlaceholderPattern, Boolean(args[0]), Boolean(args[1])).then(isSafe => settle(output, isSafe))
-            : settle(output, isMinifiedCSSSafe(source, output, uidPlaceholderPattern));
-          return isThenable(result) ? Promise.resolve(result).then(finish) : finish(result);
+        const placeholders = {
+          marker: uidAttr,
+          subject: 'a custom fragment',
+          log: options.log,
+          prepare: (/** @type {string} */ text) => ({
+            source: text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ _match, /** @type {string} */ _prefix, /** @type {string} */ index) {
+              const chunks = ignoredCustomMarkupChunks[+index];
+              customMarkupInCode.add(+index);
+              return (chunks?.[1] ?? '') + uidAttr + index + uidAttr + (chunks?.[2] ?? '');
+            })
+          })
         };
-
-        if (options.minifyCSS !== identity) options.minifyCSS = wrapCodeMinifier(options.minifyCSS, false);
-        if (options.minifyJS !== identity) options.minifyJS = wrapCodeMinifier(options.minifyJS, true);
+        if (options.minifyCSS !== identity) options.minifyCSS = guardPlaceholders(options.minifyCSS, false, placeholders);
+        if (options.minifyJS !== identity) options.minifyJS = guardPlaceholders(options.minifyJS, true, placeholders);
       }
 
       const token = uidAttr + ignoredCustomMarkupChunks.length + uidAttr;

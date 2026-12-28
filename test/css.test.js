@@ -1130,6 +1130,7 @@ describe('CSS', () => {
       `<style>a { color: red } ${ignore}b { color : blue }${ignore} c { color: red }</style>`,
       `<style>a { color: ${ignore}red } b { top: 0${ignore} ; left : 0 }</style>`,
       `<style>a ${ignore}:unknown${ignore} { color: red }  b { color: red }</style>`,
+      `<style>a { margin : 0 ; margin${ignore}-top${ignore} : 1px }</style>`,
       `<style>a { color: ${ignore}red${ignore}; color: blue }</style>`,
       `<style>/* ${ignore}x${ignore} */ a { top : 0 }</style>`
     ];

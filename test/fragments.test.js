@@ -175,6 +175,27 @@ describe('Fragments', () => {
       assert.strictEqual(isMinifiedCSSSafe('a\nU0U', /** @type {any} */ ({}), placeholder), true);
     });
 
+    test('Fails on fragments in property names, which Lightning CSS moves', () => {
+      assert.strictEqual(isMinifiedCSSSafe('a { margin: 0; margin-U0U: 1px }', 'a{margin-U0U:1px;margin:0}', placeholder), false);
+      assert.strictEqual(isMinifiedCSSSafe('margin: 0; margin-U0U: 1px', 'margin-U0U:1px;margin:0', placeholder), false);
+      // Custom properties, selectors, and values stay where they are
+      assert.strictEqual(isMinifiedCSSSafe('a { top: 0; --U0U: 1 }', 'a{top:0;--U0U:1}', placeholder), true);
+      assert.strictEqual(isMinifiedCSSSafe('p .a-U0U:hover { top: 0 }', 'p .a-U0U:hover{top:0}', placeholder), true);
+      assert.strictEqual(isMinifiedCSSSafe('a { b: "{"; c: ";" U0U }', 'a{b:"{";c:";"U0U}', placeholder), true);
+    });
+
+    test('Reads long inputs in linear time', async () => {
+      const contents = new Map([['U0U', '"\\"'.repeat(5000)]]);
+      const sources = [
+        (/** @type {number} */ count) => 'a{b:' + 'U0U '.repeat(count),
+        (/** @type {number} */ count) => 'a{b:c;' + '"U0U"'.repeat(count),
+        (/** @type {number} */ count) => ' U0U'.repeat(count) + '{b:c}'
+      ];
+      for (const source of sources) {
+        await assertLinearGrowth(count => isMinifiedCSSSafe(source(count), 'x' + source(count), placeholder, false, contents), 20000, source(1));
+      }
+    });
+
     test('Reads colons as values, not labels', () => {
       assert.strictEqual(isMinifiedCSSSafe('a { top: 0; b: U0U }', 'a{top:0;b:U0U}', placeholder), true);
     });

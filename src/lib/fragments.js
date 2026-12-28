@@ -10,7 +10,7 @@
  * one per pattern, so each keeps its own flags.
  */
 
-import { LRU } from './utils.js';
+import { LRU, identity, isThenable } from './utils.js';
 
 const RE_WHITESPACE = /\s/;
 const RE_CSS_NAME_CHAR = /[\w-]/;
@@ -484,7 +484,8 @@ function keepsPlacements(before, after, allowsRequoting = false) {
   return true;
 }
 
-const RE_STRING = /"(?:[^"\\\n]|\\[^])*"|'(?:[^'\\\n]|\\[^])*'/g;
+// Matches open strings as well, so that nothing is read twice
+const RE_STRING = /"(?:[^"\\\n]|\\[^])*("?)|'(?:[^'\\\n]|\\[^])*('?)/g;
 const RE_VALUE_START = /(?:[=(,:[?]|\breturn)\s*$/;
 const RE_VALUE_END = /^\s*(?:[,;)}\]:]|$)/;
 
@@ -532,13 +533,58 @@ function keepsIgnored(before, after, output, contents, isJS, inline) {
     if (!fitsContext(content, context) || !fitsContext(content, before[i]?.context ?? '')) return false;
     if (context !== 'code') return true;
 
-    const rest = output.slice(index + text.length);
-    if (isJS) return isJSON(content) && RE_VALUE_START.test(output.slice(Math.max(0, index - 16), index)) && RE_VALUE_END.test(rest);
-    const code = content.replace(RE_STRING, '');
-    return !/[;{}"'\\]|\/\*/.test(code) && code.split('(').length === code.split(')').length &&
-      // An invalid selector would affect those a rule was merged with
-      !/^[^;{}]*\{/.test(rest);
+    if (isJS) return isJSON(content) && RE_VALUE_START.test(output.slice(Math.max(0, index - 16), index)) && RE_VALUE_END.test(output.slice(index + text.length));
+    // `isMinifiedCSSSafe` has made sure that it’s in a value
+    const code = content.replace(RE_STRING, (_match, end1, end2) => end1 || end2 ? '' : '"');
+    return !/[;{}"\\]|\/\*/.test(code) && code.split('(').length === code.split(')').length;
   });
+}
+
+/**
+ * Whether placeholders in minified CSS code are where they’re safe: Lightning CSS moves
+ * declarations whose names it doesn’t know before others, which may then override them
+ * (`margin:0;margin-U0U:1px`)
+ * @param {string} output
+ * @param {Span[]} spans - Of the output, in order
+ * @param {Placement[]} after
+ * @param {boolean} valuesOnly - Whether selectors, custom property names, and the like aren’t
+ *  safe, either
+ * @returns {boolean}
+ */
+function keepsDeclarations(output, spans, after, valuesOnly) {
+  const starts = new Set();
+  for (const { index, context } of after) if (context === 'code') starts.add(index);
+  if (!starts.size) return true;
+
+  let next = 0;
+  let start = 0;
+  let hasColon = false;
+  let inName = false;
+  let inValue = false;
+  for (let i = 0; i <= output.length; i++) {
+    const span = spans[next];
+    if (span && i === span.start) {
+      i = Math.max(i, span.end - 1);
+      next++;
+      continue;
+    }
+    if (starts.has(i)) {
+      if (hasColon) inValue = true;
+      else inName = true;
+    }
+    const char = output[i];
+    if (char === ':') {
+      hasColon = true;
+    } else if (char === ';' || char === '{' || char === '}' || char === undefined) {
+      // What ends in `{` or starts with `@` is no declaration
+      if (char === '{'
+        ? valuesOnly && (inName || inValue)
+        : inName && output[start] !== '@' && (valuesOnly || !output.startsWith('--', start))) return false;
+      start = i + 1;
+      hasColon = inName = inValue = false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -619,10 +665,12 @@ function isMinifiedCSSSafe(source, output, placeholder, inline = false, contents
 
   const before = placePlaceholders(source, placeholder, findCSSSpans(source));
   if (!before.length) return true;
-  const after = placePlaceholders(output, placeholder, findCSSSpans(output));
+  const spansOutput = findCSSSpans(output);
+  const after = placePlaceholders(output, placeholder, spansOutput);
 
   const starts = before.filter(placement => placement.context === 'code' && isRuleStart(source, placement.index));
   if (!keepsStarts(starts, after, output, placeholder) || !keepsPlacements(before, after, Boolean(contents))) return false;
+  if (!keepsDeclarations(output, spansOutput, after, Boolean(contents))) return false;
   if (contents && !keepsIgnored(before, after, output, contents, false, inline)) return false;
   if (!source.includes('@')) return true;
   const kept = new Set(after.map(placement => placement.text));
@@ -760,6 +808,40 @@ async function isMinifiedJSSafe(source, output, placeholder, inline = false, isM
 }
 
 /**
+ * Have a code minifier return its input where the output would break or lose what placeholders
+ * stand for
+ * @param {(text: string, ...args: any[]) => any} minify
+ * @param {boolean} isJS
+ * @param {object} placeholders
+ * @param {string} placeholders.marker - What placeholders start and end with, around their index
+ * @param {string} placeholders.subject - What they stand for, for the log
+ * @param {(message: string) => void} placeholders.log
+ * @param {(text: string) => {source: string, written?: string, contents?: Map<string, string>, restore?: (output: any) => any}} placeholders.prepare
+ *  Gives the code to minify and, where that differs, what to keep instead, what placeholders stand
+ *  for (if that’s to be checked), and how to change the output back
+ * @returns {any}
+ */
+function guardPlaceholders(minify, isJS, { marker, subject, log, prepare }) {
+  const pattern = new RegExp(marker + '\\d+' + marker, 'g');
+  return (/** @type {string} */ text, /** @type {any[]} */ ...args) => {
+    if (!text.includes(marker)) return minify(text, ...args);
+
+    const { source, written = source, contents, restore = identity } = prepare(text);
+    const settle = (/** @type {any} */ output, /** @type {boolean} */ isSafe) => {
+      if (isSafe) return restore(output);
+      log(`Keeping CSS or JavaScript as written, as minifying could break or lose ${subject}`);
+      return written;
+    };
+    // `args` are what `minifyCSS` (type) and `minifyJS` (inline and module flags) are called with
+    const finish = (/** @type {unknown} */ output) => isJS
+      ? isMinifiedJSSafe(source, output, pattern, Boolean(args[0]), Boolean(args[1]), contents).then(isSafe => settle(output, isSafe))
+      : settle(output, isMinifiedCSSSafe(source, output, pattern, args[0] === 'inline', contents));
+    const result = minify(source, ...args);
+    return isThenable(result) ? Promise.resolve(result).then(finish) : finish(result);
+  };
+}
+
+/**
  * What strings and unquoted URLs in CSS hold, as written
  * @param {string} source
  * @returns {string[]}
@@ -786,6 +868,7 @@ async function findLiteralsJS(source, inline, isModule) {
 export {
   findLiteralsCSS,
   findLiteralsJS,
+  guardPlaceholders,
   hasTopLevelAlternation,
   toDelimitedFragment,
   toFragment,

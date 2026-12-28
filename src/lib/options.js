@@ -642,14 +642,15 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         const optsSig = engine === 'terser' ? terserSig : swcSig;
         const jsKey = minifyCacheKey(code, (inline ? '1' : '0') + '|' + (isModule ? 'm' : '') + '|' + engine + '|' + optsSig);
 
-        // Engines don’t know what a placeholder stands for, so they may not compute from it
-        // (SWC does even with `evaluate: false`), and Terser is to keep the quotes around it
-        const holdsFragment = RE_FRAGMENT_PLACEHOLDER.test(code);
-        const formatKey = 'output' in terserOptions ? 'output' : 'format'; // Terser takes only one of them
-        const swcCallOptions = holdsFragment ? { ...swcOptions, compress: false } : swcOptions;
-
         try {
           return await cachedMinify(jsMinifyCache, jsKey, async () => {
+            // Engines don’t know what a placeholder stands for, so they may not compute from it
+            // (SWC does even with `evaluate: false`), and Terser is to keep the quotes around it
+            //
+            // @@ Check (next: mid-2027) if SWC respects `evaluate: false`, to replace `compress`
+            const holdsFragment = RE_FRAGMENT_PLACEHOLDER.test(code);
+            const formatKey = 'output' in terserOptions ? 'output' : 'format'; // Terser takes only one of them
+            const swcCallOptions = holdsFragment ? { ...swcOptions, compress: false } : swcOptions;
             if (engine === 'terser') {
               // Create a copy to avoid mutating shared `terserOptions` (race condition)
               const terserCallOptions = {
