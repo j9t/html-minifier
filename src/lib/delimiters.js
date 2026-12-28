@@ -44,6 +44,9 @@ const pairsDefault = [
   ['[#', ']']
 ];
 
+// Ordinary CSS holds these once minified (`@media print{#a{`, `*{`)
+const openersCSS = new Set(['{#', '*{']);
+
 const RE_LT = /</g;
 const RE_SPACE = /\s+/g;
 // What separates text and attribute values in SVG
@@ -60,8 +63,9 @@ const RE_PATTERN_COVERED = /^(?:<(?:\\?[%#@]|\\\?)|\\?\{(?:\\?[{%#!]|\\\$)|(?:\\
 // while looking at all text before would take quadratic time, so text following
 // more than this is always escaped
 const REACH_PATTERNS = 200;
-// Character references and placeholders (for custom fragments and SVG text) escaping would break
-const RE_UNESCAPABLE = /^(?:&#?\w+;?|\s*u[\da-f]{32}\d+u[\da-f]{32}\t?|\/\*!u[\da-f]{32}\d+\*\/)+/;
+// Character references and placeholders (for custom fragments and SVG text) escaping would break,
+// and characters numeric references don’t stand for (`&#128;` is `€`)
+const RE_UNESCAPABLE = /^(?:&#?\w+;?|[\x80-\x9f]|\s*u[\da-f]{32}\d+u[\da-f]{32}\t?|\/\*!u[\da-f]{32}\d+\*\/)+/;
 
 /**
  * @param {RegExp[]} [patterns] - `ignoreCustomFragments`
@@ -194,24 +198,32 @@ function formsTemplateCodeSVG(source, output, delimiters) {
 }
 
 /**
- * Escape template delimiters in an attribute value where all of them must come from escaped text
+ * Escape template delimiters in a value or text where all of them must come from escaped text,
+ * or leave them where all of them must come from template code
  * @param {string} source
- * @param {string} output
+ * @param {string} output - With `&` and `<` escaped as needed
  * @param {Delimiters} delimiters
- * @returns {string | null} `null` if the source has template code, too, or escaping isn’t possible
+ * @param {(text: string) => string} decode
+ * @returns {string | null} `null` if there’s no telling, or escaping isn’t possible
  */
-function escapeDelimiters(source, output, delimiters) {
+function escapeDelimiters(source, output, delimiters, decode) {
   const holds = (/** @type {string} */ text) => delimiters.opener.test(text) || matchPatterns(text, delimiters).size > 0;
   if (!holds(output)) return output;
-  if (holds(source)) return null;
+  if (holds(source)) {
+    if (formsDelimiters(source, output, delimiters)) return null;
+    const live = findTemplateCode([source], delimiters, decode);
+    const all = findTemplateCode([decode(source)], delimiters);
+    const code = findTemplateCode([output], delimiters, decode);
+    return [...code.keys()].every(key => (live.get(key) ?? 0) >= Math.max(1, all.get(key) ?? 0)) ? output : null;
+  }
   const escape = (/** @type {string} */ char) => char === '<' ? '&lt;' : `&#${char.codePointAt(0)};`;
-  // Escaping `&` could break a character reference
   const escaped = replaceCustomFragments(
     output.replace(new RegExp(`(?=${delimiters.opener.source})[^&]`, 'gu'), escape),
     delimiters.patterns,
     match => match.replace(/[^\s&]/u, escape)
   );
-  return holds(escaped) ? null : escaped;
+  // Escaping can break character references, or have no reference to use
+  return holds(escaped) || decode(escaped) !== decode(output) ? null : escaped;
 }
 
 /**
@@ -223,17 +235,20 @@ function escapeDelimiters(source, output, delimiters) {
  * @returns {string}
  */
 function escapeJunction(before, text, delimiters) {
-  const joined = before + text.slice(0, delimiters.reach);
-  const forms = delimiters.pairs.some(([open]) => {
-    const start = joined.lastIndexOf(open, before.length - 1);
-    return start !== -1 && start + open.length > before.length;
-  }) || (delimiters.patterns.length > 0 && (before.length > delimiters.reach ||
-    holdsMore(matchPatterns(text, delimiters, identity, matchPatterns(before, delimiters)), matchPatterns(before + text, delimiters))));
-  if (!forms) return text;
+  const forms = (/** @type {string} */ after) => {
+    const joined = before + after.slice(0, delimiters.reach);
+    return delimiters.pairs.some(([open]) => {
+      const start = joined.lastIndexOf(open, before.length - 1);
+      return start !== -1 && start + open.length > before.length;
+    }) || (delimiters.patterns.length > 0 &&
+      holdsMore(matchPatterns(after, delimiters, identity, matchPatterns(before, delimiters)), matchPatterns(before + after, delimiters)));
+  };
+  if (!(delimiters.patterns.length && before.length > delimiters.reach) && !forms(text)) return text;
   const start = RE_UNESCAPABLE.exec(text)?.[0].length ?? 0;
   const code = text.codePointAt(start);
-  if (code === undefined) return text;
-  return `${text.slice(0, start)}&#${code};${text.slice(start + (code > 0xFFFF ? 2 : 1))}`;
+  const escaped = code === undefined ? text : `${text.slice(0, start)}&#${code};${text.slice(start + (code > 0xFFFF ? 2 : 1))}`;
+  // Delimiters may end in what can’t be escaped, so something has to separate them
+  return forms(escaped) ? '<!---->' + text : escaped;
 }
 
 // Minifiers change how code in literals is escaped, so it’s compared with its escapes decoded
@@ -316,6 +331,12 @@ function revealsEscaped(before, after, decode, find, joins = false) {
 function formsDelimitersInNames(source, output, delimiters) {
   // `<` before other characters is nothing CSS uses
   if (delimiters.pairs.some(([open]) => open.startsWith('<') && countOf(output, open) > countOf(source, open))) return true;
+  // Comments may have separated others, while whitespace doesn’t count, as in `.a\{ {`
+  if (source.indexOf('/*') !== -1) {
+    const others = { ...delimiters, pairs: delimiters.pairs.filter(([open]) => !openersCSS.has(open)) };
+    if (formsDelimiters(source, output, others) &&
+      formsDelimiters(source.replace(RE_SPACE, ''), output.replace(RE_SPACE, ''), others)) return true;
+  }
   if (source.indexOf('\\') === -1) return false;
   return revealsEscaped([source], [output], css => decodeEscapesCSS(css.replace(RE_ESCAPE_COMMENTS, '$1')), ([css = '']) => {
     /** @type {Map<string, number>} */

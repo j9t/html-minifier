@@ -1262,7 +1262,7 @@ function normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, t
       if (!forms(attrValue, decoded, options.delimiters)) return normalized;
       const guard = (/** @type {ReturnType<typeof normalizeAttrFinish>} */ result) => {
         if (!result?.value) return result;
-        const escaped = escapeDelimiters(attrValue, result.value, options.delimiters);
+        const escaped = escapeDelimiters(attrValue, result.value, options.delimiters, decode);
         if (escaped !== null) return { ...result, value: escaped, keepsDelimiters: escaped !== result.value };
         const isCode = Boolean(options.insideSVG && options.minifySVG) || minifiesDecodedValue(tag, attrName, attrNameOut, options);
         const value = isCode ? attrValue : decodeAroundDelimiters(attrValue, decode, options.delimiters);

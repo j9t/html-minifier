@@ -90,7 +90,7 @@ import {
   processScript
 } from './lib/content.js';
 
-import { escapeJunction, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG } from './lib/delimiters.js';
+import { escapeDelimiters, escapeJunction, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG } from './lib/delimiters.js';
 import { declinesMinify, processOptions } from './lib/options.js';
 import { canScriptFollow, canStyleSheetsJoin, getMergeKey, holdsHashbang, isStrictScript, joinScripts, joinStyleSheets } from './lib/merging.js';
 import { toFragment, replaceCustomFragments, isMinifiedCSSSafe, isMinifiedJSSafe } from './lib/fragments.js';
@@ -2446,15 +2446,15 @@ async function minifyHTML(value, options, partialMarkup) {
       // end tags written after it
       text += ']]>';
     }
-    if (uidPattern && options.collapseWhitespace && stackNoTrimWhitespace.length) {
-      text = text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ match, /** @type {string} */ _prefix, /** @type {string} */ index) {
-        return ignoredCustomMarkupChunks[+index]?.[0] ?? match;
-      });
-    }
     // What was between this text and the one before may be gone
     if (text && !rawText) {
       const before = getTextBefore(options.delimiters.reach + 1);
       if (before) text = escapeJunction(before, text, options.delimiters);
+    }
+    if (uidPattern && options.collapseWhitespace && stackNoTrimWhitespace.length) {
+      text = text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ match, /** @type {string} */ _prefix, /** @type {string} */ index) {
+        return ignoredCustomMarkupChunks[+index]?.[0] ?? match;
+      });
     }
     currentChars += text;
     if (text) {
@@ -3320,17 +3320,20 @@ async function minifyHTML(value, options, partialMarkup) {
         ? textForeignDecoded && (text.indexOf('&') !== -1 || text.indexOf('<![CDATA[') !== -1)
         : options.decodeEntities && text.indexOf('&') !== -1 && !holdsRawText());
       textKeepsDelimiters = false;
+      const needsCode = needsProcessScript || needsMinifyJS || needsMinifyCSS;
+      const textWritten = text;
       const decodeText = (/** @type {(text: string) => string} */ decode) => {
         const decoded = foreign ? decodeForeignText(text, decode) : decode(text);
         // Only escapable raw text is written with `<`
         const forms = !foreign && RE_ESCAPE_LT_RAW_TEXT[currentTag] ? formsDelimiters : formsDelimitersEscaped;
         textKeepsDelimiters = forms(text, decoded, options.delimiters);
-        return textKeepsDelimiters ? text : decoded;
+        // Code is minified first
+        return textKeepsDelimiters && !needsCode ? text : decoded;
       };
 
       // Fast path: All work is sync—skip async machinery (decoding counts
       // once `entities` has loaded)
-      if ((!needsDecode || decodeHTMLFn) && !needsProcessScript && !needsMinifyJS && !needsMinifyCSS) {
+      if ((!needsDecode || decodeHTMLFn) && !needsCode) {
         if (needsDecode && decodeHTMLFn) {
           text = decodeText(decodeHTMLFn);
         }
@@ -3344,11 +3347,6 @@ async function minifyHTML(value, options, partialMarkup) {
           text = decodeText(/** @type {(text: string) => string} */ (await getDecodeHTML()));
         }
         text = charsCollapse(text);
-        // Not decoded, it can’t be read as code, either
-        if (textKeepsDelimiters) {
-          charsFinalize(text);
-          return;
-        }
         // Text is escaped again in foreign content, which template code put back in it must not be
         if (needsProcessScript && !(foreign && toSource && toSource(text) !== text)) {
           text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0, toSource);
@@ -3372,6 +3370,12 @@ async function minifyHTML(value, options, partialMarkup) {
             text = await options.minifyCSS(text, undefined, options.cssContext);
             if (!foreign) text = escapeStyleEnd(text);
           }
+        }
+        if (textKeepsDelimiters && needsCode) {
+          const written = text.replace(RE_LEGACY_ENTITIES, '&amp$1').replace(RE_ESCAPE_LT, '&lt;').replace(RE_CR, '&#13;');
+          const escaped = escapeDelimiters(textWritten, written, options.delimiters, /** @type {(text: string) => string} */ (await getDecodeHTML()));
+          textKeepsDelimiters = escaped !== written;
+          if (textKeepsDelimiters) text = escaped ?? textWritten;
         }
         charsFinalize(text);
       })();

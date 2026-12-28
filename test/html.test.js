@@ -7810,6 +7810,7 @@ describe('HTML', () => {
       [`<p style="--a: \\3c%= a %>; color: red">x</p>`, css],
       ['<p style="--a: \\3c?= a ?>; color: red">x</p>', { ...css, ...decode }],
       ['<style>a{--a: \\5b/**/#a]}</style>', css],
+      ['<style>a{--a: {/**/{ a }}; --b: { { b }}}</style>', css],
       ['<style>a{--a: \\53 TART a END}</style>', { ...css, ignoreCustomFragments: [/START[\s\S]*?END/] }],
       ['<p style="--a: \\40 raw(a); color: red">x</p>', { ...css, ignoreCustomFragments: [/@(?:var|raw)\([^)]*\)/] }],
       // Next to the same template code, which is removed
@@ -7822,8 +7823,8 @@ describe('HTML', () => {
       ['<svg><text>&#123;&#123;a}}</text></svg>', svg],
       ['<svg><text><![CDATA[{]]><![CDATA[{a}}]]></text></svg>', svg],
       ['<svg><foreignObject><p>&#123;&#123;a}}</p></foreignObject></svg>', svg],
-      ['<svg><script>f( "&#123;&#123;a}}" )</script></svg>', js],
-      ['<svg><style>a{content: "&#123;&#123;a}}"}</style></svg>', css],
+      ['<svg><script>f( "&#123;&#123;a}}" )</script></svg>', js, '<svg><script>f("&#123;{a}}")</script></svg>'],
+      ['<svg><style>a{content: "&#123;&#123;a}}"}</style></svg>', css, '<svg><style>a{content:"&#123;{a}}"}</style></svg>'],
       ['<svg><!-- {{a}} --><text>{<!-- -->{b}}</text></svg>', svg],
       // Next to the same template code, or what URL minification encodes
       ['<script>f( "{{a}}", "\\x7b\\x7ba}}" )</script>', js],
@@ -7836,6 +7837,10 @@ describe('HTML', () => {
       // Delimiters that only `ignoreCustomFragments` names
       ['<p title="&#64;@a@@">x</p>', { ...decode, ignoreCustomFragments: [/@@[\s\S]*?@@/] }],
       ['<p title="&#64;raw(a)">x</p>', { ...decode, ignoreCustomFragments: [/@(?:var|raw)\([^)]*\)/] }],
+      // Escaping would break `&amp;`
+      ['<p title="&amp;l&#116;;">x</p>', { ...decode, ignoreCustomFragments: [/&(?:amp;)?lt;/] }],
+      // `&#128;` would be `€`
+      ['<p title="\x80&#64;a!!">x</p>', { ...decode, ignoreCustomFragments: [/\x80@[\s\S]*?!!/] }],
       ['<p title="&#64;raw(a)">x</p>', { ...decode, ignoreCustomFragments: [/<%[\s\S]*?%>|@(?:var|raw)\([^)]*\)/] }],
       ['<script>f( "\\x40@a@@" )</script>', { ...js, ignoreCustomFragments: [/@@[\s\S]*?@@/] }]
     ])) {
@@ -7849,6 +7854,9 @@ describe('HTML', () => {
       ['<a href="/&#123;&#123;a}}">x</a>', '<a href="/b">x</a>', { ...decode, minifyURLs: (/** @type {string} */ url) => url === '/{{a}}' ? '/b' : url }],
       ['<a href="/{{a}}&#123;{a}}">x</a>', '<a href="/b">x</a>', { ...decode, minifyURLs: () => '/b' }],
       ['<a href="/{{a}}&#123;{a}}">x</a>', '<a href="/{{a}}&#123;{a}}">x</a>', { ...decode, minifyURLs: () => '/{{a}}' }],
+      ['<a href="/{{a}}&#123;{b}}">x</a>', '<a href="/b/{{a}}">x</a>', { ...decode, minifyURLs: () => '/b/{{a}}' }],
+      ['<p onclick="f(\'{{a}}&#123;{b}}\')">x</p>', '<p onclick="g(\'{{a}}\')">x</p>', { minifyJS: () => "g('{{a}}')" }],
+      ['<svg><script>f("&#123;{a}}")</script></svg>', '<svg><script>0</script></svg>', { minifyJS: (/** @type {string} */ code) => code === 'f("{{a}}")' ? '0' : code }],
       ['<iframe srcdoc="<svg><script>a()</script><path d=\'M0 0L9 9\'/></svg>&lt;%= a %&gt;"></iframe>', '<iframe srcdoc="<svg><path d=&quot;m0 0 9 9&quot;/></svg>&lt;%= a %>"></iframe>', { minifySVG: { plugins: ['preset-default', 'removeScripts'] } }]
     ])) {
       assert.strictEqual(await minify(input, options), output);
@@ -7875,6 +7883,12 @@ describe('HTML', () => {
       ['<p>&#123;<!-- a -->{a}}</p>', '<p>{&#123;a}}</p>', { removeComments: true, decodeEntities: true }],
       ['<p>{a<!-- a -->{a}}</p>', '<p>{a{a}}</p>', { removeComments: true }],
       ['<p>{<br><!-- a -->{a}}</p>', '<p>{<br>{a}}</p>', { removeComments: true }],
+      // Where only a comment can separate them
+      ['<p>A<!-- a -->&amp;xEND</p>', '<p>A<!---->&amp;xEND</p>', { removeComments: true, ignoreCustomFragments: [/A&[\s\S]*?END/] }],
+      // Not in template code itself
+      ['<pre>{<!-- a -->{{ a }}</pre>', '<pre>{{{ a }}</pre>', { removeComments: true, collapseWhitespace: true, ignoreCustomFragments: [/\{\{[\s\S]*?\}\}/] }],
+      [`<pre>${'a'.repeat(300)}<!-- a -->@raw(a)</pre>`, `<pre>${'a'.repeat(300)}@raw(a)</pre>`, { removeComments: true, collapseWhitespace: true, ignoreCustomFragments: [/@(?:var|raw)\([^)]*\)/] }],
+      ['<pre>@<!-- a -->raw(a)</pre>', '<pre>@&#114;aw(a)</pre>', { removeComments: true, collapseWhitespace: true, ignoreCustomFragments: [/@(?:var|raw)\([^)]*\)/] }],
       // Across several texts, with a delimiter of any length, or none that’s literal
       ['<p>@<!-- a -->@<b></b>@a!!</p>', '<p>@@&#64;a!!</p>', { removeComments: true, removeEmptyElements: true, ignoreCustomFragments: [/@@@[\s\S]*?!!/] }],
       [`<p>@${'a'.repeat(30)}<!-- a -->${'b'.repeat(30)}!!</p>`, `<p>@${'a'.repeat(30)}&#98;${'b'.repeat(29)}!!</p>`, { removeComments: true, ignoreCustomFragments: [new RegExp(`@${'a'.repeat(30)}${'b'.repeat(30)}[\\s\\S]*?!!`)] }],
@@ -7908,6 +7922,7 @@ describe('HTML', () => {
       ['<p onclick="f( [ [ 1 ] ], &quot;&#91;&quot; )">x</p>', `<p onclick='f([[1]],"[")'>x</p>`, all],
       ['<style>@media print { #a { content: "\\7b" } .a\\:b { color: red } }</style>', '<style>@media print{#a{content:"{"}.a\\:b{color:red}}</style>', all],
       ['<style>.a\\* { color: red } .b\\{ { color: red }</style>', '<style>.a\\*,.b\\{{color:red}</style>', all],
+      ['<style>@media print { /* a */ #a { color: red } } b > */* b */ { color: red }</style>', '<style>@media print{#a{color:red}}b>*{color:red}</style>', all],
       ['<iframe srcdoc="&lt;style&gt;@media print { #a { color: red } }&lt;/style&gt;"></iframe>', '<iframe srcdoc="<style>@media print{#a{color:red}}</style>"></iframe>', { minifyCSS: true }],
       ['<svg><g class="a-[[b].c]:d"><path d="M0 0L9 9" /></g></svg>', '<svg><g class="a-[[b].c]:d"><path d="m0 0 9 9"/></g></svg>', { minifySVG: true }],
       // Text that has no delimiters once escaped again
