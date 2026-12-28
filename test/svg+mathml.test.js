@@ -1761,6 +1761,21 @@ describe('SVG and MathML', () => {
     assert.strictEqual(after.size, before.size, 'Oversized input should never be stored in the cache');
   });
 
+  test('Keeps valid attributes that SVGO doesn’t know', async () => {
+    const sources = [
+      '<svg><a download="f" href="/x" hreflang="en" ping="/p" referrerpolicy="no-referrer" rel="noreferrer" target="_blank" type="text/html"><text>x</text></a></svg>',
+      '<svg><a xlink:href="/x" rel="noreferrer"><text>x</text></a></svg>',
+      '<svg><circle id="a" r="9" pathLength="36"/><animate attributeName="r" dur="1s" href="#a" to="5"/></svg>',
+      '<svg><g lang="de" onkeydown="f()" role="img"><text>x</text></g></svg>',
+      '<svg><script crossorigin="anonymous" href="a.js" nonce="n"/></svg>'
+    ];
+
+    for (const source of sources) {
+      assert.strictEqual(await minify(source, { minifySVG: true }), source);
+      assert.strictEqual(await minify(source, { minifySVG: { floatPrecision: 2 } }), source);
+    }
+  });
+
   describe('`canMinifySVG`', () => {
     const input = '<svg><rect width="100" height="100" fill="#ff0000"/></svg><svg><circle cx="50" cy="50" r="40" fill="blue"/></svg>';
 

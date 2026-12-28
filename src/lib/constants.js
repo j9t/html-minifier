@@ -401,7 +401,7 @@ const MISSING_DEPENDENCY = 'HM_MISSING_DEPENDENCY';
 //
 // SVGO doesn’t see the page’s CSS, either, which may set strokes, fills, and more,
 // so what is only safe without it is off, too, as is what changes the elements selectors
-// may rely on.
+// may rely on. Attributes SVGO doesn’t know may be valid, like `href` and `rel` on links.
 const svgoPluginsInline = [{
   name: 'preset-default',
   params: {
@@ -418,7 +418,8 @@ const svgoPluginsInline = [{
       moveGroupAttrsToElems: false,
       removeEmptyAttrs: false,
       removeHiddenElems: false,
-      removeUnknownsAndDefaults: { defaultAttrs: false, keepRoleAttr: true, uselessOverrides: false },
+      // @@ Allow `unknownAttrs` once SVGO keeps valid attributes (svg/svgo#2373)
+      removeUnknownsAndDefaults: { defaultAttrs: false, unknownAttrs: false, uselessOverrides: false },
       removeUselessStrokeAndFill: false
     }
   }

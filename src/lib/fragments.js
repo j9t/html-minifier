@@ -10,7 +10,7 @@
  * one per pattern, so each keeps its own flags.
  */
 
-import { LRU } from './utils.js';
+import { LRU, identity, isThenable } from './utils.js';
 
 const RE_WHITESPACE = /\s/;
 const RE_CSS_NAME_CHAR = /[\w-]/;
@@ -448,7 +448,7 @@ function placePlaceholders(source, placeholder, spans) {
       let end = match.index + match[0].length;
       while (start > 0 && RE_WHITESPACE.test(source[start - 1] ?? '')) start--;
       while (end < source.length && RE_WHITESPACE.test(source[end] ?? '')) end++;
-      const escape = RE_ESCAPE_END.exec(source.slice(Math.max(0, start - 16), start))?.[0] ?? '';
+      const escape = RE_ESCAPE_END.exec(source.slice(Math.max(span?.start ?? 0, start - 16), start))?.[0] ?? '';
       padding = escape + source.slice(start, match.index) + '|' + source.slice(match.index + match[0].length, end);
     }
     placements.push({ text: match[0], index: match.index, context, padding });
@@ -463,9 +463,10 @@ function placePlaceholders(source, placeholder, spans) {
  * escaped for single quotes, now in double quotes), and one written twice renders twice
  * @param {Placement[]} before
  * @param {Placement[]} after
+ * @param {boolean} [allowsRequoting] - Where quotes in what placeholders stand for are checked
  * @returns {boolean}
  */
-function keepsPlacements(before, after) {
+function keepsPlacements(before, after, allowsRequoting = false) {
   const placements = new Map(before.map(placement => [placement.text, placement]));
   const seen = new Set();
   // Template code runs in the order it’s written, so fragments must keep theirs
@@ -476,10 +477,128 @@ function keepsPlacements(before, after) {
     if (!original || seen.has(text) || original.padding !== padding || original.index < last) return false;
     last = original.index;
     // What an unquoted URL can hold, a string can, too
-    if (original.context !== context && !(original.context === 'url' && (context === '"' || context === '\''))) return false;
+    if (original.context !== context && !((original.context === 'url' || (allowsRequoting && (original.context === '"' || original.context === '\''))) && (context === '"' || context === '\''))) return false;
     seen.add(text);
   }
 
+  return true;
+}
+
+// Matches open strings as well, so that nothing is read twice
+const RE_STRING = /"(?:[^"\\\n]|\\[^])*("?)|'(?:[^'\\\n]|\\[^])*('?)/g;
+const RE_VALUE_START = /(?:[=(,:[?]\s*|\breturn\s+)$/;
+const RE_VALUE_END = /^\s*(?:[,;)}\]:]|$)/;
+
+/** @param {string} text */
+function isJSON(text) {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether text stays within the string, regular expression, or URL it’s in
+ * @param {string} content
+ * @param {string} context
+ */
+function fitsContext(content, context) {
+  if (context === 'code') return true;
+  if (context === 'comment') return false;
+  if (context === 'url') return !/[\s"'()\\]/.test(content);
+  if (context === '`') return !/[`$]|\\$/.test(content);
+  return !content.includes(context) && !/[\n\r]|\\$/.test(content) && !(context === '/' && /[[\]]/.test(content));
+}
+
+/**
+ * Whether what surrounds a placeholder in JavaScript allows for any value there, and for nothing
+ * else (unlike after `=>`, where `{` starts a function body)
+ * @param {string} code
+ * @param {Placement | undefined} placement
+ */
+function isValue(code, placement) {
+  if (!placement) return false;
+  const { index, text } = placement;
+  return RE_VALUE_START.test(code.slice(Math.max(0, index - 16), index)) && RE_VALUE_END.test(code.slice(index + text.length));
+}
+
+/**
+ * Whether every `htmlmin:ignore` block is still there, and holds nothing that would have had the
+ * minifier read the code around it differently, like the end of a string, or names, which the
+ * minifier may have changed, removed, or reused
+ * @param {string} source
+ * @param {Placement[]} before
+ * @param {Placement[]} after
+ * @param {string} output
+ * @param {Map<string, string>} contents - What placeholders stand for
+ * @param {boolean} isJS
+ * @param {boolean} inline - Whether the code is an attribute value
+ * @returns {boolean}
+ */
+function keepsIgnored(source, before, after, output, contents, isJS, inline) {
+  // `keepsPlacements` has made sure of their order
+  return before.length === after.length && after.every((placement, i) => {
+    const { text, context } = placement;
+    const content = contents.get(text) ?? '';
+    // Character references may stand for anything
+    if (inline && content.includes('&')) return false;
+    if (!fitsContext(content, context) || !fitsContext(content, before[i]?.context ?? '')) return false;
+    if (context !== 'code') return true;
+
+    // A line break ends `return`
+    if (isJS) return isJSON(content) && !/^\s*[\n\r]/.test(content) && isValue(source, before[i]) && isValue(output, placement);
+    // `isMinifiedCSSSafe` has made sure that it’s in a value
+    const code = content.replace(RE_STRING, (_match, end1, end2) => end1 || end2 ? '' : '"');
+    return !/[;{}"\\]|\/\*/.test(code) && code.split('(').length === code.split(')').length;
+  });
+}
+
+/**
+ * Whether placeholders in minified CSS code are where they’re safe: Lightning CSS moves
+ * declarations whose names it doesn’t know before others, which may then override them
+ * (`margin:0;margin-U0U:1px`)
+ * @param {string} output
+ * @param {Span[]} spans - Of the output, in order
+ * @param {Placement[]} after
+ * @param {boolean} valuesOnly - Whether selectors, custom property names, and the like aren’t
+ *  safe, either
+ * @returns {boolean}
+ */
+function keepsDeclarations(output, spans, after, valuesOnly) {
+  const starts = new Set();
+  for (const { index, context } of after) if (context === 'code') starts.add(index);
+  if (!starts.size) return true;
+
+  let next = 0;
+  let start = 0;
+  let hasColon = false;
+  let inName = false;
+  let inValue = false;
+  for (let i = 0; i <= output.length; i++) {
+    const span = spans[next];
+    if (span && i === span.start) {
+      i = Math.max(i, span.end - 1);
+      next++;
+      continue;
+    }
+    if (starts.has(i)) {
+      if (hasColon) inValue = true;
+      else inName = true;
+    }
+    const char = output[i];
+    if (char === ':') {
+      hasColon = true;
+    } else if (char === ';' || char === '{' || char === '}' || char === undefined) {
+      // What ends in `{` or starts with `@` is no declaration
+      if (char === '{'
+        ? valuesOnly && (inName || inValue)
+        : inName && output[start] !== '@' && (valuesOnly || !output.startsWith('--', start))) return false;
+      start = i + 1;
+      hasColon = inName = inValue = false;
+    }
+  }
   return true;
 }
 
@@ -552,17 +671,22 @@ function keepsStarts(starts, after, output, placeholder) {
  * @param {string} source
  * @param {unknown} output - Anything but a string, from a minifier of one’s own, passes
  * @param {RegExp} placeholder - Global pattern matching one fragment placeholder
+ * @param {boolean} [inline] - Whether the code is a `style` attribute
+ * @param {Map<string, string>} [contents] - What placeholders stand for, where that’s `htmlmin:ignore` blocks
  * @returns {boolean}
  */
-function isMinifiedCSSSafe(source, output, placeholder) {
+function isMinifiedCSSSafe(source, output, placeholder, inline = false, contents) {
   if (typeof output !== 'string' || output === source) return true;
 
   const before = placePlaceholders(source, placeholder, findCSSSpans(source));
   if (!before.length) return true;
-  const after = placePlaceholders(output, placeholder, findCSSSpans(output));
+  const spansOutput = findCSSSpans(output);
+  const after = placePlaceholders(output, placeholder, spansOutput);
 
   const starts = before.filter(placement => placement.context === 'code' && isRuleStart(source, placement.index));
-  if (!keepsStarts(starts, after, output, placeholder) || !keepsPlacements(before, after)) return false;
+  if (!keepsStarts(starts, after, output, placeholder) || !keepsPlacements(before, after, Boolean(contents))) return false;
+  if (!keepsDeclarations(output, spansOutput, after, Boolean(contents))) return false;
+  if (contents && !keepsIgnored(source, before, after, output, contents, false, inline)) return false;
   if (!source.includes('@')) return true;
   const kept = new Set(after.map(placement => placement.text));
   return findDroppableAtRulePlaceholders(source, placeholder).every(token => kept.has(token));
@@ -676,9 +800,10 @@ function tokenizeJS(acorn, source, inline, isModule) {
  * @param {RegExp} placeholder - Global pattern matching one fragment placeholder
  * @param {boolean} [inline] - Whether the code is an event handler
  * @param {boolean} [isModule]
+ * @param {Map<string, string>} [contents] - What placeholders stand for, where that’s `htmlmin:ignore` blocks
  * @returns {Promise<boolean>}
  */
-async function isMinifiedJSSafe(source, output, placeholder, inline = false, isModule = false) {
+async function isMinifiedJSSafe(source, output, placeholder, inline = false, isModule = false, contents) {
   if (typeof output !== 'string' || output === source || source.search(placeholder) === -1) return true;
 
   const acorn = await (acornPromise ??= import('acorn'));
@@ -693,7 +818,42 @@ async function isMinifiedJSSafe(source, output, placeholder, inline = false, isM
   const spansOutput = tokenizeJS(acorn, output, inline, isModule);
   if (!spansOutput) return false;
   const after = placePlaceholders(output, placeholder, spansOutput);
-  return keepsStarts(starts, after, output, placeholder) && keepsPlacements(before, after);
+  return keepsStarts(starts, after, output, placeholder) && keepsPlacements(before, after, Boolean(contents)) &&
+    (!contents || keepsIgnored(source, before, after, output, contents, true, inline));
+}
+
+/**
+ * Have a code minifier return its input where the output would break or lose what placeholders
+ * stand for
+ * @param {(text: string, ...args: any[]) => any} minify
+ * @param {boolean} isJS
+ * @param {object} placeholders
+ * @param {string} placeholders.marker - What placeholders start and end with, around their index
+ * @param {string} placeholders.subject - What they stand for, for the log
+ * @param {(message: string) => void} placeholders.log
+ * @param {(text: string) => {source: string, written?: string, contents?: Map<string, string>, restore?: (output: any) => any}} placeholders.prepare
+ *  Gives the code to minify and, where that differs, what to keep instead, what placeholders stand
+ *  for (if that’s to be checked), and how to change the output back
+ * @returns {any}
+ */
+function guardPlaceholders(minify, isJS, { marker, subject, log, prepare }) {
+  const pattern = new RegExp(marker + '\\d+' + marker, 'g');
+  return (/** @type {string} */ text, /** @type {any[]} */ ...args) => {
+    if (!text.includes(marker)) return minify(text, ...args);
+
+    const { source, written = source, contents, restore = identity } = prepare(text);
+    const settle = (/** @type {any} */ output, /** @type {boolean} */ isSafe) => {
+      if (isSafe) return restore(output);
+      log(`Keeping CSS or JavaScript as written, as minifying could break or lose ${subject}`);
+      return written;
+    };
+    // `args` are what `minifyCSS` (type) and `minifyJS` (inline and module flags) are called with
+    const finish = (/** @type {unknown} */ output) => isJS
+      ? isMinifiedJSSafe(source, output, pattern, Boolean(args[0]), Boolean(args[1]), contents).then(isSafe => settle(output, isSafe))
+      : settle(output, isMinifiedCSSSafe(source, output, pattern, args[0] === 'inline', contents));
+    const result = minify(source, ...args);
+    return isThenable(result) ? Promise.resolve(result).then(finish) : finish(result);
+  };
 }
 
 /**
@@ -723,10 +883,12 @@ async function findLiteralsJS(source, inline, isModule) {
 export {
   findLiteralsCSS,
   findLiteralsJS,
+  guardPlaceholders,
   hasTopLevelAlternation,
   toDelimitedFragment,
   toFragment,
   replaceCustomFragments,
   isMinifiedCSSSafe,
-  isMinifiedJSSafe
+  isMinifiedJSSafe,
+  isJSON
 };

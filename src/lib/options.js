@@ -80,6 +80,8 @@ const warningsLossless = new Set([
   'UnsupportedPseudoElement'
 ]);
 
+// Placeholder for a custom fragment or `htmlmin:ignore` block
+const RE_FRAGMENT_PLACEHOLDER = /(u[\da-f]{32})\d+\1/;
 const RE_SVGO_EMPTY_ATTRIBUTE = / ([^\s"'<>/=]+)=""/g;
 const RE_SVG_START = /^<svg(?=[\s/>])/;
 const RE_QUOTED_VALUE = /"[^"]*"|'[^']*'/g;
@@ -642,6 +644,13 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
 
         try {
           return await cachedMinify(jsMinifyCache, jsKey, async () => {
+            // Engines don’t know what a placeholder stands for, so they may not compute from it
+            // (SWC does even with `evaluate: false`), and Terser is to keep the quotes around it
+            //
+            // @@ Replace `compress` once SWC respects `evaluate: false` (swc-project/swc#12942)
+            const holdsFragment = RE_FRAGMENT_PLACEHOLDER.test(code);
+            const formatKey = terserOptions.output ? 'output' : 'format'; // Terser takes only one of them
+            const swcCallOptions = holdsFragment ? { ...swcOptions, compress: false } : swcOptions;
             if (engine === 'terser') {
               // Create a copy to avoid mutating shared `terserOptions` (race condition)
               const terserCallOptions = {
@@ -650,6 +659,12 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
                   ...terserOptions.parse,
                   bare_returns: inline
                 },
+                ...(holdsFragment && terserOptions.compress !== false
+                  ? { compress: { .../** @type {any} */ (terserOptions).compress, evaluate: false } }
+                  : {}),
+                ...(holdsFragment
+                  ? { [formatKey]: { quote_style: 3, .../** @type {any} */ (terserOptions)[formatKey] } }
+                  : {}),
                 ...(isModule ? { module: true } : {}) // Overrides user options: module detection takes precedence for `<script type=module>`
               };
               const terser = await getTerser();
@@ -668,7 +683,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
                   jsc: {
                     parser: { syntax: 'ecmascript', allowReturnOutsideFunction: true },
                     target: 'esnext',
-                    minify: { compress: true, mangle: true, ...swcOptions }
+                    minify: { compress: true, mangle: true, ...swcCallOptions }
                   }
                 });
                 return result.code.replace(RE_TRAILING_SEMICOLON, '');
@@ -677,7 +692,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
               const result = await swc.minify(code, {
                 compress: true,
                 mangle: true,
-                ...swcOptions,
+                ...swcCallOptions,
                 ...(isModule ? { module: true } : {}) // Overrides user options: module detection takes precedence for `<script type=module>`
               });
               return result.code.replace(RE_TRAILING_SEMICOLON, '');

@@ -201,4 +201,37 @@ describe('JSON', () => {
     result = await minify(input, { continueOnMinifyError: false, collapseWhitespace: true, minifyJSON: true });
     assert.strictEqual(result, output);
   });
+
+  test('Minifies JSON around `htmlmin:ignore` blocks', async () => {
+    const ignore = '<!-- htmlmin:ignore -->';
+    const wrap = (/** @type {string} */ json) => `<script type="application/json">${json}</script>`;
+    assert.strictEqual(
+      await minify(wrap(`{ "a": "x${ignore}b  c${ignore}y", "d": [ ${ignore}1,  2${ignore} ], "e": ${ignore}{ "f": "\\n" }${ignore} }`), { minifyJSON: true }),
+      wrap('{"a":"xb  cy","d":[1,  2],"e":{ "f": "\\n" }}')
+    );
+  });
+
+  test('Keeps JSON as written where minifying could break an `htmlmin:ignore` block', async () => {
+    const ignore = '<!-- htmlmin:ignore -->';
+    const sources = [
+      // Not JSON without the block
+      `{ ${ignore}"a": 1,${ignore} "b": 2 }`,
+      // Starting and ending strings
+      `[${ignore}"a${ignore}, ${ignore}b"${ignore}]`,
+      `[ "a${ignore}", "${ignore}b" ]`,
+      `{ "a${ignore}"${ignore} : 1 }`,
+      // Splitting escapes, which are written anew
+      `[ "\\u0041${ignore}\\${ignore}\\u0042" ]`,
+      `[ "\\u004${ignore}1${ignore}" ]`,
+      `[ "\\${ignore}n${ignore}" ]`
+    ];
+    for (const source of sources) {
+      const input = `<script type="application/json">${source}</script>`;
+      assert.strictEqual(await minify(input, { minifyJSON: true, continueOnMinifyError: false }), input.replaceAll(ignore, ''));
+    }
+    await assert.rejects(
+      minify(`<script type="application/json">[ ${ignore}1 2${ignore} ]</script>`, { minifyJSON: true, continueOnMinifyError: false }),
+      SyntaxError
+    );
+  });
 });

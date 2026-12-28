@@ -1112,6 +1112,38 @@ describe('CSS', () => {
     });
   });
 
+  test('Minifies CSS around `htmlmin:ignore` blocks', async () => {
+    const ignore = '<!-- htmlmin:ignore -->';
+    const sources = [
+      [`<style>a::before { content: 'x${ignore}b  c${ignore}y' }</style>`, '<style>a:before{content:"xb  cy"}</style>'],
+      [`<style>a { color: ${ignore}RED${ignore} ; top: 0 }</style>`, '<style>a{color:RED;top:0}</style>'],
+      [`<p style="color : ${ignore}RED${ignore} ; top : 0">x</p>`, '<p style="color:RED;top:0">x</p>']
+    ];
+    for (const [source = '', output] of sources) {
+      assert.strictEqual(await minify(source, { minifyCSS: true }), output);
+    }
+  });
+
+  test('Keeps CSS as written where minifying could break or lose an `htmlmin:ignore` block', async () => {
+    const ignore = '<!-- htmlmin:ignore -->';
+    const sources = [
+      `<style>a { color: red } ${ignore}b { color : blue }${ignore} c { color: red }</style>`,
+      `<style>a { color: ${ignore}red } b { top: 0${ignore} ; left : 0 }</style>`,
+      `<style>a ${ignore}:unknown${ignore} { color: red }  b { color: red }</style>`,
+      `<style>a { margin : 0 ; margin${ignore}-top${ignore} : 1px }</style>`,
+      `<style>a { color: ${ignore}red${ignore}; color: blue }</style>`,
+      `<style>/* ${ignore}x${ignore} */ a { top : 0 }</style>`
+    ];
+    for (const source of sources) {
+      assert.strictEqual(await minify(source, { minifyCSS: true }), source.replaceAll(ignore, ''));
+    }
+    // Other style sheets are still minified
+    assert.strictEqual(
+      await minify(`${sources[0]}<style>p { color: red }</style>`, { minifyCSS: true }),
+      `${sources[0]?.replaceAll(ignore, '')}<style>p{color:red}</style>`
+    );
+  });
+
   describe('`canMinifyCSS`', () => {
     test('Leaves the CSS unminified on a `false` return', async () => {
       const input = '<style>body { color: red; font-size: 12px; }</style>';
