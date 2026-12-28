@@ -44,9 +44,6 @@ const pairsDefault = [
   ['[#', ']']
 ];
 
-// Ordinary CSS holds these once minified (`@media print{#a{`, `*{`)
-const openersCSS = new Set(['{#', '*{']);
-
 const RE_LT = /</g;
 const RE_SPACE = /\s+/g;
 // What separates text and attribute values in SVG
@@ -247,8 +244,9 @@ function escapeJunction(before, text, delimiters) {
   const start = RE_UNESCAPABLE.exec(text)?.[0].length ?? 0;
   const code = text.codePointAt(start);
   const escaped = code === undefined ? text : `${text.slice(0, start)}&#${code};${text.slice(start + (code > 0xFFFF ? 2 : 1))}`;
-  // Delimiters may end in what can’t be escaped, so something has to separate them
-  return forms(escaped) ? '<!---->' + text : escaped;
+  // Delimiters may end in what can’t be escaped, or hold references themselves, so something has
+  // to separate them
+  return forms(escaped) || formsDelimiters(text, escaped, delimiters) ? '<!---->' + text : escaped;
 }
 
 // Minifiers change how code in literals is escaped, so it’s compared with its escapes decoded
@@ -333,7 +331,9 @@ function formsDelimitersInNames(source, output, delimiters) {
   if (delimiters.pairs.some(([open]) => open.startsWith('<') && countOf(output, open) > countOf(source, open))) return true;
   // Comments may have separated others, while whitespace doesn’t count, as in `.a\{ {`
   if (source.indexOf('/*') !== -1) {
-    const others = { ...delimiters, pairs: delimiters.pairs.filter(([open]) => !openersCSS.has(open)) };
+    // Ordinary CSS holds `*{`, and `{#` without its closing delimiter (`@media print{#a{`)
+    const pairs = delimiters.pairs.filter(([open]) => open !== '*{' && (open !== '{#' || output.indexOf('#}') !== -1));
+    const others = { ...delimiters, pairs };
     if (formsDelimiters(source, output, others) &&
       formsDelimiters(source.replace(RE_SPACE, ''), output.replace(RE_SPACE, ''), others)) return true;
   }

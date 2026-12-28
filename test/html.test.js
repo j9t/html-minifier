@@ -7811,6 +7811,7 @@ describe('HTML', () => {
       ['<p style="--a: \\3c?= a ?>; color: red">x</p>', { ...css, ...decode }],
       ['<style>a{--a: \\5b/**/#a]}</style>', css],
       ['<style>a{--a: {/**/{ a }}; --b: { { b }}}</style>', css],
+      ['<style>a{--a: {/**/#a#}}</style>', css],
       ['<style>a{--a: \\53 TART a END}</style>', { ...css, ignoreCustomFragments: [/START[\s\S]*?END/] }],
       ['<p style="--a: \\40 raw(a); color: red">x</p>', { ...css, ignoreCustomFragments: [/@(?:var|raw)\([^)]*\)/] }],
       // Next to the same template code, which is removed
@@ -7885,6 +7886,7 @@ describe('HTML', () => {
       ['<p>{<br><!-- a -->{a}}</p>', '<p>{<br>{a}}</p>', { removeComments: true }],
       // Where only a comment can separate them
       ['<p>A<!-- a -->&amp;xEND</p>', '<p>A<!---->&amp;xEND</p>', { removeComments: true, ignoreCustomFragments: [/A&[\s\S]*?END/] }],
+      [`<p>${'a'.repeat(300)}<!-- a -->braw(a)</p>`, `<p>${'a'.repeat(300)}<!---->braw(a)</p>`, { removeComments: true, ignoreCustomFragments: [/&#\d+;raw\([^)]*\)/] }],
       // Not in template code itself
       ['<pre>{<!-- a -->{{ a }}</pre>', '<pre>{{{ a }}</pre>', { removeComments: true, collapseWhitespace: true, ignoreCustomFragments: [/\{\{[\s\S]*?\}\}/] }],
       [`<pre>${'a'.repeat(300)}<!-- a -->@raw(a)</pre>`, `<pre>${'a'.repeat(300)}@raw(a)</pre>`, { removeComments: true, collapseWhitespace: true, ignoreCustomFragments: [/@(?:var|raw)\([^)]*\)/] }],
