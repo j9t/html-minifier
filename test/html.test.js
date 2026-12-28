@@ -7766,8 +7766,8 @@ describe('HTML', () => {
     const processScripts = ['text/x-template'];
     for (const [input, options, output = input] of /** @type {Array<[string, object, string?]>} */ ([
       // Attributes
-      [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, js, `<p onclick='f("&lt;%= a %>")'>x</p>`],
-      [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, decode, `<p onclick="f( '&lt;%= a %>' )">x</p>`],
+      [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, js, `<p onclick='f("&lt;%= a &#37;>")'>x</p>`],
+      [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, decode, `<p onclick="f( '&lt;%= a &#37;>' )">x</p>`],
       [`<p onclick="f( '&#123;&#123;a}}' )">x</p>`, { ...js, ...decode }, `<p onclick='f("&#123;{a}}")'>x</p>`],
       [`<p onclick="f( '\\x7b\\x7ba}}' )">x</p>`, swc],
       [`<p style="--a: '&lt;?= 1 ?&gt;'; color: red">x</p>`, css, `<p style='--a:"&lt;?= 1 ?>";color:red'>x</p>`],
@@ -7776,7 +7776,7 @@ describe('HTML', () => {
       [`<p style="--a: '&#x5b;&#x5b a ]]'; color: red">x</p>`, css, `<p style='--a:"&#91;[ a ]]";color:red'>x</p>`],
       [`<p style="--a: '\\7b\\7b a}}'">x</p>`, css],
       [`<p style="--a: '\\7b\\7b a}}'">x</p>`, { ...css, ...decode }],
-      ['<p title="&lt;%= a %&gt;">x</p>', decode, '<p title="&lt;%= a %>">x</p>'],
+      ['<p title="&lt;%= a %&gt;">x</p>', decode, '<p title="&lt;%= a &#37;>">x</p>'],
       ['<p title="{&#123;a}}">x</p>', decode, '<p title="&#123;{a}}">x</p>'],
       ['<p title="&lcub;&percnt; a %}">x</p>', decode, '<p title="&#123;% a %}">x</p>'],
       ['<p title="&lt;!--#exec cmd=\'a\' --&gt;">x</p>', decode, `<p title="&lt;!--#exec cmd='a' -->">x</p>`],
@@ -7786,7 +7786,7 @@ describe('HTML', () => {
       ['<textarea>&lt;?= a ?&gt;</textarea>', decode],
       ['<noscript>&#123;&#123;a}}</noscript>', decode],
       // `srcdoc`
-      ['<iframe srcdoc="<p>&lt;%= a %&gt;  b</p>"></iframe>', { collapseWhitespace: true }, '<iframe srcdoc="<p>&lt;%= a %> b</p>"></iframe>'],
+      ['<iframe srcdoc="<p>&lt;%= a %&gt;  b</p>"></iframe>', { collapseWhitespace: true }, '<iframe srcdoc="<p>&lt;%= a &#37;> b</p>"></iframe>'],
       ['<iframe srcdoc="<p>&amp;#123;&amp;#123;a}}</p>"></iframe>', { ...decode, collapseWhitespace: true }],
       ['<iframe srcdoc="<script>f( \'\\x7b\\x7ba}}\' )</script>"></iframe>', js],
       // Scripts
@@ -7858,7 +7858,7 @@ describe('HTML', () => {
       ['<a href="/{{a}}&#123;{b}}">x</a>', '<a href="/b/{{a}}">x</a>', { ...decode, minifyURLs: () => '/b/{{a}}' }],
       ['<p onclick="f(\'{{a}}&#123;{b}}\')">x</p>', '<p onclick="g(\'{{a}}\')">x</p>', { minifyJS: () => "g('{{a}}')" }],
       ['<svg><script>f("&#123;{a}}")</script></svg>', '<svg><script>0</script></svg>', { minifyJS: (/** @type {string} */ code) => code === 'f("{{a}}")' ? '0' : code }],
-      ['<iframe srcdoc="<svg><script>a()</script><path d=\'M0 0L9 9\'/></svg>&lt;%= a %&gt;"></iframe>', '<iframe srcdoc="<svg><path d=&quot;m0 0 9 9&quot;/></svg>&lt;%= a %>"></iframe>', { minifySVG: { plugins: ['preset-default', 'removeScripts'] } }]
+      ['<iframe srcdoc="<svg><script>a()</script><path d=\'M0 0L9 9\'/></svg>&lt;%= a %&gt;"></iframe>', '<iframe srcdoc="<svg><path d=&quot;m0 0 9 9&quot;/></svg>&lt;%= a &#37;>"></iframe>', { minifySVG: { plugins: ['preset-default', 'removeScripts'] } }]
     ])) {
       assert.strictEqual(await minify(input, options), output);
     }
@@ -7875,6 +7875,36 @@ describe('HTML', () => {
       await minify('<style>a{content: "\\7b\\7b a}}"}</style><style>b{color: red}</style>', { ...css, mergeStyles: true }),
       '<style>a{content: "\\7b\\7b a}}"}b{color:red}</style>'
     );
+  });
+
+  test('Keeps text from forming closing template delimiters, which EJS removes anywhere', async () => {
+    const js = { minifyJS: true };
+    const css = { minifyCSS: true };
+    const decode = { decodeEntities: true };
+    const quotes = { removeAttributeQuotes: true };
+    for (const [input, options, output = input] of /** @type {Array<[string, object, string?]>} */ ([
+      ['<p>a %&gt; b</p>', decode],
+      ['<title>a %&gt; b</title>', decode],
+      ['<p>a %<!-- a -->> b</p>', { removeComments: true }, '<p>a %&#62; b</p>'],
+      // Without `%>`, these would be references
+      [`<p onclick="f('&amp;%&gt;#39;);a()//')">x</p>`, decode, `<p onclick="f('&&#37;>#39;);a()//')">x</p>`],
+      [`<p onclick="f('&amp;%&gt;#39;);a()//')">x</p>`, js, `<p onclick='f("&&#37;>#39;);a()//")'>x</p>`],
+      ['<iframe srcdoc="<p>&amp;amp;%&amp;gt;lt;b></p>"></iframe>', { ...decode, ...js }],
+      ['<script>f( "%\\x3e" )</script>', js],
+      ['<script>f( "%" + ">" )</script>', js],
+      ['<script type="application/json">{"a":"%\\u003e"}</script>', { minifyJSON: true }],
+      ['<style>a{content: "%\\3e "}</style>', css],
+      ['<style>a{--a: %\\3e }</style>', css, '<style>a{--a:%\\>}</style>'],
+      ['<svg><text>a %&gt; b</text></svg>', { minifySVG: true }],
+      // The end of the tag would complete the delimiter
+      ['<p title="a%"> onclick=a() x</p>', quotes, '<p title=a% > onclick=a() x</p>'],
+      ['<p title=a%>x</p>', {}, '<p title=a% >x</p>'],
+      ['<p title="a%" class="b">x</p>', quotes, '<p title=a% class=b>x</p>'],
+      // Template code itself is fine
+      ['<p title="<% a %>"><% b %></p>', { ...decode, ...quotes }]
+    ])) {
+      assert.strictEqual(await minify(input, options), output);
+    }
   });
 
   test('Keeps text from forming template delimiters where what separates it is removed', async () => {

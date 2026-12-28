@@ -1424,11 +1424,13 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
     if (!isLast && !options.removeTagWhitespace) {
       emittedAttrValue += ' ';
     }
-  } else if (isLast && !hasUnarySlash) {
-    // Last attribute in a non-self-closing tag: No space needed
+  } else if (isLast && !hasUnarySlash && !attrValue.endsWith('%')) {
+    // Last attribute in a non-self-closing tag: No space needed,
+    // unless `>` would complete the template delimiter `%>`
     emittedAttrValue = attrValue;
   } else {
-    // Not last attribute, or a self-closing tag: Unquoted values need a space to delimit them
+    // Not last attribute, a self-closing tag, or a value ending in `%`:
+    // Unquoted values need a space to delimit them
     emittedAttrValue = attrValue + ' ';
   }
 
