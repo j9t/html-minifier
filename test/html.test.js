@@ -4226,8 +4226,6 @@ describe('HTML', () => {
   test('Keeps scripts as written where minifying would requote or repeat a custom fragment, or change whitespace next to it', async () => {
     const inputs = [
       '<script>var a = "a\t<?= $x ?>"; f(a);</script>',
-      '<script>var a = \'<?= $x ?>\';</script>',
-      '<script>var a = `<?= $x ?>`;</script>',
       '<script>var a = `\n<?= $x ?>\n`; f(a);</script>',
       '<script>f(`${a}\n<?= $x ?>`);</script>',
       '<script>x = { <?= $x ?> }</script>',
@@ -4261,7 +4259,9 @@ describe('HTML', () => {
       ['var a = /[:]/.test(b) ? c : <?= $x ?>;', 'var a=/[:]/.test(b)?c: <?= $x ?>'],
       ['/* <?= $x ?> */ a()', 'a()'],
       ['/* case 1: <?= $x ?> */ a()', 'a()'],
-      ['if (0) { var b = <?= $x ?>; }', 'var b'],
+      ['if (0) { var b = <?= $x ?>; }', 'if(0)var b= <?= $x ?>'],
+      ['var a = `<?= $x ?>`;', 'var a=`<?= $x ?>`'],
+      ['var a = \'<?= $x ?>\';', 'var a=\'<?= $x ?>\''],
       ['var a = "<?= $x ?>";  f(a);', 'var a="<?= $x ?>";f(a)'],
       ['f(`${a}-<?= $x ?>`);', 'f(`${a}-<?= $x ?>`)'],
       ['f(`${ <?= $x ?> }`);', 'f(`${ <?= $x ?> }`)'],
@@ -4350,9 +4350,11 @@ describe('HTML', () => {
     output = '<div onclick="alert(a+ <?= b ?>)"></div>';
     assert.strictEqual(await minify(input, { minifyJS: true }), output);
 
-    // Terser would requote the string the fragment sits in
     input = '<div onclick="alert(a + \'<?= b ?>\')"></div>';
-    assert.strictEqual(await minify(input, { minifyJS: true }), input);
+    output = '<div onclick="alert(a+\'<?= b ?>\')"></div>';
+    assert.strictEqual(await minify(input, { minifyJS: true }), output);
+    // SWC would requote the string the fragment sits in
+    assert.strictEqual(await minify(input, { minifyJS: { engine: 'swc' } }), input);
 
     input = '<div onclick=\'alert(a + "<?= b ?>")\'></div>';
     output = '<div onclick=\'alert(a+"<?= b ?>")\'></div>';
@@ -6516,7 +6518,7 @@ describe('HTML', () => {
 
     test('Keeps template code protected in scripts and style sheets that `processScripts` does not cover', async () => {
       const options = { minifyCSS: true, minifyJS: true, processScripts: ['text/html'] };
-      for (const input of ['<script>var a=\'<%= x %>\';</script>', '<style>a{content:\'<%= x %>\'}</style>']) {
+      for (const input of ['<script>var a=\'<%= x %>\'</script>', '<style>a{content:\'<%= x %>\'}</style>']) {
         assert.strictEqual(await minify(input, options), input);
       }
     });

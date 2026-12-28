@@ -201,4 +201,18 @@ describe('JSON', () => {
     result = await minify(input, { continueOnMinifyError: false, collapseWhitespace: true, minifyJSON: true });
     assert.strictEqual(result, output);
   });
+
+  test('Minifies JSON around `htmlmin:ignore` blocks', async () => {
+    const ignore = '<!-- htmlmin:ignore -->';
+    const wrap = (/** @type {string} */ json) => `<script type="application/json">${json}</script>`;
+    assert.strictEqual(
+      await minify(wrap(`{ "a": "x${ignore}b  c${ignore}y", "d": [ ${ignore}1,  2${ignore} ] }`), { minifyJSON: true }),
+      wrap('{"a":"xb  cy","d":[1,  2]}')
+    );
+    // Not JSON without the block
+    assert.strictEqual(
+      await minify(wrap(`{ ${ignore}"a": 1,${ignore} "b": 2 }`), { minifyJSON: true }),
+      wrap('{ "a": 1, "b": 2 }')
+    );
+  });
 });

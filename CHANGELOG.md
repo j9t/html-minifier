@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 * Fixed cross-site scripting through closing template delimiters (`%>`) that minification forms in untrusted text and attribute values, and that EJS removes even without an opening one, with `decodeEntities`, `minifyCSS`, `minifyJS`, `minifyJSON`, `minifySVG`, and `removeAttributeQuotes`, and where what separates their characters is removed ([GHSA-83jv-p6jp-3v33](https://github.com/j9t/html-minifier/security/advisories/GHSA-83jv-p6jp-3v33)); escaped delimiters now stay escaped
   - In files that contain `<%`, tags that would end in `%>` are now written with a space, as when `removeAttributeQuotes` turns `<p style="width:50%">` into `<p style=width:50% >`
+* Fixed `minifySVG` removing valid attributes that SVGO doesn’t know, which broke links and more—including `href`, `rel`, `referrerpolicy`, and `download` on `a`; `href` on animation elements; `lang`; `pathLength` on basic shapes; `crossorigin`; `nonce`; and event handlers like `onkeydown`
+  - Links using `xlink:href` kept working, but lost `rel="noreferrer"` and `referrerpolicy`, so that browsers sent a referrer; if you rely on these, minify affected pages again
+  - If you pass your own SVGO `plugins`, set `unknownAttrs: false` for `removeUnknownsAndDefaults` to keep these attributes, too
+* Fixed `minifyCSS`, `minifyJS`, and `minifyJSON` losing `htmlmin:ignore` blocks in style sheets, scripts, and event handlers, leaving internal placeholders in the output or dropping code after a block; the code around a block is minified where that’s safe, as with blocks in strings, and otherwise kept as written and reported through `log`
+* Fixed `minifyJS` computing values from the placeholders of custom fragments, which could remove code (e.g., all of `if ("<?= $a ?>" === "1") { … }`) or change values (e.g., `"<?= $a ?>".length`); in scripts and event handlers with custom fragments, Terser now runs with `evaluate: false` and `quote_style: 3` (so that code with fragments in single quotes is now minified, too), and SWC with `compress: false`
 
 ## [5.6.4] - 2026-12-28
 

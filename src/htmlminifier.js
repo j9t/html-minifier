@@ -1282,6 +1282,43 @@ async function minifyHTML(value, options, partialMarkup) {
     value = ignoreResult;
   }
 
+  // Minifiers escape `<!--` or read it as a comment, so what they get are placeholders without it
+  if (uidIgnore) {
+    const marker = uidIgnore;
+    const pattern = new RegExp('<!--' + marker + '(\\d+)-->', 'g');
+    const patternInCode = new RegExp(marker + '(\\d+)' + marker, 'g');
+
+    /**
+     * @param {(text: string, ...args: any[]) => any} fn
+     * @param {boolean} isJS
+     * @returns {any}
+     */
+    const wrapIgnoring = (fn, isJS) => (/** @type {string} */ text, /** @type {any[]} */ ...args) => {
+      if (!text.includes(marker)) return fn(text, ...args);
+
+      /** @type {Map<string, string>} */
+      const contents = new Map();
+      const source = text.replace(pattern, (_match, index) => {
+        const placeholder = marker + index + marker;
+        contents.set(placeholder, ignoredMarkupChunks[+index] ?? '');
+        return placeholder;
+      });
+      const settle = (/** @type {unknown} */ output, /** @type {boolean} */ isSafe) => {
+        if (isSafe && typeof output === 'string') return output.replace(patternInCode, `<!--${marker}$1-->`);
+        options.log('Keeping CSS or JavaScript as written, as minifying could break or lose an `htmlmin:ignore` block');
+        return text;
+      };
+      // `args` are what `minifyCSS` (type) and `minifyJS` (inline and module flags) are called with
+      const finish = (/** @type {any} */ output) => isJS
+        ? isMinifiedJSSafe(source, output, patternInCode, Boolean(args[0]), Boolean(args[1]), contents).then(isSafe => settle(output, isSafe))
+        : settle(output, isMinifiedCSSSafe(source, output, patternInCode, args[0] === 'inline', contents));
+      const result = fn(source, ...args);
+      return isThenable(result) ? Promise.resolve(result).then(finish) : finish(result);
+    };
+    if (options.minifyCSS !== identity) options.minifyCSS = wrapIgnoring(options.minifyCSS, false);
+    if (options.minifyJS !== identity) options.minifyJS = wrapIgnoring(options.minifyJS, true);
+  }
+
   // Sort functions are created after `htmlmin:ignore` processing but before custom fragment UID
   // markers, so frequency analysis can reach ignored content via UID tokens
   if ((options.sortAttributes && typeof options.sortAttributes !== 'function') ||
@@ -3349,7 +3386,7 @@ async function minifyHTML(value, options, partialMarkup) {
         text = charsCollapse(text);
         // Text is escaped again in foreign content, which template code put back in it must not be
         if (needsProcessScript && !(foreign && toSource && toSource(text) !== text)) {
-          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0, toSource);
+          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0, toSource, uidIgnore);
         }
         if (needsMinifyJS || needsMinifyCSS) {
           text = replaceNUL(text);

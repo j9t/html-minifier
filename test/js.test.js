@@ -757,4 +757,77 @@ describe('JS', () => {
       assert.strictEqual(await minify(input, { minifyJS: true, collapseWhitespace: true }), output);
     });
   });
+
+  test('Keeps what depends on the value of a custom fragment', async () => {
+    const sources = [
+      ['f("<?= $a ?>".length)', '.length'],
+      ['f("<?= $a ?>"?1:2)', '?1:2'],
+      ['if ("<?= $a ?>" === "1") { g() }', 'g()'],
+      ['switch ("<?= $a ?>") { case "a": g() }', 'g()'],
+      ['(function () { var a = "<?= $a ?>"; if (a === "b") { g() } f(a) })()', 'g()'],
+      ['(function () { const a = "<?= $a ?>"; f(a, a.length) })()', '.length']
+    ];
+
+    for (const minifyJS of [true, { engine: 'swc' }, { compress: { evaluate: true, passes: 2 } }]) {
+      for (const [code, kept] of sources) {
+        for (const input of [`<script>${code}</script>`, `<p onclick='${code}'>x</p>`]) {
+          const result = await minify(input, { minifyJS });
+          assert.ok(result.includes('<?= $a ?>') && result.includes(kept), result);
+        }
+      }
+      // Still minified
+      assert.strictEqual(
+        await minify('<script>(function () { f( "<?= $a ?>" , window.b ) ; })()</script>', { minifyJS: { ...(typeof minifyJS === 'object' && minifyJS), mangle: false } }),
+        typeof minifyJS === 'object' && 'engine' in minifyJS ? '<script>(function(){f("<?= $a ?>",window.b)})()</script>' : '<script>f("<?= $a ?>",window.b)</script>'
+      );
+    }
+  });
+
+  test('Minifies JavaScript around `htmlmin:ignore` blocks', async () => {
+    const ignore = '<!-- htmlmin:ignore -->';
+    const sources = [
+      [`<script>f( 'x${ignore}b  c${ignore}y' )</script>`, '<script>f(\'xb  cy\')</script>', '<script>f("xb  cy")</script>'],
+      [`<script>f( "x${ignore}it's${ignore}y" )</script>`, '<script>f("xit\'sy")</script>'],
+      [`<script>f( /x${ignore}b${ignore}y/ )</script>`, '<script>f(/xby/)</script>'],
+      [`<script>f( "${ignore}b${ignore}".length )</script>`, '<script>f("b".length)</script>'],
+      [`<script>var x = ${ignore}[1,  2]${ignore};\nc( x )</script>`, '<script>var x=[1,  2];c(x)</script>'],
+      [`<script>f( "${ignore}b${ignore}<?= $a ?>" )</script>`, '<script>f("b<?= $a ?>")</script>'],
+      [`<p onclick="f( 'x${ignore}b${ignore}y' )">x</p>`, '<p onclick="f(\'xby\')">x</p>', '<p onclick=\'f("xby")\'>x</p>']
+    ];
+
+    for (const [source = '', output, outputSWC = output] of sources) {
+      assert.strictEqual(await minify(source, { minifyJS: true }), output);
+      assert.strictEqual(await minify(source, { minifyJS: { engine: 'swc' } }), outputSWC);
+    }
+    // Terser takes either `format` or `output`
+    assert.strictEqual(await minify(sources[0]?.[0] ?? '', { minifyJS: { output: { ascii_only: true } } }), sources[0]?.[1]);
+  });
+
+  test('Keeps JavaScript as written where minifying could break or lose an `htmlmin:ignore` block', async () => {
+    const ignore = '<!-- htmlmin:ignore -->';
+    const sources = [
+      // Between statements
+      `<script>a( 1 );${ignore}b( 2 );${ignore}c( 3 )</script>`,
+      // Ending the string it starts in
+      `<script>f( 'x${ignore}', y, '${ignore}z' )</script>`,
+      `<p onclick="f( 'x${ignore}&#39;, y, &#39;${ignore}z' )">x</p>`,
+      // Using names that minifying may change
+      `<script>(function () { var total = 1; f( ${ignore}total + 1${ignore} ) })()</script>`,
+      // In code or comments that minifying removes
+      `<script>(function () { var unused = "${ignore}b${ignore}"; g() })()</script>`,
+      `<script>f( 1 ); // ${ignore}b${ignore}\ng( 2 )</script>`
+    ];
+    /** @type {string[]} */
+    const messages = [];
+    const log = (/** @type {unknown} */ message) => messages.push(String(message));
+
+    for (const source of sources) {
+      assert.strictEqual(await minify(source, { minifyJS: true, log }), source.replaceAll(ignore, ''));
+    }
+    assert.strictEqual(messages.filter(message => message.includes('htmlmin:ignore')).length, sources.length);
+
+    // Functions of one’s own may break placeholders, too
+    const source = `<script>f( "${ignore}b${ignore}" )</script>`;
+    assert.strictEqual(await minify(source, { minifyJS: code => code.toUpperCase() }), source.replaceAll(ignore, ''));
+  });
 });

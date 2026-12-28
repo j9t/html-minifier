@@ -463,9 +463,10 @@ function placePlaceholders(source, placeholder, spans) {
  * escaped for single quotes, now in double quotes), and one written twice renders twice
  * @param {Placement[]} before
  * @param {Placement[]} after
+ * @param {boolean} [allowsRequoting] - Where quotes in what placeholders stand for are checked
  * @returns {boolean}
  */
-function keepsPlacements(before, after) {
+function keepsPlacements(before, after, allowsRequoting = false) {
   const placements = new Map(before.map(placement => [placement.text, placement]));
   const seen = new Set();
   // Template code runs in the order it’s written, so fragments must keep theirs
@@ -476,11 +477,68 @@ function keepsPlacements(before, after) {
     if (!original || seen.has(text) || original.padding !== padding || original.index < last) return false;
     last = original.index;
     // What an unquoted URL can hold, a string can, too
-    if (original.context !== context && !(original.context === 'url' && (context === '"' || context === '\''))) return false;
+    if (original.context !== context && !((original.context === 'url' || (allowsRequoting && (original.context === '"' || original.context === '\''))) && (context === '"' || context === '\''))) return false;
     seen.add(text);
   }
 
   return true;
+}
+
+const RE_STRING = /"(?:[^"\\\n]|\\[^])*"|'(?:[^'\\\n]|\\[^])*'/g;
+const RE_VALUE_START = /(?:[=(,:[?]|\breturn)\s*$/;
+const RE_VALUE_END = /^\s*(?:[,;)}\]:]|$)/;
+
+/** @param {string} text */
+function isJSON(text) {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether text stays within the string, regular expression, or URL it’s in
+ * @param {string} content
+ * @param {string} context
+ */
+function fitsContext(content, context) {
+  if (context === 'code') return true;
+  if (context === 'comment') return false;
+  if (context === 'url') return !/[\s"'()\\]/.test(content);
+  if (context === '`') return !/[`$]|\\$/.test(content);
+  return !content.includes(context) && !/[\n\r]|\\$/.test(content) && !(context === '/' && /[[\]]/.test(content));
+}
+
+/**
+ * Whether every `htmlmin:ignore` block is still there, and holds nothing that would have had the
+ * minifier read the code around it differently, like the end of a string, or names, which the
+ * minifier may have changed, removed, or reused
+ * @param {Placement[]} before
+ * @param {Placement[]} after
+ * @param {string} output
+ * @param {Map<string, string>} contents - What placeholders stand for
+ * @param {boolean} isJS
+ * @param {boolean} inline - Whether the code is an attribute value
+ * @returns {boolean}
+ */
+function keepsIgnored(before, after, output, contents, isJS, inline) {
+  // `keepsPlacements` has made sure of their order
+  return before.length === after.length && after.every(({ text, index, context }, i) => {
+    const content = contents.get(text) ?? '';
+    // Character references may stand for anything
+    if (inline && content.includes('&')) return false;
+    if (!fitsContext(content, context) || !fitsContext(content, before[i]?.context ?? '')) return false;
+    if (context !== 'code') return true;
+
+    const rest = output.slice(index + text.length);
+    if (isJS) return isJSON(content) && RE_VALUE_START.test(output.slice(Math.max(0, index - 16), index)) && RE_VALUE_END.test(rest);
+    const code = content.replace(RE_STRING, '');
+    return !/[;{}"'\\]|\/\*/.test(code) && code.split('(').length === code.split(')').length &&
+      // An invalid selector would affect those a rule was merged with
+      !/^[^;{}]*\{/.test(rest);
+  });
 }
 
 /**
@@ -552,9 +610,11 @@ function keepsStarts(starts, after, output, placeholder) {
  * @param {string} source
  * @param {unknown} output - Anything but a string, from a minifier of one’s own, passes
  * @param {RegExp} placeholder - Global pattern matching one fragment placeholder
+ * @param {boolean} [inline] - Whether the code is a `style` attribute
+ * @param {Map<string, string>} [contents] - What placeholders stand for, where that’s `htmlmin:ignore` blocks
  * @returns {boolean}
  */
-function isMinifiedCSSSafe(source, output, placeholder) {
+function isMinifiedCSSSafe(source, output, placeholder, inline = false, contents) {
   if (typeof output !== 'string' || output === source) return true;
 
   const before = placePlaceholders(source, placeholder, findCSSSpans(source));
@@ -562,7 +622,8 @@ function isMinifiedCSSSafe(source, output, placeholder) {
   const after = placePlaceholders(output, placeholder, findCSSSpans(output));
 
   const starts = before.filter(placement => placement.context === 'code' && isRuleStart(source, placement.index));
-  if (!keepsStarts(starts, after, output, placeholder) || !keepsPlacements(before, after)) return false;
+  if (!keepsStarts(starts, after, output, placeholder) || !keepsPlacements(before, after, Boolean(contents))) return false;
+  if (contents && !keepsIgnored(before, after, output, contents, false, inline)) return false;
   if (!source.includes('@')) return true;
   const kept = new Set(after.map(placement => placement.text));
   return findDroppableAtRulePlaceholders(source, placeholder).every(token => kept.has(token));
@@ -676,9 +737,10 @@ function tokenizeJS(acorn, source, inline, isModule) {
  * @param {RegExp} placeholder - Global pattern matching one fragment placeholder
  * @param {boolean} [inline] - Whether the code is an event handler
  * @param {boolean} [isModule]
+ * @param {Map<string, string>} [contents] - What placeholders stand for, where that’s `htmlmin:ignore` blocks
  * @returns {Promise<boolean>}
  */
-async function isMinifiedJSSafe(source, output, placeholder, inline = false, isModule = false) {
+async function isMinifiedJSSafe(source, output, placeholder, inline = false, isModule = false, contents) {
   if (typeof output !== 'string' || output === source || source.search(placeholder) === -1) return true;
 
   const acorn = await (acornPromise ??= import('acorn'));
@@ -693,7 +755,8 @@ async function isMinifiedJSSafe(source, output, placeholder, inline = false, isM
   const spansOutput = tokenizeJS(acorn, output, inline, isModule);
   if (!spansOutput) return false;
   const after = placePlaceholders(output, placeholder, spansOutput);
-  return keepsStarts(starts, after, output, placeholder) && keepsPlacements(before, after);
+  return keepsStarts(starts, after, output, placeholder) && keepsPlacements(before, after, Boolean(contents)) &&
+    (!contents || keepsIgnored(before, after, output, contents, true, inline));
 }
 
 /**

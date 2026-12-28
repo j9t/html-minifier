@@ -113,9 +113,15 @@ function stripJsonWhitespace(text, delimiters) {
 /**
  * @param {string} text
  * @param {ProcessedOptions} options
+ * @param {string} [uidIgnore] - What `htmlmin:ignore` placeholders hold
  */
-function minifyJson(text, options) {
+function minifyJson(text, options, uidIgnore) {
   try {
+    if (uidIgnore && text.includes(uidIgnore)) {
+      // A digit can stand for a value as well as for part of a string
+      JSON.parse(text.replace(new RegExp('<!--' + uidIgnore + '\\d+-->', 'g'), '0'));
+      return stripJsonWhitespace(text, options.delimiters).replaceAll('\\u003C!--' + uidIgnore, '<!--' + uidIgnore);
+    }
     JSON.parse(text);
     return stripJsonWhitespace(text, options.delimiters);
   }
@@ -175,11 +181,12 @@ function breaksRawText(content, tag) {
  * @param {Function} minifyHTML
  * @param {boolean} insideFallback - Whether an element around it, like `noscript`, ends at its end tag here, too
  * @param {((text: string) => string) | undefined} toSource - Puts back what placeholders stand for
+ * @param {string} [uidIgnore] - What `htmlmin:ignore` placeholders hold
  */
-async function processScript(text, options, tag, currentAttrs, minifyHTML, insideFallback, toSource) {
+async function processScript(text, options, tag, currentAttrs, minifyHTML, insideFallback, toSource, uidIgnore) {
   const type = findAttr(currentAttrs, 'type')?.value;
   if (tag === 'script' && isJsonScriptType(type)) {
-    return options.minifyJSON ? minifyJson(text, options) : text;
+    return options.minifyJSON ? minifyJson(text, options, uidIgnore) : text;
   }
   if (options.processScripts && type && options.processScripts.indexOf(type) > -1) {
     // Minifying may decode what the template escapes for the element around it;
