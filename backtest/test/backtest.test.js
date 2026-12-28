@@ -315,4 +315,16 @@ ${failOn ? `  if (html.includes('${failOn}')) throw new Error('Stub failure');\n
     assert.match(await fs.readFile(pathSource, 'utf8'), /\/\/ Uncommitted$/);
     await assert.rejects(fs.stat(path.join(dir, 'backtest/results.json')), { code: 'ENOENT' });
   });
+
+  test('Refuses to run when it cannot check for uncommitted changes', { timeout: 60000 }, async (t) => {
+    const { dir } = await createFixture(t);
+    const pathSource = path.join(dir, 'src/htmlminifier.js');
+    await fs.appendFile(pathSource, '\n// Uncommitted');
+    // Invalid value that fails `git status`, but not `git checkout`
+    await git(dir, 'config', 'status.showUntrackedFiles', 'invalid');
+    const { code, stderr } = await runBacktest(dir, '3');
+    assert.strictEqual(code, 1);
+    assert.match(stderr, /Could not check for uncommitted changes/);
+    assert.match(await fs.readFile(pathSource, 'utf8'), /\/\/ Uncommitted$/);
+  });
 });

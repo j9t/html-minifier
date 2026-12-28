@@ -212,7 +212,7 @@ function git(...params) {
   task.stdout.on('data', function (data) {
     output += data;
   });
-  task.on('exit', function (code) {
+  task.on('close', function (code) {
     callback(code, output);
   });
 }
@@ -447,7 +447,12 @@ if (isMain && (process.argv.length > 2 || !process.send)) {
     const pathSrc = path.join(__dirname, '..', 'src');
     const pathConfig = path.join(__dirname, 'html-minifier.config.json');
     const pathPkg = path.join(dirRoot, 'package.json');
-    git('status', '--porcelain', '--', pathSrc, pathConfig, pathPkg, async function (_codeStatus, outputStatus) {
+    git('status', '--porcelain', '--', pathSrc, pathConfig, pathPkg, async function (codeStatus, outputStatus) {
+      if (codeStatus !== 0) {
+        console.error('Error: Could not check for uncommitted changes (`git status` failed)');
+        process.exit(1);
+      }
+
       if (outputStatus.trim().length > 0) {
         console.error('Error: Uncommitted changes detected in src, package.json, or html-minifier.config.json');
         console.error('Please commit or stash your changes before running backtest');
