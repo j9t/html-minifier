@@ -486,7 +486,7 @@ function keepsPlacements(before, after, allowsRequoting = false) {
 
 // Matches open strings as well, so that nothing is read twice
 const RE_STRING = /"(?:[^"\\\n]|\\[^])*("?)|'(?:[^'\\\n]|\\[^])*('?)/g;
-const RE_VALUE_START = /(?:[=(,:[?]|\breturn)\s*$/;
+const RE_VALUE_START = /(?:[=(,:[?]\s*|\breturn\s+)$/;
 const RE_VALUE_END = /^\s*(?:[,;)}\]:]|$)/;
 
 /** @param {string} text */
@@ -513,9 +513,22 @@ function fitsContext(content, context) {
 }
 
 /**
+ * Whether what surrounds a placeholder in JavaScript allows for any value there, and for nothing
+ * else (unlike after `=>`, where `{` starts a function body)
+ * @param {string} code
+ * @param {Placement | undefined} placement
+ */
+function isValue(code, placement) {
+  if (!placement) return false;
+  const { index, text } = placement;
+  return RE_VALUE_START.test(code.slice(Math.max(0, index - 16), index)) && RE_VALUE_END.test(code.slice(index + text.length));
+}
+
+/**
  * Whether every `htmlmin:ignore` block is still there, and holds nothing that would have had the
  * minifier read the code around it differently, like the end of a string, or names, which the
  * minifier may have changed, removed, or reused
+ * @param {string} source
  * @param {Placement[]} before
  * @param {Placement[]} after
  * @param {string} output
@@ -524,16 +537,18 @@ function fitsContext(content, context) {
  * @param {boolean} inline - Whether the code is an attribute value
  * @returns {boolean}
  */
-function keepsIgnored(before, after, output, contents, isJS, inline) {
+function keepsIgnored(source, before, after, output, contents, isJS, inline) {
   // `keepsPlacements` has made sure of their order
-  return before.length === after.length && after.every(({ text, index, context }, i) => {
+  return before.length === after.length && after.every((placement, i) => {
+    const { text, context } = placement;
     const content = contents.get(text) ?? '';
     // Character references may stand for anything
     if (inline && content.includes('&')) return false;
     if (!fitsContext(content, context) || !fitsContext(content, before[i]?.context ?? '')) return false;
     if (context !== 'code') return true;
 
-    if (isJS) return isJSON(content) && RE_VALUE_START.test(output.slice(Math.max(0, index - 16), index)) && RE_VALUE_END.test(output.slice(index + text.length));
+    // A line break ends `return`
+    if (isJS) return isJSON(content) && !/^\s*[\n\r]/.test(content) && isValue(source, before[i]) && isValue(output, placement);
     // `isMinifiedCSSSafe` has made sure that it’s in a value
     const code = content.replace(RE_STRING, (_match, end1, end2) => end1 || end2 ? '' : '"');
     return !/[;{}"\\]|\/\*/.test(code) && code.split('(').length === code.split(')').length;
@@ -671,7 +686,7 @@ function isMinifiedCSSSafe(source, output, placeholder, inline = false, contents
   const starts = before.filter(placement => placement.context === 'code' && isRuleStart(source, placement.index));
   if (!keepsStarts(starts, after, output, placeholder) || !keepsPlacements(before, after, Boolean(contents))) return false;
   if (!keepsDeclarations(output, spansOutput, after, Boolean(contents))) return false;
-  if (contents && !keepsIgnored(before, after, output, contents, false, inline)) return false;
+  if (contents && !keepsIgnored(source, before, after, output, contents, false, inline)) return false;
   if (!source.includes('@')) return true;
   const kept = new Set(after.map(placement => placement.text));
   return findDroppableAtRulePlaceholders(source, placeholder).every(token => kept.has(token));
@@ -804,7 +819,7 @@ async function isMinifiedJSSafe(source, output, placeholder, inline = false, isM
   if (!spansOutput) return false;
   const after = placePlaceholders(output, placeholder, spansOutput);
   return keepsStarts(starts, after, output, placeholder) && keepsPlacements(before, after, Boolean(contents)) &&
-    (!contents || keepsIgnored(before, after, output, contents, true, inline));
+    (!contents || keepsIgnored(source, before, after, output, contents, true, inline));
 }
 
 /**
@@ -874,5 +889,6 @@ export {
   toFragment,
   replaceCustomFragments,
   isMinifiedCSSSafe,
-  isMinifiedJSSafe
+  isMinifiedJSSafe,
+  isJSON
 };

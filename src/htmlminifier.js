@@ -3359,7 +3359,7 @@ async function minifyHTML(value, options, partialMarkup) {
         text = charsCollapse(text);
         // Text is escaped again in foreign content, which template code put back in it must not be
         if (needsProcessScript && !(foreign && toSource && toSource(text) !== text)) {
-          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0, toSource, uidIgnore);
+          text = await processScript(text, options, currentTag, currentAttrs, minifyHTML, fallbackDepth > 0, toSource, uidIgnore ? { marker: uidIgnore, contents: ignoredMarkupChunks } : undefined);
         }
         if (needsMinifyJS || needsMinifyCSS) {
           text = replaceNUL(text);

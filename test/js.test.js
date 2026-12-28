@@ -813,6 +813,10 @@ describe('JS', () => {
       `<p onclick="f( 'x${ignore}&#39;, y, &#39;${ignore}z' )">x</p>`,
       // Using names that minifying may change
       `<script>(function () { var total = 1; f( ${ignore}total + 1${ignore} ) })()</script>`,
+      // Read differently elsewhere: a line break ends `return`, and `{` starts a function body
+      `<script>function f( a ) { if ( a ) { return ${ignore}\n1${ignore}; } return 2 }</script>`,
+      `<script>f( ( () => ${ignore}{}${ignore} )() )</script>`,
+      `<script>function f( a ) { if ( a ) { g() } return${ignore} 2${ignore} }</script>`,
       // In code or comments that minifying removes
       `<script>(function () { var unused = "${ignore}b${ignore}"; g() })()</script>`,
       `<script>f( 1 ); // ${ignore}b${ignore}\ng( 2 )</script>`
