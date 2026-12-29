@@ -928,6 +928,16 @@ For CLI usage, using a config file is strongly recommended to avoid complex shel
 
 Note: This section assumes working with main dependencies installed (`npm i`).
 
+### What to Fix
+
+An issue to be addressed should meet at least one of the following criteria:
+
+* It makes valid markup invalid.
+* It changes how valid markup or a real page renders or works.
+* It poses a security risk.
+
+Other problems, like those that only occur in constructed, invalid markup, may not be worth the code it takes to fix them. The [equivalence check](#equivalence-and-conformance-checks) keeps a list of known ones (test/equivalence/known-issues.json).
+
 ### Local Server
 
 ```shell
