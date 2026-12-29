@@ -76,9 +76,12 @@ const escapePattern = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(.))/g;
 // Matches inside comments and scripts only add names
 const startTagPattern = /<([a-z][^\s/>]*)/gi;
 const tagPattern = /<[a-z]/i;
-// A quoted attribute after the quote that ends the value of the one before;
-// `*` ends CSS comments, where a quote may be an apostrophe
-const attributeNextPattern = /^(?:[^"]*"|[^']*')[^"'*]*=\s*["']/;
+// Comments and tags, the latter with their name if they start an element
+const markupPattern = /<(?:!--|\/[a-z]|([a-z][^\s/>]*))/gi;
+// Elements without markup in them, by the end tag that closes them
+/** @type {Record<string, RegExp>} */
+const rawTextEndPatterns = Object.fromEntries(['iframe', 'script', 'style', 'textarea', 'title', 'xmp']
+  .map(name => [name, new RegExp(`</${name}(?=[\\s/>])`, 'gi')]));
 // Only hyphenated attributes are judged, as browsers set others on their own (`open`),
 // and scripts through properties of other names (`className`); `dataset[1]` holds no name to find
 const cssAttributePattern = /\[\s*((?!data--?\d)[a-z]\w*-[-\w]*)/gi;
@@ -314,19 +317,45 @@ function findRawTextElements(html, tagName) {
  * and `<style id="theme">` could be what `#theme` refers to. An unclosed
  * element is not skipped: Reading its contents as markup can only add symbols,
  * whereas ignoring the rest of the document would lose them. The same goes for
- * what holds a tag or an attribute, as it may be markup after something that only
- * looks like a `style` element (`title="<style>"`, `<!-- <style> -->`, `<svg><style/>`).
+ * what holds a tag, as it may be markup after something that only looks like a
+ * `style` element (`<svg><style/>`, or in template code).
+ *
+ * Tags are walked from the start, as `<style>` in an attribute value, a comment,
+ * or a script starts no style sheet.
  *
  * @param {string} html - Raw document markup
  * @returns {Array<{start: number, end: number}>} In document order
  */
 function findStyleSheets(html) {
-  return findRawTextElements(html, 'style')
-    .filter(element => {
-      const body = html.slice(element.bodyStart, element.bodyEnd);
-      return element.closed && !tagPattern.test(body) && !attributeNextPattern.test(body);
-    })
-    .map(element => ({ start: element.bodyStart, end: element.bodyEnd }));
+  /** @type {Array<{start: number, end: number}>} */
+  const sheets = [];
+  let last = -1;
+  for (const match of html.matchAll(/<style/gi)) last = match.index;
+
+  let cursor = 0;
+  while (cursor <= last) {
+    markupPattern.lastIndex = cursor;
+    const match = markupPattern.exec(html);
+    if (!match) break;
+    const isComment = match[0] === '<!--';
+    // `<!-->` is a comment, too
+    const end = isComment ? html.indexOf('-->', match.index + 2) : findTagEnd(html, markupPattern.lastIndex);
+    if (end === -1) break;
+    cursor = end + (isComment ? 3 : 1);
+
+    const name = (match[1] ?? '').toLowerCase();
+    const endPattern = Object.hasOwn(rawTextEndPatterns, name) ? rawTextEndPatterns[name] : undefined;
+    // In SVG, these may close themselves
+    if (!endPattern || html[end - 1] === '/') continue;
+    endPattern.lastIndex = cursor;
+    const bodyEnd = endPattern.exec(html)?.index ?? -1;
+    if (bodyEnd === -1) break;
+    if (name === 'style' && !tagPattern.test(html.slice(cursor, bodyEnd))) {
+      sheets.push({ start: cursor, end: bodyEnd });
+    }
+    cursor = bodyEnd;
+  }
+  return sheets;
 }
 
 /**

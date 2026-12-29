@@ -1129,6 +1129,9 @@ describe('CSS', () => {
         '<p title="<style>" data-active class="active" data-z="</style>">x</p>',
         "<p title='<style>' data-active class='active' data-z='</style>'>x</p>",
         '<p title="<style>" lang=en class=active data-active data-z="</style>">x</p>',
+        '<p title="<style>" class=active data-active><!-- </style> --></p>',
+        '<p title="<b><style>" class=active data-active>x</p>',
+        '<!-- " --><script>x = "<p title=\\"";</script><p title="<style>" class=active data-active><!-- </style> --></p>',
         '<!-- <style> --><p class="active" data-active>x</p><!-- </style> -->',
         '<textarea><style></textarea><p class="active" data-active>x</p>',
         '<svg><style/></svg><p class="active" data-active>x</p>'
@@ -1142,6 +1145,11 @@ describe('CSS', () => {
     test('Removes unused rules from style sheets with strings that look like attributes', async () => {
       for (const css of ['[data-absent="x=y"]{color:red}', '/* Don’t, don\'t */[data-absent="x"]{color:red}']) {
         assert.strictEqual(styleOf(await minify(style(css), { minifyCSS: true, removeUnusedCSS: true })), '', css);
+      }
+      // Nor does what looks like a style sheet before keep any
+      for (const source of ['<p title="<style>">x</p>', '<!-- <style> -->', '<script>x("<style>")</script>', '<TITLE><style></TITLE>']) {
+        const output = await minify(source + '<STYLE>[data-absent]{color:red}p{top:0}</STYLE><p>x</p>', { minifyCSS: true, removeUnusedCSS: true });
+        assert.ok(output.includes('>p{top:0}</'), output);
       }
     });
 
