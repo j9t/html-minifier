@@ -850,4 +850,17 @@ describe('JS', () => {
     const source = `<script>f( "${ignore}b${ignore}" )</script>`;
     assert.strictEqual(await minify(source, { minifyJS: code => code.toUpperCase() }), source.replaceAll(ignore, ''));
   });
+
+  test('Keeps characters escaped that HTML doesn’t allow', async () => {
+    const input = '<script>f("a\\u0004b", `\\x7f${c}\\ufffe`, /\\x80/, "\\u00e9")</script>';
+    assert.strictEqual(await minify(input, { minifyJS: true }), '<script>f("a\\x04b",`\\x7f${c}\\ufffe`,/\\x80/,"é")</script>');
+    assert.strictEqual(await minify('<script>f("\\x7f\\ufffe")</script>', { minifyJS: { engine: 'swc' } }), '<script>f("\\x7f\\ufffe")</script>');
+    assert.strictEqual(await minify('<p onclick=\'f("a\\u0004b")\'>x</p>', { minifyJS: true }), '<p onclick=\'f("a\\x04b")\'>x</p>');
+
+    // Raw ones may be where an escape means something else
+    assert.strictEqual(await minify('<script>f( String.raw`\x04` )</script>', { minifyJS: true }), '<script>f(String.raw`\x04`)</script>');
+
+    // Raw vertical tabs only come from a `preamble`, where they may be whitespace
+    assert.strictEqual(await minify('<script>f("\\x0b")</script>', { minifyJS: { format: { preamble: 'var\va=1;' } } }), '<script>var\va=1;\nf("\\v")</script>');
+  });
 });

@@ -135,6 +135,23 @@ function canRemoveElement(tag, attrs, options, tagOut = tag) {
     case 'frameset':
     case 'textarea':
       return false;
+    // Without them, what contains them is invalid, or what follows changes places
+    case 'dd':
+    case 'dt':
+    case 'rp':
+    case 'rt':
+    case 'summary':
+    case 'td':
+    case 'th':
+      return false;
+    // Browsers show them, or something in them, even when empty
+    case 'meter':
+    case 'optgroup':
+    case 'option':
+    case 'progress':
+    case 'selectedcontent':
+    case 'slot':
+      return false;
     // Browsers create them anyway, but not with their attributes
     case 'body':
     case 'head':
@@ -167,7 +184,7 @@ function canRemoveElement(tag, attrs, options, tagOut = tag) {
 }
 
 /**
- * @param {string} str - Tag name or HTML-like element spec (e.g., `td` or `<span aria-hidden='true'>`)
+ * @param {string} str - Tag name or HTML-like element spec (e.g., `li` or `<span aria-hidden='true'>`)
  * @param {ProcessedOptions} options - Options object for name normalization
  * @returns {{tag: string, attrs: Object.<string, string|undefined>|null}|null} Parsed spec or null if invalid
  */

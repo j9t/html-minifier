@@ -9,7 +9,7 @@ import { assertLinearGrowth } from './timing.js';
 const hasRiskyQuantifiers = source => describeQuantifierRisk(source) !== null;
 
 describe('Utils', () => {
-  describe('LRU', () => {
+  describe('`LRU`', () => {
     test('Reports all-zero stats for a new cache', () => {
       const cache = new LRU(3);
       assert.deepStrictEqual(cache.stats(), { gets: 0, hits: 0, size: 0, limit: 3 });
@@ -598,7 +598,7 @@ describe('Utils', () => {
     });
   });
 
-  describe('createUrlMinifier', () => {
+  describe('`createUrlMinifier`', () => {
     test('Minifies URLs where `URL.parse` is missing', () => {
       const { parse } = URL;
       // @ts-expect-error As in browsers without it

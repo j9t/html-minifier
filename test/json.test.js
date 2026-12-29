@@ -234,4 +234,9 @@ describe('JSON', () => {
       SyntaxError
     );
   });
+
+  test('Keeps characters escaped that HTML doesn’t allow', async () => {
+    const input = '<script type="application/json">{ "a": "\\u0004\\u007f\\u0080\\ufffe\\u00e9" }</script>';
+    assert.strictEqual(await minify(input, { minifyJSON: true }), '<script type="application/json">{"a":"\\u0004\\u007f\\u0080\\ufffeé"}</script>');
+  });
 });

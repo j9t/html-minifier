@@ -107,6 +107,14 @@ describe('Equivalence', () => {
     assert.ok(differences.some(difference => difference.kind === 'syntax'), JSON.stringify(differences));
   });
 
+  test('Finds new parse errors with scripting enabled and disabled', async () => {
+    const svg = '<svg><foreignObject><p></foreignObject><p></svg>';
+    for (const html of [`<!doctype html><body>${svg}`, `<!doctype html><body><noscript>${svg}</noscript>`]) {
+      const { differences } = await check(html, { minifySVG: true });
+      assert.ok(differences.some(difference => difference.kind === 'parse'), html);
+    }
+  });
+
   test('Reduces markup that fails to parse, as long as it does', async () => {
     const html = '<p>a</p><a "b="c">d</a><p>e</p>';
     const reduced = await reduce(html, {}, 'thrown:Parse error at line 1, column 9:');

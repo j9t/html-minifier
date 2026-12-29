@@ -842,6 +842,30 @@ const collapseAttributeWhitespaceExempt = new Set(['pattern', 'placeholder', 'ti
 const valueWhitespaceExemptElements = new Set(['button', 'data', 'input', 'option', 'param']);
 
 /**
+ * Whether `collapseAttributeWhitespace` goes for an attribute, event handlers aside
+ * @param {string} tag
+ * @param {string} attrName
+ * @param {ProcessedOptions} options
+ */
+function canCollapseAttributeWhitespace(tag, attrName, options) {
+  return Boolean(options.collapseAttributeWhitespace) && !collapseAttributeWhitespaceExempt.has(attrName) &&
+    !(attrName === 'value' && valueWhitespaceExemptElements.has(tag)) &&
+    !(attrName.toLowerCase() === 'encoding' && tag.toLowerCase() === 'annotation-xml') &&
+    !(tag === 'style' && attrName === 'type') && !(tag === 'script' && attrName === 'language');
+}
+
+/**
+ * Whether whitespace within an attribute’s value stays as written
+ * @param {string} tag
+ * @param {string} attrName
+ * @param {ProcessedOptions} options
+ * @param {string} attrNameOut - The name as written, for the patterns
+ */
+function keepsAttributeWhitespace(tag, attrName, options, attrNameOut) {
+  return attrName !== 'class' && (!canCollapseAttributeWhitespace(tag, attrName, options) || isEventAttribute(attrName, options, attrNameOut));
+}
+
+/**
  * @param {string} value
  * @param {string[]} [markers] - What custom fragment and `htmlmin:ignore` placeholders hold
  * @returns {string}
@@ -915,7 +939,7 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
   // with `collapseWhitespace`; an `annotation-xml` encoding is matched as written,
   // and with spaces taken out could make the element hold HTML, as are a `style` type
   // and a `script` language, which could make the style sheet apply and the script run
-  if (options.collapseAttributeWhitespace && !collapseAttributeWhitespaceExempt.has(attrName) && !(attrName === 'value' && valueWhitespaceExemptElements.has(tag)) && !(attrName.toLowerCase() === 'encoding' && tag.toLowerCase() === 'annotation-xml') && !(tag === 'style' && attrName === 'type') && !(tag === 'script' && attrName === 'language') && !isEventAttr) {
+  if (canCollapseAttributeWhitespace(tag, attrName, options) && !isEventAttr) {
     attrValue = collapseAttributeValue(attrValue, markers);
   }
 
@@ -1450,6 +1474,7 @@ export {
   removesEmptyAttribute,
 
   // Cleaners
+  keepsAttributeWhitespace,
   normalizeAttr,
   buildAttr,
   deduplicateAttributes,

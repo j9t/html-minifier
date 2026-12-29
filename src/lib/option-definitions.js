@@ -189,7 +189,7 @@ const optionDefinitions = {
     type: 'boolean'
   },
   removeEmptyElementsExcept: {
-    description: 'Array of elements to preserve (e.g., `td`, `<i class="test">`, etc.)—use with `--remove-empty-elements`',
+    description: 'Array of elements to preserve (e.g., `li`, `<i class="test">`, etc.)—use with `--remove-empty-elements`',
     type: 'jsonArray'
   },
   removeOptionalTags: {

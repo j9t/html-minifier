@@ -40,7 +40,7 @@ const ELEMENTS_REPLACED = words('applet audio button canvas embed iframe img inp
 const ELEMENTS_INLINE = words('a abbr acronym b bdi bdo big blink cite code data del dfn em font i ins kbd label map mark nobr output picture q rb rt rtc ruby s samp slot small span strike strong sub sup time tt u var wbr');
 const ELEMENTS_PREFORMATTED = words('listing plaintext pre textarea xmp');
 const ELEMENTS_FOREIGN_TEXT = words('annotation-xml desc foreignObject mtext text title');
-const ELEMENTS_NOT_EMPTIED = words('area base br canvas col embed frameset hr img input link meta param source textarea track wbr');
+const ELEMENTS_NOT_EMPTIED = words('area base br canvas col dd dt embed frameset hr img input link meta meter optgroup option param progress rp rt selectedcontent slot source summary td textarea th track wbr');
 const ELEMENTS_RECREATED = words('body head html');
 
 // https://html.spec.whatwg.org/multipage/indices.html#attributes-3

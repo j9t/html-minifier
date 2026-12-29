@@ -18,14 +18,21 @@ const RE_TRAILING_SEMICOLON = /;$/;
 // Line breaks HTML reads as line feeds when raw
 const RE_CR = /\r/g;
 const RE_LINE_BREAK_CR = /\r\n?/g;
+// Characters that are parse errors in HTML, so that code has to keep them escaped
+// https://html.spec.whatwg.org/multipage/parsing.html#preprocessing-the-input-stream
+const RE_CHARACTER_INVALID = /(?![\t\n\f\r])\p{Cc}|\p{Noncharacter_Code_Point}/gu;
 // Named references HTML resolves without a semicolon
 const LEGACY_REFERENCE_NAMES = 'Iacute|aacute|uacute|plusmn|Otilde|otilde|agrave|Agrave|Yacute|yacute|Oslash|oslash|atilde|Atilde|brvbar|ccedil|Ccedil|Ograve|curren|divide|eacute|Eacute|ograve|Oacute|egrave|Egrave|Ugrave|frac12|frac14|frac34|ugrave|oacute|iacute|Ntilde|ntilde|Uacute|middot|igrave|Igrave|iquest|Aacute|cedil|laquo|micro|iexcl|Icirc|icirc|acirc|Ucirc|Ecirc|ocirc|Ocirc|ecirc|ucirc|Aring|aring|AElig|aelig|acute|pound|raquo|Acirc|times|THORN|szlig|thorn|COPY|auml|ordf|ordm|Uuml|macr|uuml|Auml|ouml|Ouml|para|nbsp|euml|quot|QUOT|Euml|yuml|cent|sect|copy|sup1|sup2|sup3|iuml|Iuml|ETH|shy|reg|not|yen|amp|AMP|REG|uml|eth|deg|gt|GT|LT|lt';
-// Ampersands text would read as starting a reference, for `&amp` to precede
+// Ampersands text would read as starting a reference, to be escaped
 const RE_LEGACY_ENTITIES = new RegExp(`&((?:${LEGACY_REFERENCE_NAMES})(?!;)|[0-9a-zA-Z]+;|#[0-9]|#[xX][0-9a-fA-F])`, 'g');
 // Ampersands an attribute value would read as starting a reference (which a legacy name
 // followed by `=` or an alphanumeric does not)
 const RE_AMP_REFERENCE_ATTR = new RegExp(`&(?=(?:${LEGACY_REFERENCE_NAMES})(?![=0-9a-zA-Z])|[0-9a-zA-Z]+;|#[0-9]|#[xX][0-9a-fA-F])`, 'g');
 const RE_ESCAPE_LT = /</g;
+const RE_START_TAG = /^<[^/!]/;
+// Text whose first `<` that browsers read as the start of a tag or the like leaves no attribute
+// value or comment open, which would take in more than what is up to the next `>`
+const RE_TAG_OPEN = /^(?:[^<]|<(?![a-z!/?]))*<(?=[a-z!/?])(?!!--)(?:[^=]|=\s*(?:"[^"]*"|'[^']*')|=(?!\s*["']))*$/i;
 // A `base` element, also as character references may write it, or as a script may name it
 // (e.g., `createElement('base')`)
 const RE_BASE_ELEMENT = /(?:<|&lt;?|&#0*60;?|&#x0*3c;?)base[\s/>]|(["'`])base\1/i;
@@ -469,7 +476,10 @@ export {
   RE_CR,
   RE_LINE_BREAK_CR,
   RE_LEGACY_ENTITIES,
+  RE_CHARACTER_INVALID,
   RE_ESCAPE_LT,
+  RE_START_TAG,
+  RE_TAG_OPEN,
   RE_ATTR_SELECTOR,
   RE_ENDS_COLLAPSIBLE,
   RE_BASE_ELEMENT,

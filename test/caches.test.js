@@ -169,6 +169,49 @@ describe('Caches', () => {
     assert.ok(result2.includes('2222'), 'Second result should contain the correct value');
   });
 
+  test('Shares minified style sheets between documents that differ in what the style sheet doesn’t name', async () => {
+    const options = { minifyCSS: true, removeUnusedCSS: true };
+    const page = (body) => `<style>.shared-sheet { color: red } em { color: blue }</style><p class="shared-sheet">${body}`;
+    await minify(page('<script>var pageOne</script>'), options);
+    const before = getCacheStats().css;
+    assert.doesNotMatch(await minify(page('<script>var pageTwo</script>'), options), /em\{/);
+    assert.strictEqual(getCacheStats().css.hits, before.hits + 1);
+    assert.match(await minify(page('<em>a</em>'), options), /em\{/);
+  });
+
+  test('Tells documents apart by elements a style sheet names after `<!--`, with an escape, or with a lone surrogate', async () => {
+    const options = { minifyCSS: true, removeUnusedCSS: true };
+    for (const [css, name] of [
+      ['<!--div{color:red}-->', 'div'],
+      ['\\64\fiv{color:red}', 'div'],
+      ['x\uD800y{color:red}', 'x\uFFFDy']
+    ]) {
+      const page = (/** @type {string | undefined} */ element) => `<style>${css}</style><${element}></${element}>`;
+      assert.strictEqual(await minify(page('span'), options), '<style></style><span></span>');
+      assert.strictEqual(await minify(page(name), options), `<style>${name}{color:red}</style><${name}></${name}>`);
+    }
+  });
+
+  test('Checks cached scripts against the custom fragments of each call', async () => {
+    /** @type {unknown[]} */
+    const messages = [];
+    const plain = { minifyJS: true };
+    const guarded = { minifyJS: true, ignoreCustomFragments: [/ABC/], log: (/** @type {unknown} */ message) => messages.push(message) };
+    const page = (/** @type {string} */ name) => `<script>${name}("\\x41\\x42\\x43")</script>`;
+    const minified = (/** @type {string} */ name) => `<script>${name}("ABC")</script>`;
+
+    assert.strictEqual(await minify(page('plainFirst'), plain), minified('plainFirst'));
+    assert.strictEqual(await minify(page('plainFirst'), guarded), page('plainFirst'));
+
+    assert.strictEqual(await minify(page('guardedFirst'), guarded), page('guardedFirst'));
+    assert.strictEqual(await minify(page('guardedFirst'), plain), minified('guardedFirst'));
+
+    // Reports it for a cached script, too
+    messages.length = 0;
+    assert.strictEqual(await minify(page('guardedFirst'), guarded), page('guardedFirst'));
+    assert.strictEqual(messages.filter(message => /as written/.test(String(message))).length, 1);
+  });
+
   test('Reflects hits and misses in `getCacheStats()`', async () => {
     // Unique selector so this test’s lookups are unaffected by entries other tests left behind
     const input = '<style>.cache-stats-probe { color: rebeccapurple; }</style>';

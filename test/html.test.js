@@ -2476,12 +2476,12 @@ describe('HTML', () => {
     // Elements with kept empty elements stay
     assert.strictEqual(await minify('<div><span id="x"></span></div>', options), '<div><span id="x"></span></div>');
     assert.strictEqual(await minify('<div><textarea></textarea></div>', options), '<div><textarea></textarea></div>');
-    assert.strictEqual(await minify('<tr><td></td><td></td></tr>', { ...options, removeEmptyElementsExcept: ['td'] }), '<tr><td></td><td></td></tr>');
+    assert.strictEqual(await minify('<ul><li></li><li></li></ul>', { ...options, removeEmptyElementsExcept: ['li'] }), '<ul><li></li><li></li></ul>');
     assert.strictEqual(await minify('<div><svg><g></g></svg></div>', options), '<div><svg><g></g></svg></div>');
 
     // An element whose start tag was omitted goes like any other, and not the wrong element
-    assert.strictEqual(await minify('<div>x<table><tbody><tr><td></td></tr></tbody></table></div>', { ...options, removeOptionalTags: true }), '<div>x</div>');
-    assert.strictEqual(await minify('<div>x<table><tbody><tr><td></td></tr></tbody></table></div>', options), '<div>x</div>');
+    assert.strictEqual(await minify('<div>x<table><tbody><tr></tr></tbody></table></div>', { ...options, removeOptionalTags: true }), '<div>x</div>');
+    assert.strictEqual(await minify('<div>x<table><tbody><tr></tr></tbody></table></div>', options), '<div>x</div>');
   });
 
   test('Keeps empty elements whose attributes are in uppercase', async () => {
@@ -2536,6 +2536,32 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<div role=""><span></span></div>', options), '');
   });
 
+  test('Keeps empty elements that others need, or that show something, with `removeEmptyElements`', async () => {
+    const options = { removeEmptyElements: true };
+    const kept = [
+      '<dl><dt>a</dt><dd></dd></dl>',
+      '<dl><dt></dt><dd>a</dd></dl>',
+      '<details><summary></summary>a</details>',
+      '<select required><option value=""></option><option>a</option></select>',
+      '<datalist id="a"><option value="b"></option></datalist>',
+      '<select><optgroup label="a"></optgroup><option>b</option></select>',
+      '<meter value=".6"></meter>',
+      '<progress></progress>',
+      '<ruby>a<rt></rt>b<rt>c</rt></ruby>',
+      '<ruby>a<rp>(</rp><rt>b</rt><rp></rp></ruby>',
+      '<table><tr><th></th><th>a</th></tr><tr><td></td><td>b</td></tr></table>',
+      '<div><template shadowrootmode="open"><slot></slot></template>a</div>',
+      '<select><button><selectedcontent></selectedcontent></button><option>a</option></select>'
+    ];
+    for (const input of kept) {
+      assert.strictEqual(await minify(input, options), input);
+    }
+    assert.strictEqual(await minify('<DL><DT>a</DT><DD></DD></DL>', { ...options, caseSensitive: true }), '<DL><DT>a</DT><DD></DD></DL>');
+
+    // An empty `title` is as invalid as a missing one
+    assert.strictEqual(await minify('<head><title></title><meta name="a" content="b"></head>', options), '<head><meta name="a" content="b"></head>');
+  });
+
   test('Applies `removeEmptyElementsExcept`', async () => {
     let input, output;
 
@@ -2544,14 +2570,14 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { removeEmptyElementsExcept: ['p', 'span'] }), input);
 
     // Simple tag name preservation
-    input = '<table><tr><td>Name</td><td>Age</td><td></td></tr></table>';
-    output = '<table><tr><td>Name</td><td>Age</td><td></td></tr></table>';
-    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['td'] }), output);
+    input = '<ul><li>Name</li><li>Age</li><li></li></ul>';
+    output = '<ul><li>Name</li><li>Age</li><li></li></ul>';
+    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['li'] }), output);
 
     // Multiple tag names
-    input = '<div><span></span><td></td><th></th></div>';
-    output = '<div><td></td><th></th></div>';
-    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['td', 'th'] }), output);
+    input = '<div><span></span><li></li><dfn></dfn></div>';
+    output = '<div><li></li><dfn></dfn></div>';
+    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['li', 'dfn'] }), output);
 
     // HTML-like markup with double quotes
     input = '<div><span data-icon="true"></span><span class="other"></span></div>';
@@ -2569,9 +2595,9 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['<span data-icon=true>'] }), output);
 
     // Closing tag in markup (should work the same)
-    input = '<div><td></td><span></span></div>';
-    output = '<div><td></td></div>';
-    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['<td></td>'] }), output);
+    input = '<div><li></li><span></span></div>';
+    output = '<div><li></li></div>';
+    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['<li></li>'] }), output);
 
     // Element with matching tag but different attribute value should be removed
     input = '<div><span data-icon="true"></span><span data-icon="false"></span></div>';
@@ -2589,14 +2615,14 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['<span data-icon="true">'] }), output);
 
     // Mixed formats in array
-    input = '<div><td></td><span data-icon="true"></span><div></div></div>';
-    output = '<div><td></td><span data-icon="true"></span></div>';
-    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['td', '<span data-icon="true">'] }), output);
+    input = '<div><li></li><span data-icon="true"></span><div></div></div>';
+    output = '<div><li></li><span data-icon="true"></span></div>';
+    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['li', '<span data-icon="true">'] }), output);
 
     // Case insensitivity (tags are normalized via `options.name`)
-    input = '<div><TD></TD><Span></Span></div>';
-    output = '<div><td></td></div>';
-    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['td'], caseSensitive: false }), output);
+    input = '<div><LI></LI><Span></Span></div>';
+    output = '<div><li></li></div>';
+    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['li'], caseSensitive: false }), output);
 
     // Bulma burger example
     input = '<a role="button" class="navbar-burger"><span data-icon="true"></span><span data-icon="true"></span><span data-icon="true"></span></a>';
@@ -2604,20 +2630,20 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['<span data-icon="true">'] }), output);
 
     // Empty table cell example
-    input = '<table><tr><td>Kira</td><td>Goddess</td><td></td></tr></table>';
-    output = '<table><tr><td>Kira</td><td>Goddess</td><td></td></tr></table>';
-    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['td'] }), output);
+    input = '<ul><li>Kira</li><li>Goddess</li><li></li></ul>';
+    output = '<ul><li>Kira</li><li>Goddess</li><li></li></ul>';
+    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['li'] }), output);
 
     // Non-matching elements still get removed
-    input = '<div><td></td><span></span><p></p></div>';
-    output = '<div><td></td></div>';
-    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['td'] }), output);
+    input = '<div><li></li><span></span><p></p></div>';
+    output = '<div><li></li></div>';
+    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: ['li'] }), output);
 
     // HTML names match in any case, with `caseSensitive`, too, which only keeps them as written
-    input = '<div><TD></TD><td></td></div>';
-    output = '<div><TD></TD><td></td></div>';
-    assert.strictEqual(await minify(input, { caseSensitive: true, removeEmptyElements: true, removeEmptyElementsExcept: ['td'] }), output);
-    assert.strictEqual(await minify(input, { caseSensitive: true, removeEmptyElements: true, removeEmptyElementsExcept: ['TD'] }), output);
+    input = '<div><LI></LI><li></li></div>';
+    output = '<div><LI></LI><li></li></div>';
+    assert.strictEqual(await minify(input, { caseSensitive: true, removeEmptyElements: true, removeEmptyElementsExcept: ['li'] }), output);
+    assert.strictEqual(await minify(input, { caseSensitive: true, removeEmptyElements: true, removeEmptyElementsExcept: ['LI'] }), output);
 
     // Attribute order invariance
     input = '<div><span data-icon="true" class="icon"></span></div>';
@@ -2666,16 +2692,16 @@ describe('HTML', () => {
   });
 
   test('Warns about `removeEmptyElementsExcept` values it cannot use, and skips them', async () => {
-    const input = '<div>x<td></td><span></span></div>';
+    const input = '<div>x<li></li><span></span></div>';
     let logs;
     const log = message => String(message).startsWith('Warning') && logs.push(String(message));
 
     logs = [];
-    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: 'td', log }), '<div>x</div>');
+    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: 'li', log }), '<div>x</div>');
     assert.deepStrictEqual(logs, ['Warning: `removeEmptyElementsExcept` option must be an array, received: string']);
 
     logs = [];
-    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: [42, '<>', 'td'], log }), '<div>x<td></td></div>');
+    assert.strictEqual(await minify(input, { removeEmptyElements: true, removeEmptyElementsExcept: [42, '<>', 'li'], log }), '<div>x<li></li></div>');
     assert.deepStrictEqual(logs, [
       'Warning: `removeEmptyElementsExcept` specification must be a string, received: number',
       'Warning: Unable to parse `removeEmptyElementsExcept` specification: “<>”'
@@ -4965,7 +4991,7 @@ describe('HTML', () => {
 
     input = '<style>body{color:red\t<?=foo?>\t}</style>';
     assert.strictEqual(await minify(input), input);
-    assert.strictEqual(await minify(input, { minifyCSS: true }), input); // ReDoS protection skips minification
+    assert.strictEqual(await minify(input, { minifyCSS: true }), '<style>body{color:red <?=foo?>\t}</style>');
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, minifyCSS: true }));
 
@@ -6120,7 +6146,7 @@ describe('HTML', () => {
       assert.strictEqual(await minify(input, options), input, escaped);
       assert.strictEqual(await minify(input, { ...options, decodeEntities: true }), await minify(input, { collapseWhitespace: true, decodeEntities: true }), escaped);
     }
-    assert.strictEqual(await minify('<p>a &amp;nbsp; &nbsp; b</p>', { ...options, decodeEntities: true }), '<p>a &ampnbsp;\xA0b</p>');
+    assert.strictEqual(await minify('<p>a &amp;nbsp; &nbsp; b</p>', { ...options, decodeEntities: true }), '<p>a &amp;nbsp;\xA0b</p>');
 
     // The no-break space still separates, so `conservativeCollapse` lets the space next to it go
     assert.strictEqual(await minify('<p>a <b>b &nbsp; </b> c</p>', { ...options, conservativeCollapse: true }), '<p>a <b>b&nbsp;</b> c</p>');
@@ -6820,6 +6846,40 @@ describe('HTML', () => {
     assert.strictEqual(await minify(`a ${ignore} x ${ignore} b`), `a  x  b`);
   });
 
+  test('Keeps whitespace next to custom fragments where it keeps other whitespace', async () => {
+    const inputs = [
+      '<script>f() // a\n\t<%= b %>\n\tg()</script>',
+      '<script>f()\n<%= b %>\ng()</script>',
+      '<script>let a = `b\n\t<%= c %>\n\td`</script>',
+      '<script type="text/x-a">b\n\t<%= c %>\n\td</script>',
+      '<style>a { color: red }\n\n<%= b %>\n\nc { color: blue }</style>',
+      '<svg><script>f() // a\n\t<%= b %>\n\tg()</script></svg>',
+      '<p onclick="f() // a\n\t<%= b %>\n\tg()">c</p>',
+      '<p title="a\n\t<%= b %>\n\tc">d</p>',
+      '<pre>a\n\t<%= b %>\n\tc</pre>'
+    ];
+    for (const input of inputs) {
+      for (const options of [{}, { trimCustomFragments: true }, { preserveLineBreaks: true }, { minifyCSS: true, minifyJS: true }, { collapseAttributeWhitespace: true }]) {
+        assert.strictEqual(await minify(input, { collapseWhitespace: true, ...options }), input);
+      }
+    }
+  });
+
+  test('Collapses whitespace next to custom fragments where it collapses other whitespace', async () => {
+    const options = { collapseWhitespace: true };
+    assert.strictEqual(await minify('<p>a\n\t<%= b %>\n\tc</p>', options), '<p>a <%= b %> c</p>');
+    assert.strictEqual(await minify('<p class="a\n\t<%= b %>\n\tc">d</p>', options), '<p class="a <%= b %> c">d</p>');
+    assert.strictEqual(await minify('<p data-a="b\n\t<%= c %>\n\td">e</p>', { ...options, collapseAttributeWhitespace: true }), '<p data-a="b <%= c %> d">e</p>');
+    assert.strictEqual(await minify('<script>\n\t\t<%= a %>\n\t</script>', options), '<script> <%= a %> </script>');
+  });
+
+  test('Writes no line breaks between `return` and custom fragments', async () => {
+    const input = '<script>function f() { let a =\n\t<%= b %>\n\t; return a } f()</script>';
+    for (const options of [{}, { collapseWhitespace: true }, { collapseWhitespace: true, preserveLineBreaks: true }]) {
+      assert.match(await minify(input, { minifyJS: true, ...options }), /return <%= b %>/);
+    }
+  });
+
   test('Drops whitespace between custom fragments and `htmlmin:ignore` blocks under `trimCustomFragments`', async () => {
     const ignore = '<!-- htmlmin:ignore -->';
     const input = `a {{ x }} ${ignore} y ${ignore} {{ z }} b`;
@@ -7308,7 +7368,7 @@ describe('HTML', () => {
       '<link href="baz.css">';
     assert.strictEqual(await minify(input, { sortAttributes: true }), output);
     output = '<link href="foo.css">' +
-      '<link href="bar.css" rel="stylesheet" type="text/abc">' +
+      '<link href="bar.css" type="text/abc" rel="stylesheet">' +
       '<link href="baz.css">';
     assert.strictEqual(await minify(input, { removeDefaultTypeAttributes: true, sortAttributes: true }), output);
 
@@ -7621,7 +7681,7 @@ describe('HTML', () => {
 
     // https://github.com/kangax/html-minifier/issues/964
     input = '&amp;xxx; &amp;xxx &ampthorn; &ampthorn &ampcurren;t &ampcurrent';
-    output = '&ampxxx; &xxx &ampthorn; &ampthorn &ampcurren;t &ampcurrent';
+    output = '&amp;xxx; &xxx &amp;thorn; &amp;thorn &amp;curren;t &amp;current';
     assert.strictEqual(await minify(input, { decodeEntities: true }), output);
 
     input = '<script type="text/html">&colon;</script>';
@@ -7680,8 +7740,15 @@ describe('HTML', () => {
 
   test('Keeps decoded ampersands in text from forming numeric character references with `decodeEntities`', async () => {
     const options = { decodeEntities: true };
-    assert.strictEqual(await minify('<p>&amp;#169 &amp;#xA9 &amp;#169;</p>', options), '<p>&amp#169 &amp#xA9 &amp#169;</p>');
+    assert.strictEqual(await minify('<p>&amp;#169 &amp;#xA9 &amp;#169;</p>', options), '<p>&amp;#169 &amp;#xA9 &amp;#169;</p>');
     assert.strictEqual(await minify('<p>&amp;# &amp;#x &amp;#xg</p>', options), '<p>&# &#x &#xg</p>');
+  });
+
+  test('Ends the references it writes for ampersands in text with a semicolon with `decodeEntities`', async () => {
+    const options = { decodeEntities: true };
+    // `&amp` without one is a parse error
+    assert.strictEqual(await minify('<p>&amp;copy; &amp;lt; &amp;copy</p>', options), '<p>&amp;copy; &amp;lt; &amp;copy</p>');
+    assert.strictEqual(await minify('<textarea>&amp;lt;</textarea>', options), '<textarea>&amp;lt;</textarea>');
   });
 
   test('Decodes references without a semicolon in attributes as browsers do with `decodeEntities`', async () => {
@@ -9086,7 +9153,7 @@ describe('HTML', () => {
     assert.ok(!resultWithComments.includes('<!-- Regular comment (should be removed) -->'), 'Should remove regular comments');
   });
 
-  test('Converts RegExp options from strings, edge cases included', async () => {
+  test('Converts regular expression options from strings, edge cases included', async () => {
     // Test that string-based RegExp options produce the same results as RegExp-based options
     // This verifies the string-to-RegExp conversion is working correctly
     const html = '<div ng-click="alert(1 + 2)">test</div>';

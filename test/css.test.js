@@ -1257,4 +1257,9 @@ describe('CSS', () => {
       }
     });
   });
+
+  test('Keeps characters escaped that HTML doesn’t allow', async () => {
+    const input = '<style>a::before { content: "\\80 b\\fffe" } .\\9f c { color: red }</style>';
+    assert.strictEqual(await minify(input, { minifyCSS: true }), '<style>a:before{content:"\\80 b\\fffe "}.\\9f c{color:red}</style>');
+  });
 });

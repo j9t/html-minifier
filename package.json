@@ -93,6 +93,7 @@
     "serve": "vite",
     "test": "npm run test:types && node --test \"test/**/*.test.js\" \"backtest/test/*.test.js\" && npm run test:site",
     "test:backtest": "node --test \"backtest/test/*.test.js\"",
+    "test:conformance": "node test/conformance.js",
     "test:equivalence": "node test/equivalence/corpus.js",
     "test:site": "node --test \"site/test/*.test.js\"",
     "test:types": "tsc --noEmit && tsc --project tsconfig.test.json",
@@ -100,5 +101,5 @@
   },
   "type": "module",
   "types": "dist/types/htmlminifier.d.ts",
-  "version": "5.6.5"
+  "version": "5.7.0"
 }

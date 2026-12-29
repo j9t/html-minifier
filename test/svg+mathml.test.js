@@ -746,7 +746,7 @@ describe('SVG and MathML', () => {
     // What the minifier writes is escaped again where it would read as markup or a reference
     assert.strictEqual(
       await minify('<svg><script>if (a &lt; b) c("&amp;amp;")</script></svg>', options),
-      '<svg><script>a&lt;b&&c("&ampamp;")</script></svg>'
+      '<svg><script>a&lt;b&&c("&amp;amp;")</script></svg>'
     );
     // A `<` that starts no tag is a parse error, as in HTML content, and
     // recovered from, splits the text
@@ -784,7 +784,7 @@ describe('SVG and MathML', () => {
   test('Processes SVG `script` content as HTML reads it', async () => {
     assert.strictEqual(
       await minify('<svg><script type="text/x-template">&lt;p title="a"&gt;&amp;lt;&lt;/p&gt;</script></svg>', { processScripts: ['text/x-template'], removeAttributeQuotes: true }),
-      '<svg><script type=text/x-template>&lt;p title=a>&amplt;&lt;/p></script></svg>'
+      '<svg><script type=text/x-template>&lt;p title=a>&amp;lt;&lt;/p></script></svg>'
     );
     assert.strictEqual(
       await minify('<svg><script type="application/json">{ "a": "&amp;" }</script></svg>', { minifyJSON: true }),
@@ -849,7 +849,7 @@ describe('SVG and MathML', () => {
     );
     assert.strictEqual(
       await minify('<svg><text><![CDATA[a[i]>b &amp;]]></text></svg>', { decodeEntities: true }),
-      '<svg><text>a[i]>b &ampamp;</text></svg>'
+      '<svg><text>a[i]>b &amp;amp;</text></svg>'
     );
     // The element it stands in decides, so an integration point holds one, but
     // not the HTML element within
@@ -1682,7 +1682,7 @@ describe('SVG and MathML', () => {
     assert.strictEqual(await minify('<style>a&amp;b</style>', options), '<style>a&amp;b</style>');
     assert.strictEqual(await minify('<svg><script>a&amp;b</script></svg>', options), '<svg><script>a&b</script></svg>');
     assert.strictEqual(await minify('<svg><style>a&amp;b</style></svg>', options), '<svg><style>a&b</style></svg>');
-    assert.strictEqual(await minify('<math><script>a&amp;lt;&lt;b</script></math>', options), '<math><script>a&amplt;&lt;b</script></math>');
+    assert.strictEqual(await minify('<math><script>a&amp;lt;&lt;b</script></math>', options), '<math><script>a&amp;lt;&lt;b</script></math>');
   });
 
   test('Stays cheap reading the namespace an element sits in', async () => {
