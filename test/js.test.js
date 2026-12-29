@@ -860,7 +860,7 @@ describe('JS', () => {
     // Raw ones may be where an escape means something else
     assert.strictEqual(await minify('<script>f( String.raw`\x04` )</script>', { minifyJS: true }), '<script>f(String.raw`\x04`)</script>');
 
-    // Engines escape vertical tabs in literals, so a raw one is whitespace
+    // Raw vertical tabs only come from a `preamble`, where they may be whitespace
     assert.strictEqual(await minify('<script>f("\\x0b")</script>', { minifyJS: { format: { preamble: 'var\va=1;' } } }), '<script>var\va=1;\nf("\\v")</script>');
   });
 });
