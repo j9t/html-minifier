@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
+* Changed `removeUnusedCSS` to also remove selectors for hyphenated attributes the document doesn’t name (e.g., `[data-theme="dark"]`, `[aria-expanded]`); if only external scripts set such attributes, add them to `safelist`
 * Changed `minifyCSS` and `removeUnusedCSS` to keep only the affected rules as written where Lightning CSS reports invalid CSS (e.g., `a, {}` or `@media screen and(…)`), instead of the whole style sheet
 
 ## [5.7.0] - 2026-12-29

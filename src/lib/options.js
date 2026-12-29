@@ -8,7 +8,7 @@ import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, svgoPlugins
 import { canCollapseWhitespace, canTrimWhitespace } from './whitespace.js';
 import { escapeInvalidCharacters, wrapCSS, unwrapCSS } from './content.js';
 import { setRulesAside } from './css-rules.js';
-import { collectNamesCSS, createSelectorPruner, findUnusedSymbols, normalizeUnusedCSSOptions } from './unused-css.js';
+import { collectNamesCSS, createSelectorPruner, findUnusedSymbols, isSafelisted, normalizeUnusedCSSOptions } from './unused-css.js';
 import { getPreset, getPresetNames } from '../presets.js';
 import { optionDefinitions, optionDefaults } from './option-definitions.js';
 import { MESSAGE_KEPT, createDelimiters, formsTemplateCode, formsTemplateCodeJS, guardCodeMinifier } from './delimiters.js';
@@ -21,7 +21,7 @@ import { MESSAGE_KEPT, createDelimiters, formsTemplateCode, formsTemplateCodeJS,
  * options object that every `minify()` call with those options shares, so state
  * belonging to one document has to be passed in rather than captured.
  *
- * @typedef {{usedSymbols?: Set<string>, ignoresCase?: boolean, usedElements?: Set<string>, warned: Set<string>}} CSSContext
+ * @typedef {{usedSymbols?: Set<string>, ignoresCase?: boolean, usedElements?: Set<string>, unusedAttributes?: Set<string>, warned: Set<string>}} CSSContext
  */
 
 /**
@@ -539,6 +539,9 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         // where a dropped limit would widen the scope
         const pruneSelectors = Boolean(unusedSymbols && context?.usedElements) &&
           !('visitor' in lightningCssOptions) && !RE_SCOPE_AT_RULE.test(text);
+        const unusedAttributes = pruneSelectors && namesCSS
+          ? namesCSS.attributes.filter(name => context?.unusedAttributes?.has(name) && !isSafelisted(name, unusedCSSConfig?.safelist ?? [], true))
+          : [];
 
         // Cache key: Content + type + options signature; large inputs are hashed to avoid
         // huge Map keys. The symbol list belongs in the signature: The cache outlives a
@@ -554,6 +557,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
           unused: unusedSymbols && unusedSymbols.length ? unusedSymbols.slice().sort() : undefined,
           // Only names the style sheet shares with the document, so that documents share entries
           elements: pruneSelectors ? namesCSS?.elements.filter(name => context?.usedElements?.has(name)) : undefined,
+          attributes: unusedAttributes.length ? unusedAttributes : undefined,
           safelist: pruneSelectors ? unusedCSSConfig?.safelist : undefined
         });
         const cssKey = minifyCacheKey(inputCSS, type + '|' + cssSig);
@@ -573,7 +577,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
                 ? { unusedSymbols: lightningCssOptions.unusedSymbols ? [...new Set([...lightningCssOptions.unusedSymbols, ...unusedSymbols])] : unusedSymbols }
                 : {}),
               ...(pruneSelectors && unusedCSSConfig && context?.usedElements
-                ? { visitor: { Selector: createSelectorPruner(unusedSymbols ?? [], context.usedElements, unusedCSSConfig.safelist) } }
+                ? { visitor: { Selector: createSelectorPruner(unusedSymbols ?? [], context.usedElements, unusedCSSConfig.safelist, unusedAttributes) } }
                 : {})
             });
             const readOutput = (/** @type {{code: Uint8Array}} */ { code }) => escapeInvalidCharacters(unwrapCSS(code.toString(), type), text, 'css');

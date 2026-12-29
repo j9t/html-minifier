@@ -64,6 +64,11 @@ const cssNamePattern = /(?<![-\w.#@\\])(?:[-_a-zA-Z\x80-\uFFFF]|\\[0-9a-fA-F]{1,
 const escapePattern = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(.))/g;
 // Matches inside comments and scripts only add names
 const startTagPattern = /<([a-z][^\s/>]*)/gi;
+// Only hyphenated attributes are judged, as browsers set others on their own (`open`),
+// and scripts through properties of other names (`className`)
+const cssAttributePattern = /\[\s*([a-z]\w*-[-\w]*)/gi;
+// Beyond any real style sheet, to bound the pattern built from the names
+const MAX_ATTRIBUTES = 1000;
 
 /**
  * Resolve CSS escape sequences in an identifier.
@@ -217,6 +222,23 @@ function findRawTextElements(html, tagName) {
 }
 
 /**
+ * Locate the bodies of the style sheets in a document.
+ *
+ * Style sheets are skipped rather than cut out, so offsets keep pointing into
+ * `html`. Only the body is skipped—the start tag carries ordinary attributes,
+ * and `<style id="theme">` could be what `#theme` refers to. An unclosed
+ * element is not skipped: Reading its contents as markup can only add symbols,
+ * whereas ignoring the rest of the document would lose them.
+ * @param {string} html - Raw document markup
+ * @returns {Array<{start: number, end: number}>} In document order
+ */
+function findStyleSheets(html) {
+  return findRawTextElements(html, 'style')
+    .filter(element => element.closed)
+    .map(element => ({ start: element.bodyStart, end: element.bodyEnd }));
+}
+
+/**
  * Collect the class names and IDs a document references.
  *
  * Style sheet contents are excluded, so that a style sheet never counts as
@@ -229,19 +251,11 @@ function findRawTextElements(html, tagName) {
  * @param {boolean} includeScripts - Also treat identifiers inside inline `script` elements as used
  * @param {((text: string) => string)} [decode] - Resolves character references in attribute values and foreign script contents
  * @param {Set<string>} [elements] - Receives the element names the markup uses, lowercased, and the identifiers found in scripts, as possible element names
+ * @param {Array<{start: number, end: number}>} [skipped] - Style sheet bodies, from `findStyleSheets`
  * @returns {Set<string>} Symbols to keep
  */
-function collectUsedSymbols(html, includeScripts, decode, elements) {
+function collectUsedSymbols(html, includeScripts, decode, elements, skipped = findStyleSheets(html)) {
   const used = new Set();
-
-  // Style sheets are skipped rather than cut out, so offsets keep pointing into
-  // `html`. Only the body is skipped—the start tag carries ordinary attributes,
-  // and `<style id="theme">` could be what `#theme` refers to. An unclosed
-  // element is not skipped: Reading its contents as markup can only add symbols,
-  // whereas ignoring the rest of the document would lose them.
-  const skipped = findRawTextElements(html, 'style')
-    .filter(element => element.closed)
-    .map(element => ({ start: element.bodyStart, end: element.bodyEnd }));
 
   if (elements) {
     collectUsedElements(html, skipped, elements);
@@ -317,12 +331,12 @@ function collectUsedSymbols(html, includeScripts, decode, elements) {
 
 /**
  * What a style sheet names, which doesn’t depend on the document
- * @typedef {{symbols: string[], elements: string[]}} NamesCSS
+ * @typedef {{symbols: string[], elements: string[], attributes: string[]}} NamesCSS
  */
 
 /**
- * Collect the class/ID symbols a style sheet defines, less those its at-rules reserve, and the
- * names that may be type selectors.
+ * Collect the class/ID symbols a style sheet defines, less those its at-rules reserve, the names
+ * that may be type selectors, and the hyphenated ones of attribute selectors.
  * @param {string} css - Style sheet contents
  * @returns {NamesCSS}
  */
@@ -340,7 +354,16 @@ function collectNamesCSS(css) {
   for (const name of new Set(css.toWellFormed().replaceAll('<!--', ' ').match(cssNamePattern))) {
     elements.add(unescapeIdentifier(name).toLowerCase());
   }
-  return { symbols: [...symbols].filter(symbol => !reserved.has(symbol)), elements: [...elements] };
+  return { symbols: [...symbols].filter(symbol => !reserved.has(symbol)), elements: [...elements], attributes: collectAttributesCSS(css) };
+}
+
+/**
+ * Collect the hyphenated attributes a style sheet selects by.
+ * @param {string} css
+ * @returns {string[]} Lowercase names
+ */
+function collectAttributesCSS(css) {
+  return [...new Set(Array.from(css.matchAll(cssAttributePattern), match => (match[1] ?? '').toLowerCase()))];
 }
 
 /**
@@ -404,17 +427,53 @@ function collectUsedElements(html, skipped, elements) {
 }
 
 /**
+ * Find the hyphenated attributes that style sheets select by and that nothing else names.
+ * @param {string} html
+ * @param {Array<{start: number, end: number}>} sheets - Style sheet bodies, from `findStyleSheets`
+ * @param {Set<string>} names - Lowercase element names and script identifiers, from `collectUsedSymbols`
+ * @returns {Set<string>} Lowercase attribute names
+ */
+function findUnusedAttributes(html, sheets, names) {
+  const unused = new Set();
+  for (const { start, end } of sheets) {
+    for (const name of collectAttributesCSS(html.slice(start, end))) {
+      // Scripts may use properties, as with `ariaExpanded` and `dataset.menuOpen`
+      const property = name.replaceAll('-', '');
+      if (!names.has(name) && !names.has(property) && !(name.startsWith('data-') && names.has(property.slice(4)))) {
+        unused.add(name);
+      }
+    }
+  }
+  if (!unused.size || unused.size > MAX_ATTRIBUTES) {
+    return new Set();
+  }
+
+  // Matches outside tags count, too, as frameworks name attributes in values (`x-bind`)
+  const pattern = new RegExp(`(?:${[...unused].join('|')})(?![-\\w])`, 'gi');
+  let last = 0;
+  for (const { start, end } of [...sheets, { start: html.length, end: html.length }]) {
+    for (const name of html.slice(last, start).match(pattern) ?? []) {
+      unused.delete(name.toLowerCase());
+    }
+    last = end;
+  }
+  return unused;
+}
+
+/**
  * Build the unused-CSS context for a document.
  * @param {string} html - Raw document markup
  * @param {boolean} includeScripts - Also treat identifiers inside inline `script` elements as used
  * @param {((text: string) => string)} [decode] - Resolves character references in attribute values and foreign script contents
  * @param {boolean} [ignoresCase] - Whether classes and IDs match selectors regardless of ASCII case, as in quirks mode
- * @returns {{usedSymbols: Set<string>, ignoresCase: boolean, usedElements: Set<string>}}
+ * @returns {{usedSymbols: Set<string>, ignoresCase: boolean, usedElements: Set<string>, unusedAttributes: Set<string>}}
  */
 function collectUsage(html, includeScripts, decode, ignoresCase = false) {
   // A script may create the elements a rule is for, so its identifiers count as names, too
   const usedElements = new Set();
-  const usedSymbols = collectUsedSymbols(html, includeScripts, decode, usedElements);
+  const sheets = findStyleSheets(html);
+  const usedSymbols = collectUsedSymbols(html, includeScripts, decode, usedElements, sheets);
+  const unusedAttributes = findUnusedAttributes(html, sheets, usedElements);
   // Elements the parser supplies inside a `table`, added after script identifiers, as a script
   // may create a `table`, too
   if (usedElements.has('table')) {
@@ -427,13 +486,14 @@ function collectUsage(html, includeScripts, decode, ignoresCase = false) {
   return {
     usedSymbols: ignoresCase ? new Set([...usedSymbols].map(lowercaseASCII)) : usedSymbols,
     ignoresCase,
-    usedElements
+    usedElements,
+    unusedAttributes
   };
 }
 
 /**
  * Create a Lightning CSS `Selector` visitor that drops selectors naming an unused
- * class, ID, or element from their list, so the rule stays for the selectors that
+ * class, ID, element, or attribute from their list, so the rule stays for the selectors that
  * remain (`unusedSymbols` alone only removes rules whose selectors are all unused).
  *
  * Only a selector’s own compounds are judged: Names inside pseudo-class and
@@ -442,10 +502,12 @@ function collectUsage(html, includeScripts, decode, ignoresCase = false) {
  * @param {string[]} unusedSymbols - Class/ID symbols safe to remove, from `findUnusedSymbols`
  * @param {Set<string>} usedElements - Lowercase element names the document contains or its scripts name
  * @param {Array<string | RegExp>} safelist - Symbols to keep regardless
+ * @param {string[]} unusedAttributes - Attributes safe to remove, in lowercase
  * @returns {(selector: Array<{type: string, name?: string}>) => [] | undefined}
  */
-function createSelectorPruner(unusedSymbols, usedElements, safelist) {
+function createSelectorPruner(unusedSymbols, usedElements, safelist, unusedAttributes) {
   const unused = new Set(unusedSymbols);
+  const unusedAttributeNames = new Set(unusedAttributes);
   /** @type {Map<string, boolean>} */
   const unusedElements = new Map();
   const isUnusedElement = (/** @type {string} */ name) => {
@@ -464,7 +526,8 @@ function createSelectorPruner(unusedSymbols, usedElements, safelist) {
         continue;
       }
       if (((component.type === 'class' || component.type === 'id') && unused.has(name)) ||
-          (component.type === 'type' && isUnusedElement(name))) {
+          (component.type === 'type' && isUnusedElement(name)) ||
+          (component.type === 'attribute' && unusedAttributeNames.has(name.toLowerCase()))) {
         return [];
       }
     }
@@ -532,6 +595,7 @@ export {
   collectUsedSymbols,
   createSelectorPruner,
   findUnusedSymbols,
+  isSafelisted,
   normalizeUnusedCSSOptions,
   unescapeIdentifier
 };

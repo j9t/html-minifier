@@ -1007,6 +1007,53 @@ describe('CSS', () => {
       assert.strictEqual(reverse, '.footer{color:red}');
     });
 
+    test('Removes selectors for hyphenated attributes the document doesn’t name', async () => {
+      const options = { minifyCSS: true, removeUnusedCSS: true };
+      const sheet = style('p,[data-gone=a],p[x-gone] p{color:red}[aria-gone]{top:0}[DATA-Kept]{left:0}');
+
+      assert.strictEqual(styleOf(await minify(sheet + '<p data-kept></p>', options)), 'p{color:red}[DATA-Kept]{left:0}');
+      // The CSS cache outlives a `minify()` call
+      assert.strictEqual(
+        styleOf(await minify(sheet + '<p DATA-GONE=b x-gone></p>', options)),
+        'p,[data-gone=a],p[x-gone] p{color:red}'
+      );
+    });
+
+    test('Keeps selectors for attributes that markup or inline scripts may set', async () => {
+      const sheet = style('[data-menu-open]{color:red}');
+      const sources = [
+        '<p :data-menu-open="isOpen"></p>',
+        '<p x-bind="{ \'data-menu-open\': isOpen }"></p>',
+        '<script>x.setAttribute("data-menu-open", "")</script>',
+        '<script>x.dataset.menuOpen = ""</script>',
+        '<svg><script>x.setAttribute("data&#45;menu-open", "")</script></svg>'
+      ];
+      for (const source of sources) {
+        assert.strictEqual(styleOf(await minify(sheet + source, { minifyCSS: true, removeUnusedCSS: true })), '[data-menu-open]{color:red}', source);
+      }
+      assert.strictEqual(
+        styleOf(await minify(style('[aria-expanded]{color:red}') + '<script>x.ariaExpanded = "true"</script>', { minifyCSS: true, removeUnusedCSS: true })),
+        '[aria-expanded]{color:red}'
+      );
+      assert.strictEqual(
+        styleOf(await minify(sheet + '<script>x.dataset.menuOpen = ""</script>', { minifyCSS: true, removeUnusedCSS: { scripts: false } })),
+        ''
+      );
+    });
+
+    test('Keeps selectors for attributes that can’t be judged', async () => {
+      // Browsers and scripts set `open` and the like without the document naming them
+      const css = '[open],[style*=color],[data-a\\:b],p:not([data-gone]){color:red}';
+      assert.strictEqual(styleOf(await minify(style(css) + '<p></p>', { minifyCSS: true, removeUnusedCSS: true })), css);
+    });
+
+    test('Keeps selectors for safelisted attributes', async () => {
+      const input = style('p,[data-late],[data-gone]{color:red}') + '<p></p>';
+
+      assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: { safelist: ['data-late'] } })), 'p,[data-late]{color:red}');
+      assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: { safelist: [/^data-/] } })), 'p,[data-late],[data-gone]{color:red}');
+    });
+
     test('Leaves selector lists in `@scope` style sheets alone', async () => {
       // Dropping a scope limit would widen the scope, not narrow it
       const sheet = '@scope (.used) to (.unused){p{color:red}}.used,.other{color:red}';
