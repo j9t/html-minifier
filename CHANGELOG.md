@@ -4,12 +4,13 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [5.8.0] - 2026-12-29
 
 ### Fixed
 
 * Fixed `collapseWhitespace` removing whitespace that has browsers reopen a formatting element around the next block, where another block closed it (e.g., the `a` in `<p><a href="…"><div>a</div> <div>b</div></a></p>`), which left that block outside of the element
 * Fixed `removeUnusedCSS` removing rules for elements, classes, and IDs that only event handler attributes name (e.g., `onclick="this.classList.toggle('active')"`), or that scripts write with escapes (e.g., `'\x61ctive'`)
+* Fixed `removeUnusedCSS` taking quadratic time on scripts with unclosed strings that hold many escaped quotes (e.g., `'\'\'\'…`)
 
 ### Changed
 

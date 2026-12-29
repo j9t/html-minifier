@@ -49,7 +49,13 @@ const fragmentURLPattern = /url\(\s*['"]?#([^)'"\s]+)/gi;
 // Class names routinely carry characters that end a CSS identifier (`md:flex`,
 // `w-1/2`, `p-[3px]`), so scripts and `data-*` values contribute whole tokens
 // besides identifiers; quoted strings are where scripts keep such names
-const stringLiteralPattern = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
+const quotePattern = /['"`]/g;
+/** @type {Record<string, RegExp>} */
+const stringBodyPatterns = {
+  '\'': /[^'\\\n]*(?:\\.[^'\\\n]*)*/y,
+  '"': /[^"\\\n]*(?:\\.[^"\\\n]*)*/y,
+  '`': /[^`\\]*(?:\\.[^`\\]*)*/y
+};
 // Escapes for name characters in JavaScript strings (`'data\x2dactive'`), including octal ones,
 // and line continuations; matches after an escaped backslash only add names
 const scriptEscapePattern = /\\(?:(?:x|u00|u\{0*)(2[dD]|3\d|[46][1-9a-fA-F]|5[\daAfF]|7[\daA])\}?|(55|[67][0-7]|1[0-7]{2})|(-)|\r?\n|\r)/g;
@@ -154,6 +160,37 @@ function unescapeScriptNames(text) {
 }
 
 /**
+ * Add the tokens in the strings of a script
+ * @param {string} script
+ * @param {Set<string>} used
+ */
+function addStringTokens(script, used) {
+  // Where a string isn’t closed, neither are those that the same quote starts within it, and
+  // trying each would take quadratic time
+  /** @type {Record<string, number>} */
+  const unclosedUntil = {};
+  quotePattern.lastIndex = 0;
+  let match;
+  while ((match = quotePattern.exec(script))) {
+    const quote = match[0];
+    const start = match.index + 1;
+    const pattern = stringBodyPatterns[quote];
+    if (!pattern || start <= (unclosedUntil[quote] ?? 0)) {
+      continue;
+    }
+    pattern.lastIndex = start;
+    pattern.test(script);
+    const end = pattern.lastIndex;
+    if (script[end] === quote) {
+      addTokens(script.slice(start, end), used);
+      quotePattern.lastIndex = end + 1;
+    } else {
+      unclosedUntil[quote] = end;
+    }
+  }
+}
+
+/**
  * Add the identifiers and the tokens in strings of a script
  * @param {string} script
  * @param {Set<string>} used
@@ -164,11 +201,7 @@ function addScriptNames(script, used, names, seen) {
   const unescaped = unescapeScriptNames(script);
   for (const text of unescaped === script ? [script] : [script, unescaped]) {
     addIdentifiers(text, used, names, seen);
-    stringLiteralPattern.lastIndex = 0;
-    let literal;
-    while ((literal = stringLiteralPattern.exec(text))) {
-      addTokens(literal[1] ?? literal[2] ?? literal[3] ?? '', used);
-    }
+    addStringTokens(text, used);
   }
 }
 

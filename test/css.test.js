@@ -730,6 +730,19 @@ describe('CSS', () => {
       await assertLinearGrowth(count => collectUsedSymbols('<style>' + '</style\t'.repeat(count), true), 8000, 'Scanning');
     });
 
+    test('Scans strings that are never closed in linear time', async () => {
+      for (const quote of ['\'', '"', '`']) {
+        await assertLinearGrowth(count => collectUsedSymbols(`<script>${quote}${`\\${quote}`.repeat(count)}</script>`, true), 8000, `Scanning ${quote}`);
+      }
+    });
+
+    test('Reads strings after quotes that close nothing', () => {
+      const used = collectUsedSymbols('<script>// Don\'t \\\' "a:b"\nx(\'c:d\', `e\n\\`f:g`)</script>', true);
+      for (const name of ['a:b', 'c:d', '\\`f:g']) {
+        assert.ok(used.has(name), name);
+      }
+    });
+
     test('Finds style sheets, scripts, and elements in any ASCII case', () => {
       // A length-changing character must not shift where the bodies are found
       for (const prefix of ['', '<p title="İ">x</p>']) {
