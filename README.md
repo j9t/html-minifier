@@ -950,6 +950,18 @@ Parameters:
 * `COUNT`: Tests last `COUNT` commits (e.g., `npm run backtest 100`)
 * `COUNT/STEP`: Tests last `COUNT` commits, sampling every `STEP`th commit (e.g., `npm run backtest 500/10` tests 50 commits)
 
+### Equivalence and Conformance Checks
+
+Equivalence and conformance checks are run by hand, usually before a release or after changing options that remove or shorten markup:
+
+```shell
+npm run test:equivalence
+npm run test:conformance
+```
+
+* `test:equivalence` minifies the backtest corpus (run `npm run backtest` once to download it) and reports where browsers would read the output differently from its source, or find new parse errors.
+* `test:conformance` minifies small, valid documents with each option and reports where the output is no longer valid, using [the W3C validator](https://validator.w3.org/). It runs the validator through `npx`, which downloads it (and Java, if missing) unless installed.
+
 ### Working Tree Benchmarks
 
 Where the backtest walks Git history, the benchmark times the code as it is _right now_—useful for A/B testing a branch against a saved baseline:
