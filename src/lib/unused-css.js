@@ -76,9 +76,11 @@ const escapePattern = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(.))/g;
 // Matches inside comments and scripts only add names
 const startTagPattern = /<([a-z][^\s/>]*)/gi;
 const tagPattern = /<[a-z]/i;
+// An attribute after the quote that ends the value of the one before
+const attributeNextPattern = /^(?:[^"]*"|[^']*')[-\s\w/:.@]*=/;
 // Only hyphenated attributes are judged, as browsers set others on their own (`open`),
 // and scripts through properties of other names (`className`); `dataset[1]` holds no name to find
-const cssAttributePattern = /\[\s*((?!data-\d)[a-z]\w*-[-\w]*)/gi;
+const cssAttributePattern = /\[\s*((?!data--?\d)[a-z]\w*-[-\w]*)/gi;
 // Beyond any real style sheet, to bound the pattern built from the names
 const MAX_ATTRIBUTES = 1000;
 
@@ -215,6 +217,11 @@ function addScriptNames(script, used, names, seen) {
   const unescaped = unescapeScriptNames(script);
   addIdentifiers(unescaped, used, names, seen);
   addStringTokens(unescaped, used);
+  // `String.raw` resolves no escapes
+  if (unescaped !== script && script.includes('raw`')) {
+    addIdentifiers(script, used, names, seen);
+    addStringTokens(script, used);
+  }
 }
 
 /**
@@ -306,15 +313,18 @@ function findRawTextElements(html, tagName) {
  * and `<style id="theme">` could be what `#theme` refers to. An unclosed
  * element is not skipped: Reading its contents as markup can only add symbols,
  * whereas ignoring the rest of the document would lose them. The same goes for
- * what holds a tag, as it may be markup after something that only looks like a
- * `style` element (`title="<style>"`, `<!-- <style> -->`, `<svg><style/>`).
+ * what holds a tag or an attribute, as it may be markup after something that only
+ * looks like a `style` element (`title="<style>"`, `<!-- <style> -->`, `<svg><style/>`).
  *
  * @param {string} html - Raw document markup
  * @returns {Array<{start: number, end: number}>} In document order
  */
 function findStyleSheets(html) {
   return findRawTextElements(html, 'style')
-    .filter(element => element.closed && !tagPattern.test(html.slice(element.bodyStart, element.bodyEnd)))
+    .filter(element => {
+      const body = html.slice(element.bodyStart, element.bodyEnd);
+      return element.closed && !tagPattern.test(body) && !attributeNextPattern.test(body);
+    })
     .map(element => ({ start: element.bodyStart, end: element.bodyEnd }));
 }
 

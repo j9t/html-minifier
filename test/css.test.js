@@ -1099,6 +1099,11 @@ describe('CSS', () => {
         const input = style('.md\\:flex{color:red}') + `<script>x("${name}")</script>`;
         assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: true })), '.md\\:flex{color:red}', name);
       }
+      // Raw strings resolve no escapes
+      assert.strictEqual(
+        styleOf(await minify(style('.md\\\\x3aflex{color:red}') + '<script>x(String.raw`md\\x3aflex`)</script>', { minifyCSS: true, removeUnusedCSS: true })),
+        '.md\\\\x3aflex{color:red}'
+      );
     });
 
     test('Keeps selectors for attributes that scripts set through properties', async () => {
@@ -1107,6 +1112,7 @@ describe('CSS', () => {
         ['data-step-1', 'x.dataset["step-1"] = 1'],
         ['data-step-1-a', 'x.dataset["step-1A"] = 1'],
         ['data-1', 'x.dataset[1] = 1'],
+        ['data--1', 'x.dataset[-1] = 1'],
         ['aria-labelledby', 'x.ariaLabelledByElements = [x]'],
         ['aria-activedescendant', 'x.ariaActiveDescendantElement = x']
       ];
@@ -1120,6 +1126,8 @@ describe('CSS', () => {
       const sheet = '<style>.active,[data-active]{color:red}</style>';
       const sources = [
         '<p title="<style>" class="active" data-active>x</p>',
+        '<p title="<style>" data-active class="active" data-z="</style>">x</p>',
+        "<p title='<style>' data-active class='active' data-z='</style>'>x</p>",
         '<!-- <style> --><p class="active" data-active>x</p><!-- </style> -->',
         '<textarea><style></textarea><p class="active" data-active>x</p>',
         '<svg><style/></svg><p class="active" data-active>x</p>'
