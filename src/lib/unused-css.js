@@ -56,9 +56,11 @@ const stringBodyPatterns = {
   '"': /[^"\\\n]*(?:\\.[^"\\\n]*)*/y,
   '`': /[^`\\]*(?:\\.[^`\\]*)*/y
 };
-// Escapes for name characters in JavaScript strings (`'data\x2dactive'`), including octal ones,
-// and line continuations; matches after an escaped backslash only add names
-const scriptEscapePattern = /\\(?:(?:x|u00|u\{0*)(2[dD]|3\d|[46][1-9a-fA-F]|5[\daAfF]|7[\daA])\}?|(55|[67][0-7]|1[0-7]{2})|(-)|\r?\n|\r)/g;
+// Escapes in JavaScript strings that may stand for characters of names (`'data\x2dactive'`),
+// including octal ones and line continuations, and escaped backslashes, which start no other escape
+const scriptEscapePattern = /\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|u\{0*([\da-fA-F]{1,6})\}|([4-7][0-7]|1[0-7]{2})|([-\\])|\r?\n|\r)/g;
+// Characters that end names, or strings if resolved
+const nameEndPattern = /[\s"'`\\]/;
 
 // CSS identifiers may contain escapes (`.md\:flex`, `.w-1\/2`), which have to be
 // resolved before comparing them against the plain tokens found in the markup. A
@@ -73,9 +75,10 @@ const cssNamePattern = /(?<![-\w.#@\\])(?:[-_a-zA-Z\x80-\uFFFF]|\\[0-9a-fA-F]{1,
 const escapePattern = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(.))/g;
 // Matches inside comments and scripts only add names
 const startTagPattern = /<([a-z][^\s/>]*)/gi;
+const tagPattern = /<[a-z]/i;
 // Only hyphenated attributes are judged, as browsers set others on their own (`open`),
-// and scripts through properties of other names (`className`)
-const cssAttributePattern = /\[\s*([a-z]\w*-[-\w]*)/gi;
+// and scripts through properties of other names (`className`); `dataset[1]` holds no name to find
+const cssAttributePattern = /\[\s*((?!data-\d)[a-z]\w*-[-\w]*)/gi;
 // Beyond any real style sheet, to bound the pattern built from the names
 const MAX_ATTRIBUTES = 1000;
 
@@ -150,13 +153,24 @@ function addTokens(text, used) {
 }
 
 /**
- * Resolve the escapes in a script that stand for characters of names.
+ * Resolve the escapes in a script that may stand for characters of names, those that end names
+ * to a space.
  * @param {string} text
  * @returns {string}
  */
 function unescapeScriptNames(text) {
-  return text.replace(scriptEscapePattern, (_match, hex, octal, hyphen) =>
-    hex || octal ? String.fromCharCode(parseInt(hex ?? octal, hex ? 16 : 8)) : (hyphen ?? ''));
+  return text.replace(scriptEscapePattern, (match, hex, unicode, codePoint, octal, literal) => {
+    const digits = hex ?? unicode ?? codePoint ?? octal;
+    if (digits === undefined) {
+      return literal === '\\' ? match : (literal ?? '');
+    }
+    const code = parseInt(digits, octal ? 8 : 16);
+    if (code > 0x10FFFF) {
+      return match;
+    }
+    const character = String.fromCodePoint(code);
+    return nameEndPattern.test(character) ? ' ' : character;
+  });
 }
 
 /**
@@ -199,10 +213,8 @@ function addStringTokens(script, used) {
  */
 function addScriptNames(script, used, names, seen) {
   const unescaped = unescapeScriptNames(script);
-  for (const text of unescaped === script ? [script] : [script, unescaped]) {
-    addIdentifiers(text, used, names, seen);
-    addStringTokens(text, used);
-  }
+  addIdentifiers(unescaped, used, names, seen);
+  addStringTokens(unescaped, used);
 }
 
 /**
@@ -293,13 +305,16 @@ function findRawTextElements(html, tagName) {
  * `html`. Only the body is skipped—the start tag carries ordinary attributes,
  * and `<style id="theme">` could be what `#theme` refers to. An unclosed
  * element is not skipped: Reading its contents as markup can only add symbols,
- * whereas ignoring the rest of the document would lose them.
+ * whereas ignoring the rest of the document would lose them. The same goes for
+ * what holds a tag, as it may be markup after something that only looks like a
+ * `style` element (`title="<style>"`, `<!-- <style> -->`, `<svg><style/>`).
+ *
  * @param {string} html - Raw document markup
  * @returns {Array<{start: number, end: number}>} In document order
  */
 function findStyleSheets(html) {
   return findRawTextElements(html, 'style')
-    .filter(element => element.closed)
+    .filter(element => element.closed && !tagPattern.test(html.slice(element.bodyStart, element.bodyEnd)))
     .map(element => ({ start: element.bodyStart, end: element.bodyEnd }));
 }
 
@@ -500,9 +515,13 @@ function findUnusedAttributes(html, sheets, names) {
   const unused = new Set();
   for (const { start, end } of sheets) {
     for (const name of collectAttributesCSS(html.slice(start, end))) {
-      // Scripts may use properties, as with `ariaExpanded` and `dataset.menuOpen`
-      const property = name.replaceAll('-', '');
-      if (!names.has(name) && !names.has(property) && !(name.startsWith('data-') && names.has(property.slice(4)))) {
+      // Scripts may use properties, as with `ariaExpanded`, `ariaLabelledByElements`,
+      // and `dataset.menuOpen`, whose names only drop hyphens before letters
+      const nameJoined = name.replaceAll('-', '');
+      const properties = name.startsWith('data-')
+        ? [name.slice(5).replace(/-(?=[a-z])/g, '')]
+        : [nameJoined, `${nameJoined}element`, `${nameJoined}elements`];
+      if (!names.has(name) && !properties.some(property => names.has(property))) {
         unused.add(name);
       }
     }

@@ -14,7 +14,7 @@ const RE_LINE_BREAK = /\r\n|[\n\r\f]/g;
 // At-rules that hold rules, which can be kept one by one
 const RE_AT_RULE_GROUP = /^@(?:container|layer|media|supports)$/i;
 // Lightning CSS moves layers across other rules, and imports may name layers
-const RE_AT_RULE_ORDERED = /@(?:import|layer)/i;
+const RE_AT_RULE_ORDERED = /^@(?:import|layer)$/i;
 /** @type {Record<string, string>} */
 const closersByOpener = { '(': ')', '[': ']', '{': '}' };
 
@@ -22,7 +22,7 @@ const closersByOpener = { '(': ')', '[': ']', '{': '}' };
  * Find the rules that hold the given positions, the innermost ones within at-rules that group rules
  * @param {string} css
  * @param {number[]} positions - In ascending order
- * @returns {Rule[] | null} Null where a position is in no rule, or in one without an end of its own
+ * @returns {Rule[] | null} Null where a position is in no rule, in one without an end of its own, or in one whose order matters
  */
 function findRules(css, positions) {
   /** @type {Rule[]} */
@@ -33,6 +33,7 @@ function findRules(css, positions) {
   let groups = 0;
   let start = -1;
   let nameAtRule = '';
+  let isOrdered = false;
   let end = 0;
   while (end < css.length && next < positions.length) {
     const index = end;
@@ -52,7 +53,9 @@ function findRules(css, positions) {
       }
       start = index;
       nameAtRule = token.length > 1 && token[0] === '@' ? unescapeIdentifier(token) : '';
+      isOrdered = false;
     }
+    if (token[0] === '@') isOrdered ||= RE_AT_RULE_ORDERED.test(unescapeIdentifier(token));
 
     // Unquoted URLs may hold any character but `)`
     if (css[end] === '(' && unescapeIdentifier(token).toLowerCase() === 'url') {
@@ -79,7 +82,10 @@ function findRules(css, positions) {
     }
 
     if (isEnd) {
-      if (position < end) rules.push({ start, end });
+      if (position < end) {
+        if (isOrdered) return null;
+        rules.push({ start, end });
+      }
       while ((positions[next] ?? Infinity) < end) next++;
       start = -1;
     }
@@ -105,7 +111,6 @@ function setRulesAside(css, locations) {
   const rules = findRules(css, positions.sort((a, b) => a - b));
   if (!rules) return null;
   const texts = rules.map(({ start, end }) => css.slice(start, end));
-  if (texts.some(text => RE_AT_RULE_ORDERED.test(unescapeIdentifier(text)))) return null;
 
   const name = uniqueId(css);
   let rest = '';

@@ -358,6 +358,13 @@ describe('CSS', () => {
     }
   });
 
+  test('Keeps rules alone that only mention at-rules in strings and comments', async () => {
+    assert.strictEqual(
+      await minify('<style>a { top: 0 } a, { content: "@layer" /* @import */ } a { left: 0 }</style>', { minifyCSS: true }),
+      '<style>a{top:0}a, { content: "@layer" /* @import */ }a{left:0}</style>'
+    );
+  });
+
   test('Removes unused CSS around rules kept as written', async () => {
     assert.strictEqual(
       await minify('<style>.a { top: 0 } .b, { top: 0 } .c { top: 0 } .d, .a { left: 0 }</style><p class="a">x</p>', { minifyCSS: true, removeUnusedCSS: true }),
@@ -1082,6 +1089,45 @@ describe('CSS', () => {
         styleOf(await minify(style('.active,.gone{color:red}') + '<script>x.classList.add("\\x61ctive", "\\u{ffffff}")</script>', { minifyCSS: true, removeUnusedCSS: true })),
         '.active{color:red}'
       );
+      // The escaped backslash doesn’t escape the line break, nor what follows it
+      assert.strictEqual(
+        styleOf(await minify(style('.md\\:flex{color:red}') + '<script>x(`a\\\\\n`, "md:flex")</script>', { minifyCSS: true, removeUnusedCSS: true })),
+        '.md\\:flex{color:red}'
+      );
+      // Characters that only class names may hold, and quotes, which end names
+      for (const name of ['md\\x3aflex', 'md\\u003aflex', 'md\\u{3a}flex', 'md\\72flex', '<p class=\\u0022md:flex\\u0022>']) {
+        const input = style('.md\\:flex{color:red}') + `<script>x("${name}")</script>`;
+        assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: true })), '.md\\:flex{color:red}', name);
+      }
+    });
+
+    test('Keeps selectors for attributes that scripts set through properties', async () => {
+      const cases = [
+        ['data-step-one', 'x.dataset.stepOne = 1'],
+        ['data-step-1', 'x.dataset["step-1"] = 1'],
+        ['data-step-1-a', 'x.dataset["step-1A"] = 1'],
+        ['data-1', 'x.dataset[1] = 1'],
+        ['aria-labelledby', 'x.ariaLabelledByElements = [x]'],
+        ['aria-activedescendant', 'x.ariaActiveDescendantElement = x']
+      ];
+      for (const [name, script] of cases) {
+        const css = `[${name}]{color:red}`;
+        assert.strictEqual(styleOf(await minify(style(css) + `<script>${script}</script>`, { minifyCSS: true, removeUnusedCSS: true })), css, script);
+      }
+    });
+
+    test('Keeps selectors for what follows text that only looks like a style sheet', async () => {
+      const sheet = '<style>.active,[data-active]{color:red}</style>';
+      const sources = [
+        '<p title="<style>" class="active" data-active>x</p>',
+        '<!-- <style> --><p class="active" data-active>x</p><!-- </style> -->',
+        '<textarea><style></textarea><p class="active" data-active>x</p>',
+        '<svg><style/></svg><p class="active" data-active>x</p>'
+      ];
+      for (const source of sources) {
+        const output = await minify(source + sheet, { minifyCSS: true, removeUnusedCSS: true });
+        assert.ok(output.endsWith(sheet), output);
+      }
     });
 
     test('Keeps selectors for attributes that can’t be judged', async () => {
