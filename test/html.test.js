@@ -2446,6 +2446,21 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<ul><li><ul><li>a</li></ul></li></ul>'), '<ul><li><ul><li>a</li></ul></li></ul>');
   });
 
+  test('Keeps whitespace that has browsers reopen a formatting element around the next block', async () => {
+    const options = { collapseWhitespace: true };
+
+    // The first `div` closes the `p` and the `a`, which a space reopens around the second `div`
+    assert.strictEqual(await minify('<p><a href="x"> <div>a</div> <div>b</div> </a></p>', options), '<p><a href="x"><div>a</div> <div>b</div></a></p>');
+    assert.strictEqual(await minify('<p><a href="x"><div>a</div>\n  <div>b</div></a></p>', options), '<p><a href="x"><div>a</div> <div>b</div></a></p>');
+    assert.strictEqual(await minify('<p><a href="x"><div>a</div>\n  <div>b</div></a></p>', { ...options, preserveLineBreaks: true }), '<p><a href="x"><div>a</div>\n<div>b</div></a></p>');
+    assert.strictEqual(await minify('<div><b>a</div> <div>b</div>', options), '<div><b>a</div> <div>b</div>');
+
+    // Not with nothing to reopen: never closed by a block, ended since, or in a cell that ended
+    assert.strictEqual(await minify('<a href="x"><div>a</div> <div>b</div></a>', options), '<a href="x"><div>a</div><div>b</div></a>');
+    assert.strictEqual(await minify('<p><a href="x"><div>a</div></a> <div>b</div>', options), '<p><a href="x"><div>a</div></a><div>b</div>');
+    assert.strictEqual(await minify('<table><tr><td><b>a</td></tr></table> <div>b</div> <div>c</div>', options), '<table><tr><td><b>a</td></tr></table><div>b</div><div>c</div>');
+  });
+
   test('Reads quotes running into a name as the start of that name', async () => {
     const options = { continueOnParseError: true, log() {} };
 

@@ -104,6 +104,8 @@ const inlineElementsToKeepWhitespace = new Set(['comment', 'embed', 'img', 'inpu
 // Formatting elements, which browsers reopen after a block that closed them, so their end tags
 // count even when stray, https://html.spec.whatwg.org/multipage/parsing.html#formatting
 const formattingElements = new Set(['a', 'b', 'big', 'code', 'em', 'font', 'i', 'nobr', 's', 'small', 'strike', 'strong', 'tt', 'u']);
+// Elements past whose end browsers don’t reopen formatting elements from inside
+const formattingScopeElements = new Set(['applet', 'caption', 'marquee', 'object', 'td', 'template', 'th']);
 
 // Form control elements (for conditional whitespace collapsing)
 const formControlElements = new Set(['input', 'button', 'select', 'textarea', 'output', 'meter', 'progress']);
@@ -501,6 +503,7 @@ export {
 
   // Inline element sets
   formattingElements,
+  formattingScopeElements,
   inlineElementsToKeepWhitespaceAround,
   inlineElementsToKeepWhitespaceWithin,
   inlineElementsToKeepWhitespaceBetween,
