@@ -499,6 +499,8 @@ import { guardPlaceholders, replaceCustomFragments, toFragment } from './lib/fra
  * @prop {boolean} [removeEmptyElements]
  *  Remove elements that are empty and safe to remove (for example
  *  `<script />` without `src`), including elements left empty that way.
+ *  Keeps elements that others need or that show something (for example
+ *  `dd`, `option`, and `td`).
  *  See also: https://perfectionkills.com/experimenting-with-html-minifier/#remove_empty_elements
  *
  *  Default: `false`
@@ -509,7 +511,7 @@ import { guardPlaceholders, replaceCustomFragments, toFragment } from './lib/fra
  *
  *  Accepts tag names or HTML-like element specifications:
  *
- *  * Tag name only: `["td", "span"]`—preserves all empty elements of these types
+ *  * Tag name only: `["li", "span"]`—preserves all empty elements of these types
  *  * With valued attributes: `["<i class='test'>"]`—preserves only when attribute values match
  *  * With boolean attributes: `["<input disabled>"]`—preserves only when the
  *    boolean attribute is present
@@ -2207,11 +2209,10 @@ async function minifyHTML(value, options, partialMarkup) {
         text = '/*!' + uidSVGRawText + (svgRawTexts.length - 1) + '*/';
       }
     } else if (text && !textKeepsDelimiters && (textForeign ? textForeignDecoded : options.decodeEntities && !rawText)) {
-      // Escape every `&` that starts a character reference, legacy-named (without `;`) or not;
-      // `&amp` needs no semicolon either
+      // Escape every `&` that starts a character reference, legacy-named (without `;`) or not
       // https://mathiasbynens.be/notes/ambiguous-ampersands
       if (text.indexOf('&') !== -1) {
-        text = text.replace(RE_LEGACY_ENTITIES, '&amp$1');
+        text = text.replace(RE_LEGACY_ENTITIES, '&amp;$1');
       }
       if (text.indexOf('<') !== -1) {
         // Escapable raw text ends at its own end tag alone, so only that one needs escaping;
@@ -3149,7 +3150,7 @@ async function minifyHTML(value, options, partialMarkup) {
           }
         }
         if (textKeepsDelimiters && needsCode) {
-          const written = text.replace(RE_LEGACY_ENTITIES, '&amp$1').replace(RE_ESCAPE_LT, '&lt;').replace(RE_CR, '&#13;');
+          const written = text.replace(RE_LEGACY_ENTITIES, '&amp;$1').replace(RE_ESCAPE_LT, '&lt;').replace(RE_CR, '&#13;');
           const escaped = escapeDelimiters(textWritten, written, options.delimiters, /** @type {(text: string) => string} */ (await getDecodeHTML()));
           textKeepsDelimiters = escaped !== written;
           if (textKeepsDelimiters) text = escaped ?? textWritten;
