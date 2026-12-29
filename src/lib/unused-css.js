@@ -76,8 +76,9 @@ const escapePattern = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(.))/g;
 // Matches inside comments and scripts only add names
 const startTagPattern = /<([a-z][^\s/>]*)/gi;
 const tagPattern = /<[a-z]/i;
-// An attribute after the quote that ends the value of the one before
-const attributeNextPattern = /^(?:[^"]*"|[^']*')[-\s\w/:.@]*=/;
+// A quoted attribute after the quote that ends the value of the one before;
+// `*` ends CSS comments, where a quote may be an apostrophe
+const attributeNextPattern = /^(?:[^"]*"|[^']*')[^"'*]*=\s*["']/;
 // Only hyphenated attributes are judged, as browsers set others on their own (`open`),
 // and scripts through properties of other names (`className`); `dataset[1]` holds no name to find
 const cssAttributePattern = /\[\s*((?!data--?\d)[a-z]\w*-[-\w]*)/gi;

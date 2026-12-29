@@ -1128,6 +1128,7 @@ describe('CSS', () => {
         '<p title="<style>" class="active" data-active>x</p>',
         '<p title="<style>" data-active class="active" data-z="</style>">x</p>',
         "<p title='<style>' data-active class='active' data-z='</style>'>x</p>",
+        '<p title="<style>" lang=en class=active data-active data-z="</style>">x</p>',
         '<!-- <style> --><p class="active" data-active>x</p><!-- </style> -->',
         '<textarea><style></textarea><p class="active" data-active>x</p>',
         '<svg><style/></svg><p class="active" data-active>x</p>'
@@ -1135,6 +1136,12 @@ describe('CSS', () => {
       for (const source of sources) {
         const output = await minify(source + sheet, { minifyCSS: true, removeUnusedCSS: true });
         assert.ok(output.endsWith(sheet), output);
+      }
+    });
+
+    test('Removes unused rules from style sheets with strings that look like attributes', async () => {
+      for (const css of ['[data-absent="x=y"]{color:red}', '/* Don’t, don\'t */[data-absent="x"]{color:red}']) {
+        assert.strictEqual(styleOf(await minify(style(css), { minifyCSS: true, removeUnusedCSS: true })), '', css);
       }
     });
 
