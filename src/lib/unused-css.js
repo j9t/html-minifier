@@ -55,13 +55,13 @@ const stringLiteralPattern = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[
 // resolved before comparing them against the plain tokens found in the markup. A
 // symbol may follow another name (`p.note`, `.a.b`); matches outside selectors
 // (`#fff`, `a.png`) are harmless, as only selectors are checked against the list.
-const cssIdentifierPattern = /(?<!\\)[.#]((?:[-_a-zA-Z]|\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n0-9a-fA-F])(?:[-\w]|\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n0-9a-fA-F])*)/g;
+const cssIdentifierPattern = /(?<!\\)[.#]((?:[-_a-zA-Z]|\\[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|\\[^\n0-9a-fA-F])(?:[-\w]|\\[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|\\[^\n0-9a-fA-F])*)/g;
 // `unusedSymbols` also drops `@keyframes` and `@counter-style` rules by name, so any
 // name used there is off limits even when no element carries it as a class or ID
 const reservedAtRulePattern = /@(?:-\w+-)?(?:keyframes|counter-style)\s+(-?[_a-zA-Z][\w-]*)/gi;
 // As a type selector may read, and much else, which only adds names
-const cssNamePattern = /(?<![-\w.#@\\])(?:[-_a-zA-Z\x80-\uFFFF]|\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n0-9a-fA-F])(?:[-\w\x80-\uFFFF]|\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n0-9a-fA-F])*/g;
-const escapePattern = /\\(?:([0-9a-fA-F]{1,6})[ \t\n]?|(.))/g;
+const cssNamePattern = /(?<![-\w.#@\\])(?:[-_a-zA-Z\x80-\uFFFF]|\\[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|\\[^\n0-9a-fA-F])(?:[-\w\x80-\uFFFF]|\\[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|\\[^\n0-9a-fA-F])*/g;
+const escapePattern = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(.))/g;
 // Matches inside comments and scripts only add names
 const startTagPattern = /<([a-z][^\s/>]*)/gi;
 
@@ -336,7 +336,8 @@ function collectNamesCSS(css) {
     symbols.add(unescapeIdentifier(match[1] ?? ''));
   }
   const elements = new Set();
-  for (const name of new Set(css.match(cssNamePattern))) {
+  // `<!--` is a token of its own, not the start of a name
+  for (const name of new Set(css.replaceAll('<!--', ' ').match(cssNamePattern))) {
     elements.add(unescapeIdentifier(name).toLowerCase());
   }
   return { symbols: [...symbols].filter(symbol => !reserved.has(symbol)), elements: [...elements] };

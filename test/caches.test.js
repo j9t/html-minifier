@@ -179,13 +179,33 @@ describe('Caches', () => {
     assert.match(await minify(page('<em>a</em>'), options), /em\{/);
   });
 
+  test('Tells documents apart by elements a style sheet names after `<!--` or with an escape', async () => {
+    const options = { minifyCSS: true, removeUnusedCSS: true };
+    for (const css of ['<!--div{color:red}-->', '\\64\fiv{color:red}']) {
+      const page = (/** @type {string} */ name) => `<style>${css}</style><${name}></${name}>`;
+      assert.strictEqual(await minify(page('span'), options), '<style></style><span></span>');
+      assert.strictEqual(await minify(page('div'), options), '<style>div{color:red}</style><div></div>');
+    }
+  });
+
   test('Checks cached scripts against the custom fragments of each call', async () => {
-    const input = '<script>f("\\x5b\\x5bcached\\x5d\\x5d")</script>';
-    const kept = [];
-    const guarded = { minifyJS: true, ignoreCustomFragments: [/\[\[[\s\S]*?\]\]/], log: message => kept.push(message) };
-    assert.strictEqual(await minify(input, guarded), input);
-    assert.strictEqual(await minify(input, guarded), input);
-    assert.strictEqual(kept.filter(message => /as written/.test(String(message))).length, 2);
+    /** @type {unknown[]} */
+    const messages = [];
+    const plain = { minifyJS: true };
+    const guarded = { minifyJS: true, ignoreCustomFragments: [/ABC/], log: (/** @type {unknown} */ message) => messages.push(message) };
+    const page = (/** @type {string} */ name) => `<script>${name}("\\x41\\x42\\x43")</script>`;
+    const minified = (/** @type {string} */ name) => `<script>${name}("ABC")</script>`;
+
+    assert.strictEqual(await minify(page('plainFirst'), plain), minified('plainFirst'));
+    assert.strictEqual(await minify(page('plainFirst'), guarded), page('plainFirst'));
+
+    assert.strictEqual(await minify(page('guardedFirst'), guarded), page('guardedFirst'));
+    assert.strictEqual(await minify(page('guardedFirst'), plain), minified('guardedFirst'));
+
+    // Reports it for a cached script, too
+    messages.length = 0;
+    assert.strictEqual(await minify(page('guardedFirst'), guarded), page('guardedFirst'));
+    assert.strictEqual(messages.filter(message => /as written/.test(String(message))).length, 1);
   });
 
   test('Reflects hits and misses in `getCacheStats()`', async () => {
