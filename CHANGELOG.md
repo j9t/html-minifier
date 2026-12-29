@@ -4,7 +4,7 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [5.7.0] - 2026-12-29
 
 ### Fixed
 
@@ -12,10 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed `minifyJS` writing line breaks between `return` and a custom fragment, which made functions return nothing
 * Fixed `decodeEntities` writing `&amp` without a semicolon in text (e.g., `&amp;copy;` → `&ampcopy;`), which is a parse error
 * Fixed `minifyCSS`, `minifyJS`, and `minifyJSON` writing characters that HTML doesn’t allow in place of their escapes (e.g., `"\u0004"`), which are parse errors
-* Fixed `removeEmptyElements` removing empty elements that others need (`dd`, `dt`, `rp`, `rt`, `summary`, `td`, `th`) or that show something even when empty (`meter`, `optgroup`, `option`, `progress`, `selectedcontent`, `slot`), which could make markup invalid, shift table cells, or remove the placeholder of a `select`
 
 ### Changed
 
+* Changed `removeEmptyElements` to keep empty elements that others need (`dd`, `dt`, `rp`, `rt`, `summary`, `td`, `th`) or that show something even when empty (`meter`, `optgroup`, `option`, `progress`, `selectedcontent`, `slot`), as removing them could make markup invalid, shift table cells, or drop the placeholder of a `select`
 * Improved performance of `sortAttributes` and `sortClassNames`, which now take the frequency of attributes and class names from the source instead of minifying documents twice; this can change the order of attributes and class names
 * Improved performance of `minifyJS` where scripts repeat, and of `removeUnusedCSS` where pages share style sheets
 * Moved the output buffer and what goes by position in it into a module of its own
