@@ -179,12 +179,16 @@ describe('Caches', () => {
     assert.match(await minify(page('<em>a</em>'), options), /em\{/);
   });
 
-  test('Tells documents apart by elements a style sheet names after `<!--` or with an escape', async () => {
+  test('Tells documents apart by elements a style sheet names after `<!--`, with an escape, or with a lone surrogate', async () => {
     const options = { minifyCSS: true, removeUnusedCSS: true };
-    for (const css of ['<!--div{color:red}-->', '\\64\fiv{color:red}']) {
-      const page = (/** @type {string} */ name) => `<style>${css}</style><${name}></${name}>`;
+    for (const [css, name] of [
+      ['<!--div{color:red}-->', 'div'],
+      ['\\64\fiv{color:red}', 'div'],
+      ['x\uD800y{color:red}', 'x\uFFFDy']
+    ]) {
+      const page = (/** @type {string | undefined} */ element) => `<style>${css}</style><${element}></${element}>`;
       assert.strictEqual(await minify(page('span'), options), '<style></style><span></span>');
-      assert.strictEqual(await minify(page('div'), options), '<style>div{color:red}</style><div></div>');
+      assert.strictEqual(await minify(page(name), options), `<style>${name}{color:red}</style><${name}></${name}>`);
     }
   });
 

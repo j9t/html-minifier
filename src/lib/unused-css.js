@@ -336,8 +336,8 @@ function collectNamesCSS(css) {
     symbols.add(unescapeIdentifier(match[1] ?? ''));
   }
   const elements = new Set();
-  // `<!--` is a token of its own, not the start of a name
-  for (const name of new Set(css.replaceAll('<!--', ' ').match(cssNamePattern))) {
+  // Read as Lightning CSS does: Lone surrogates become `U+FFFD`, and `<!--` is a token of its own
+  for (const name of new Set(css.toWellFormed().replaceAll('<!--', ' ').match(cssNamePattern))) {
     elements.add(unescapeIdentifier(name).toLowerCase());
   }
   return { symbols: [...symbols].filter(symbol => !reserved.has(symbol)), elements: [...elements] };
