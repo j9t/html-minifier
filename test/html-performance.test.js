@@ -159,6 +159,12 @@ describe('HTML performance', () => {
     }
   });
 
+  test('Tracks formatting elements that blocks closed in linear time', async () => {
+    for (const markup of ['<div><b>x</div>', '<div><b>x</div></i>']) {
+      await assertLinearGrowth(count => minify(markup.repeat(count)), 10000, `Tracking \`${markup}\``);
+    }
+  });
+
   test('Collapses whitespace between elements that don’t render in linear time', async () => {
     for (const element of ['<script>x</script>', '<link rel="x">']) {
       await assertLinearGrowth(count => minify('<p>' + `${element} `.repeat(count) + 'x', { collapseWhitespace: true }), 4000, `Processing \`${element}\``);
