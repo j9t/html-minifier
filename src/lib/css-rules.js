@@ -105,7 +105,7 @@ function setRulesAside(css, locations) {
   const rules = findRules(css, positions.sort((a, b) => a - b));
   if (!rules) return null;
   const texts = rules.map(({ start, end }) => css.slice(start, end));
-  if (texts.some(text => RE_AT_RULE_ORDERED.test(text))) return null;
+  if (texts.some(text => RE_AT_RULE_ORDERED.test(unescapeIdentifier(text)))) return null;
 
   const name = uniqueId(css);
   let rest = '';

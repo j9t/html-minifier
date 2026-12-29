@@ -9,11 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Fixed
 
 * Fixed `collapseWhitespace` removing whitespace that has browsers reopen a formatting element around the next block, where another block closed it (e.g., the `a` in `<p><a href="…"><div>a</div> <div>b</div></a></p>`), which left that block outside of the element
+* Fixed `removeUnusedCSS` removing rules for elements, classes, and IDs that only event handler attributes name (e.g., `onclick="this.classList.toggle('active')"`), or that scripts write with escapes (e.g., `'\x61ctive'`)
 
 ### Changed
 
 * Changed `removeUnusedCSS` to also remove selectors for hyphenated attributes the document doesn’t name (e.g., `[data-theme="dark"]`, `[aria-expanded]`); if only external scripts set such attributes, add them to `safelist`
-* Changed `minifyCSS` and `removeUnusedCSS` to keep only the affected rules as written where Lightning CSS reports invalid CSS (e.g., `a, {}` or `@media screen and(…)`), instead of the whole style sheet
+* Changed `minifyCSS` and `removeUnusedCSS` to keep only the affected rules as written where Lightning CSS reports invalid CSS (e.g., `a, {}` or `@media screen and(…)`), instead of the whole style sheet; where a rule can’t be told apart (as when it’s never closed), the whole style sheet still stays as written
 
 ## [5.7.0] - 2026-12-29
 

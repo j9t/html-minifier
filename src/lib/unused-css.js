@@ -50,6 +50,9 @@ const fragmentURLPattern = /url\(\s*['"]?#([^)'"\s]+)/gi;
 // `w-1/2`, `p-[3px]`), so scripts and `data-*` values contribute whole tokens
 // besides identifiers; quoted strings are where scripts keep such names
 const stringLiteralPattern = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
+// Escapes for name characters in JavaScript strings (`'data\x2dactive'`), including octal ones,
+// and line continuations; matches after an escaped backslash only add names
+const scriptEscapePattern = /\\(?:(?:x|u00|u\{0*)(2[dD]|3\d|[46][1-9a-fA-F]|5[\daAfF]|7[\daA])\}?|(55|[67][0-7]|1[0-7]{2})|(-)|\r?\n|\r)/g;
 
 // CSS identifiers may contain escapes (`.md\:flex`, `.w-1\/2`), which have to be
 // resolved before comparing them against the plain tokens found in the markup. A
@@ -136,6 +139,35 @@ function addTokens(text, used) {
   for (const token of text.split(whitespaceRunPattern)) {
     if (token) {
       used.add(token);
+    }
+  }
+}
+
+/**
+ * Resolve the escapes in a script that stand for characters of names.
+ * @param {string} text
+ * @returns {string}
+ */
+function unescapeScriptNames(text) {
+  return text.replace(scriptEscapePattern, (_match, hex, octal, hyphen) =>
+    hex || octal ? String.fromCharCode(parseInt(hex ?? octal, hex ? 16 : 8)) : (hyphen ?? ''));
+}
+
+/**
+ * Add the identifiers and the tokens in strings of a script
+ * @param {string} script
+ * @param {Set<string>} used
+ * @param {Set<string>} [names] - Also receives each identifier lowercased
+ * @param {Set<string>} [seen] - Identifiers added before, which are skipped
+ */
+function addScriptNames(script, used, names, seen) {
+  const unescaped = unescapeScriptNames(script);
+  for (const text of unescaped === script ? [script] : [script, unescaped]) {
+    addIdentifiers(text, used, names, seen);
+    stringLiteralPattern.lastIndex = 0;
+    let literal;
+    while ((literal = stringLiteralPattern.exec(text))) {
+      addTokens(literal[1] ?? literal[2] ?? literal[3] ?? '', used);
     }
   }
 }
@@ -248,7 +280,7 @@ function findStyleSheets(html) {
  * kept), under-collecting is not.
  *
  * @param {string} html - Raw document markup
- * @param {boolean} includeScripts - Also treat identifiers inside inline `script` elements as used
+ * @param {boolean} includeScripts - Also treat identifiers inside inline `script` elements and event handler attributes as used
  * @param {((text: string) => string)} [decode] - Resolves character references in attribute values and foreign script contents
  * @param {Set<string>} [elements] - Receives the element names the markup uses, lowercased, and the identifiers found in scripts, as possible element names
  * @param {Array<{start: number, end: number}>} [skipped] - Style sheet bodies, from `findStyleSheets`
@@ -271,6 +303,10 @@ function collectUsedSymbols(html, includeScripts, decode, elements, skipped = fi
     return element !== undefined && index >= element.start;
   };
 
+  // Scripts repeat their identifiers, which need adding only once
+  /** @type {Set<string>} */
+  const identifiersScript = new Set();
+
   attributePattern.lastIndex = 0;
   let match;
   while ((match = attributePattern.exec(html))) {
@@ -290,6 +326,8 @@ function collectUsedSymbols(html, includeScripts, decode, elements, skipped = fi
     } else if (fragmentReferenceAttributes.has(name) && value.charAt(0) === '#') {
       // Only a leading `#`: `href="/page#sec"` names a section of another document
       addTokens(value.slice(1), used);
+    } else if (includeScripts && name.startsWith('on')) {
+      addScriptNames(value, used, elements, identifiersScript);
     }
     if (value.indexOf('(') !== -1) {
       fragmentURLPattern.lastIndex = 0;
@@ -306,9 +344,6 @@ function collectUsedSymbols(html, includeScripts, decode, elements, skipped = fi
     // isn’t tracked here, both readings count where they differ. An unclosed
     // `script` runs to the end of the document, as it does in a browser.
     skipCursor = 0;
-    // Scripts repeat their identifiers, which need adding only once
-    /** @type {Set<string>} */
-    const identifiersScript = new Set();
     for (const element of findRawTextElements(html, 'script')) {
       if (isSkipped(element.start)) {
         continue;
@@ -316,12 +351,7 @@ function collectUsedSymbols(html, includeScripts, decode, elements, skipped = fi
       const body = html.slice(element.bodyStart, element.bodyEnd);
       const decoded = (decode && body.indexOf('&') !== -1) ? decode(body) : body;
       for (const text of decoded === body ? [body] : [body, decoded]) {
-        addIdentifiers(text, used, elements, identifiersScript);
-        stringLiteralPattern.lastIndex = 0;
-        let literal;
-        while ((literal = stringLiteralPattern.exec(text))) {
-          addTokens(literal[1] ?? literal[2] ?? literal[3] ?? '', used);
-        }
+        addScriptNames(text, used, elements, identifiersScript);
       }
     }
   }

@@ -348,6 +348,7 @@ describe('CSS', () => {
     const inputs = [
       // Lightning CSS moves layers across other rules, which may change their order
       '<style>@layer a; @supports foo { @layer b { a { top: 0 } } } @layer c;</style>',
+      '<style>@layer a; @l\\61yer b ] ; @layer c; a { top: 0 }</style>',
       // A rule the end of the style sheet or the group ends could take in what follows
       '<style>b { top: 0 } a { color: red; *zoom: 1; top: 0</style>',
       '<style>@media print { b { top: 0 } foo } @media print { a { top: 0 } }</style>'
@@ -1038,6 +1039,35 @@ describe('CSS', () => {
       assert.strictEqual(
         styleOf(await minify(sheet + '<script>x.dataset.menuOpen = ""</script>', { minifyCSS: true, removeUnusedCSS: { scripts: false } })),
         ''
+      );
+    });
+
+    test('Keeps selectors for what event handler attributes name, unless `scripts` is disabled', async () => {
+      const cases = [
+        ['[data-active]{color:red}', 'this.dataset.active = 1'],
+        ['[data-active]{color:red}', 'this.data&#115;et.active = 1'],
+        ['.active{color:red}', 'this.classList.add(&quot;active&quot;)'],
+        ['.md\\:flex{color:red}', 'this.classList.add(\'md:flex\')'],
+        ['dialog{color:red}', 'document.createElement(\'dialog\')']
+      ];
+      for (const [css = '', handler] of cases) {
+        const input = style(css) + `<button onclick="${handler}">x</button>`;
+        assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: true })), css, handler);
+        assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: { scripts: false } })), '', handler);
+      }
+    });
+
+    test('Keeps selectors for names that scripts write with escapes', async () => {
+      const css = '[data-active]{color:red}';
+      const names = ['data\\x2dactive', 'data\\u002Dactive', 'data\\u{2d}active', 'data\\55active', 'data\\-active', 'data-\\x61ctive', 'data-\\\nactive'];
+      for (const name of names) {
+        for (const markup of [`<script>x.setAttribute('${name}', '')</script>`, `<p onclick="x.setAttribute('${name}', '')"></p>`]) {
+          assert.strictEqual(styleOf(await minify(style(css) + markup, { minifyCSS: true, removeUnusedCSS: true })), css, markup);
+        }
+      }
+      assert.strictEqual(
+        styleOf(await minify(style('.active,.gone{color:red}') + '<script>x.classList.add("\\x61ctive", "\\u{ffffff}")</script>', { minifyCSS: true, removeUnusedCSS: true })),
+        '.active{color:red}'
       );
     });
 

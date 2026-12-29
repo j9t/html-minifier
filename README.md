@@ -387,7 +387,7 @@ const result = await minify(html, {
 });
 ```
 
-Elements are considered used when the markup contains them (`html`, `head`, and `body` always count, as do `tbody` and `tr` in tables, and `colgroup` with `col`) or when their name appears inside an inline `script` element, unless `scripts` is set to `false`. An element doesn’t count as a reference to a class of the same name, nor the other way around.
+Elements are considered used when the markup contains them (`html`, `head`, and `body` always count, as do `tbody` and `tr` in tables, and `colgroup` with `col`) or when their name appears inside an inline `script` element or event handler attribute, unless `scripts` is set to `false`. An element doesn’t count as a reference to a class of the same name, nor the other way around.
 
 Classes and IDs are considered used when they appear
 
@@ -395,7 +395,7 @@ Classes and IDs are considered used when they appear
 * in an attribute that references an ID (`for`, `headers`, `list`, `popovertarget`, `aria-controls`, and similar),
 * in a same-document fragment URL, as `href="#main"`, `<use href="#icon">`, or `usemap="#map"`, and in a `url(#gradient)` reference from any attribute,
 * anywhere in a `data-*` attribute value, or
-* anywhere inside an inline `script` element, unless `scripts` is set to `false`.
+* anywhere inside an inline `script` element or event handler attribute (like `onclick`), unless `scripts` is set to `false`.
 
 Classes and IDs are compared the way browsers match them, regardless of ASCII case in quirks mode, and exactly otherwise. Without a doctype, [the mode is unknown](#doctypes-and-quirks-mode), so case is ignored, too (except in `srcdoc`, which is never in quirks mode). `safelist` entries follow the same rule, while those for elements always apply regardless of case.
 
@@ -405,7 +405,7 @@ Only a selector’s own compounds are judged: Names inside pseudo-classes and ps
 
 Names carrying characters that end a CSS identifier—`md:flex`, `w-1/2`, `p-[3px]`—are matched as whole tokens, so utility-CSS class names survive whether they come from markup, a `data-*` value, or a string in an inline script.
 
-**Elements, classes, IDs, and attributes that only appear in external scripts cannot be detected.** A minifier sees one document, not the DOM that scripts later build from it, so a `dialog` that, say, a bundle.js creates, or a class or `data-theme` attribute it adds, looks exactly like one nobody uses. List those under `safelist`, as strings or regular expressions:
+**Elements, classes, and IDs that only appear in external scripts or framework attributes cannot be detected**, and neither can attributes that only external scripts set. A minifier sees one document, not the DOM that scripts later build from it, so a `dialog` that, say, a bundle.js creates, or a class or `data-theme` attribute it adds, looks exactly like one nobody uses. Framework attributes are those HTML doesn’t define, like `:class="{ 'is-open': open }"`, `x-on:click`, or `ng-class`—their values aren’t read. List such names under `safelist`, as strings or regular expressions:
 
 ```js
 const result = await minify(html, {
