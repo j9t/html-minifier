@@ -3,6 +3,7 @@
  */
 
 import {
+  RE_CHARACTER_INVALID,
   RE_ESCAPE_LT,
   RE_FALLBACK_END,
   RE_STYLE_END,
@@ -15,6 +16,28 @@ import { findAttr, findTagEnd } from './utils.js';
 import { trimWhitespace } from './whitespace.js';
 
 /** @import { ProcessedOptions } from './options.js' */
+
+/**
+ * Escape characters HTML doesn’t allow, which minifiers write in place of their escapes. Where the
+ * source has any as such, they stay, as they may be where an escape means something else.
+ * @param {string} output
+ * @param {string} source
+ * @param {'css' | 'js' | 'json'} language
+ * @returns {string}
+ */
+function escapeInvalidCharacters(output, source, language) {
+  if (output.search(RE_CHARACTER_INVALID) === -1 || source.search(RE_CHARACTER_INVALID) !== -1) {
+    return output;
+  }
+  return output.replace(RE_CHARACTER_INVALID, character => {
+    if (language === 'css') return `\\${character.codePointAt(0)?.toString(16)} `;
+    // By code unit, as not every escape takes a code point
+    return character.split('').map(unit => {
+      const hex = unit.charCodeAt(0).toString(16);
+      return language === 'js' && hex.length < 3 ? '\\x' + hex.padStart(2, '0') : '\\u' + hex.padStart(4, '0');
+    }).join('');
+  });
+}
 
 // CSS processing
 
@@ -90,7 +113,7 @@ function stripJsonWhitespace(text, delimiters) {
       if (hasEscape || hasLt) {
         let string = text.slice(i, end + 1);
         if (hasEscape) {
-          const serialized = JSON.stringify(JSON.parse(string));
+          const serialized = escapeInvalidCharacters(JSON.stringify(JSON.parse(string)), string, 'json');
           if (!formsDelimitersEscaped(string, serialized, delimiters)) string = serialized;
         }
         out += text.slice(start, i) + string.replace(RE_ESCAPE_LT, '\\u003C');
@@ -295,6 +318,8 @@ function extractScriptBodies(html) {
 }
 
 export {
+  escapeInvalidCharacters,
+
   // CSS
   wrapCSS,
   unwrapCSS,

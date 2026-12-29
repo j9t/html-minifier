@@ -6,7 +6,7 @@ import { createUrlMinifier } from './urls.js';
 import { LRU, MAX_CACHE_ENTRY_SIZE, stableStringify, hashContent, identity, isThenable, lowercase, paramCase, replaceAsync, parseRegExp, describeQuantifierRisk, lostFlag, findTagEnd } from './utils.js';
 import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, svgoPluginsInline, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
 import { canCollapseWhitespace, canTrimWhitespace } from './whitespace.js';
-import { wrapCSS, unwrapCSS } from './content.js';
+import { escapeInvalidCharacters, wrapCSS, unwrapCSS } from './content.js';
 import { collectNamesCSS, createSelectorPruner, findUnusedSymbols, normalizeUnusedCSSOptions } from './unused-css.js';
 import { getPreset, getPresetNames } from '../presets.js';
 import { optionDefinitions, optionDefaults } from './option-definitions.js';
@@ -589,7 +589,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
               }
             }
 
-            const outputCSS = unwrapCSS(result.code.toString(), type);
+            const outputCSS = escapeInvalidCharacters(unwrapCSS(result.code.toString(), type), text, 'css');
 
             // Keep the original where Lightning CSS may have dropped valid CSS or template syntax,
             // or emptied a media query (an invalid one matches nothing, an empty one everything)
@@ -660,8 +660,10 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
 
         try {
           // The check takes about as long as minifying, so what it says is cached, too (as `null`)
-          const guard = async (/** @type {string} */ output) =>
-            await formsTemplateCodeJS(code, output, options.delimiters, inline, isModule) ? null : output;
+          const guard = async (/** @type {string} */ output) => {
+            const escaped = escapeInvalidCharacters(output, code, 'js');
+            return await formsTemplateCodeJS(code, escaped, options.delimiters, inline, isModule) ? null : escaped;
+          };
           const minified = await cachedMinify(jsMinifyCache, jsKey, async () => {
             // Engines don’t know what a placeholder stands for, so they may not compute from it
             // (SWC does even with `evaluate: false`), and Terser is to keep the quotes around it
