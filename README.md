@@ -348,7 +348,7 @@ Available Lightning CSS options when passed as an object:
 * `targets`: Oldest browser versions to support; without it, CSS is minified as written. Lightning CSS encodes versions as `major << 16` (e.g., `{ safari: 15 << 16 }`; a plain `15` means version 0.0.15); in a JSON configuration file, use the computed number (`983040` for 15). Projects already using Browserslist can convert their query with Lightning CSS’s `browserslistToTargets()`.
 * `unusedSymbols`: Array of class names, IDs, keyframe names, and CSS variables to remove.
 * `errorRecovery`: Boolean to skip invalid rules instead of throwing errors. This is disabled by default in Lightning CSS, but enabled in HM when the `continueOnMinifyError` option is set to `true` (the default). Explicitly setting `errorRecovery` in `minifyCSS` options will override this automatic behavior.
-  - What Lightning CSS takes issue with is reported through [the `log` hook](#api-only-options)—it passes some of it through (an unknown pseudo-class) and drops the rest, at times along with valid CSS. Where it might drop valid CSS, HM keeps the style sheet or attribute as written. Every document is reported on separately.
+  - What Lightning CSS takes issue with is reported through [the `log` hook](#api-only-options)—it passes some of it through (an unknown pseudo-class) and drops the rest, at times along with valid CSS. Where it might drop valid CSS, HM keeps the affected rule or `style` attribute as written, and minifies the rest of the style sheet. (Where a rule can’t be kept on its own, as with one that contains `@layer`, HM keeps the whole style sheet.) Every document is reported on separately.
 * `sourceMap`: Boolean to generate source maps.
 
 For advanced usage, you can also pass a function:

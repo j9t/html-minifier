@@ -7,6 +7,7 @@ import { LRU, MAX_CACHE_ENTRY_SIZE, stableStringify, hashContent, identity, isTh
 import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, svgoPluginsInline, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
 import { canCollapseWhitespace, canTrimWhitespace } from './whitespace.js';
 import { escapeInvalidCharacters, wrapCSS, unwrapCSS } from './content.js';
+import { setRulesAside } from './css-rules.js';
 import { collectNamesCSS, createSelectorPruner, findUnusedSymbols, normalizeUnusedCSSOptions } from './unused-css.js';
 import { getPreset, getPresetNames } from '../presets.js';
 import { optionDefinitions, optionDefaults } from './option-definitions.js';
@@ -79,6 +80,9 @@ const warningsLossless = new Set([
   'UnsupportedPseudoClass',
   'UnsupportedPseudoElement'
 ]);
+// Selector errors carry their kind in `value`
+const isWarningLossy = (/** @type {any} */ warning) =>
+  !warningsLossless.has(warning.type === 'SelectorError' ? warning.value?.type : warning.type);
 
 // Placeholder for a custom fragment or `htmlmin:ignore` block
 const RE_FRAGMENT_PLACEHOLDER = /(u[\da-f]{32})\d+\1/;
@@ -558,9 +562,9 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
           const resolved = await cachedMinify(cssMinifyCache, cssKey, async () => {
             const transformCSS = await getLightningCSS();
             // `Buffer.from()` is required—the Lightning CSS API expects a `Uint8Array`
-            const result = transformCSS({
+            const transform = (/** @type {string} */ code) => transformCSS({
               filename: 'input.css',
-              code: Buffer.from(inputCSS),
+              code: Buffer.from(code),
               minify: true,
               errorRecovery: !!options.continueOnMinifyError,
               ...lightningCssOptions,
@@ -572,28 +576,33 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
                 ? { visitor: { Selector: createSelectorPruner(unusedSymbols ?? [], context.usedElements, unusedCSSConfig.safelist) } }
                 : {})
             });
+            const readOutput = (/** @type {{code: Uint8Array}} */ { code }) => escapeInvalidCharacters(unwrapCSS(code.toString(), type), text, 'css');
 
             // With `errorRecovery` enabled, Lightning CSS reports what it takes issue
             // with instead of throwing—dropping the rule in some cases (`@property`
             // with a bad `syntax`) and passing it through in others (an unknown
             // at-rule), which is why the wording stops at “reported”
-            /** @type {string[]} */
-            const warnings = [];
-            let isLossy = false;
-            if (result.warnings) {
-              for (const warning of result.warnings) {
-                // Selector errors carry their kind in `value`
-                isLossy ||= !warningsLossless.has(warning.type === 'SelectorError' ? warning.value?.type : warning.type);
-                const at = warning.loc ? ` (line ${warning.loc.line}, column ${warning.loc.column})` : '';
-                warnings.push(`Warning: Lightning CSS reported invalid CSS${at}: ${warning.message}`);
-              }
-            }
-
-            const outputCSS = escapeInvalidCharacters(unwrapCSS(result.code.toString(), type), text, 'css');
+            const result = transform(inputCSS);
+            const warnings = (result.warnings ?? []).map((/** @type {any} */ warning) => {
+              const at = warning.loc ? ` (line ${warning.loc.line}, column ${warning.loc.column})` : '';
+              return `Warning: Lightning CSS reported invalid CSS${at}: ${warning.message}`;
+            });
 
             // Keep the original where Lightning CSS may have dropped valid CSS or template syntax,
             // or emptied a media query (an invalid one matches nothing, an empty one everything)
-            const css = isLossy || (type === 'media' && !outputCSS.trim()) ? text : outputCSS;
+            let css = text;
+            const warningsLossy = (result.warnings ?? []).filter(isWarningLossy);
+            if (!warningsLossy.length) {
+              const outputCSS = readOutput(result);
+              if (type !== 'media' || outputCSS.trim()) css = outputCSS;
+            } else if (type === undefined) {
+              // In style sheets, that’s only the rules affected, if the rest is fine without them
+              const aside = setRulesAside(text, warningsLossy.map((/** @type {any} */ warning) => warning.loc));
+              const resultRest = aside && transform(aside.css);
+              if (aside && !resultRest.warnings?.some((/** @type {any} */ warning) => isWarningLossy(warning) && !String(warning.value).startsWith(aside.name))) {
+                css = aside.restore(readOutput(resultRest)) ?? text;
+              }
+            }
             return /** @type {CSSResult} */ ({ css, warnings });
           });
           report(resolved.warnings);

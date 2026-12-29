@@ -532,5 +532,6 @@ export {
   collectUsedSymbols,
   createSelectorPruner,
   findUnusedSymbols,
-  normalizeUnusedCSSOptions
+  normalizeUnusedCSSOptions,
+  unescapeIdentifier
 };

@@ -1,0 +1,133 @@
+/**
+ * Keeping single CSS rules as written while the style sheet around them is minified
+ */
+
+import { unescapeIdentifier } from './unused-css.js';
+import { uniqueId } from './utils.js';
+
+/** @typedef {{start: number, end: number}} Rule */
+
+// Whitespace, comments, and CDO/CDC; strings; names; and any other character, one by one
+const RE_TOKEN = /(\s+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->)|"(?:[^"\\\n\r\f]|\\(?:\r\n|[\s\S]))*"?|'(?:[^'\\\n\r\f]|\\(?:\r\n|[\s\S]))*'?|[@#]?(?:[-\w\x80-\uFFFF]|\\(?:[\da-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\n\r\f\da-fA-F]))+|[\s\S]/y;
+const RE_URL_UNQUOTED = /\((?!\s*["'])(?:[^)\\]|\\[\s\S])*\)?/y;
+const RE_LINE_BREAK = /\r\n|[\n\r\f]/g;
+// At-rules that hold rules, which can be kept one by one
+const RE_AT_RULE_GROUP = /^@(?:container|layer|media|supports)$/i;
+// Lightning CSS moves layers across other rules, and imports may name layers
+const RE_AT_RULE_ORDERED = /@(?:import|layer)/i;
+/** @type {Record<string, string>} */
+const closersByOpener = { '(': ')', '[': ']', '{': '}' };
+
+/**
+ * Find the rules that hold the given positions, the innermost ones within at-rules that group rules
+ * @param {string} css
+ * @param {number[]} positions - In ascending order
+ * @returns {Rule[] | null} Null where a position is in no rule, or in one without an end of its own
+ */
+function findRules(css, positions) {
+  /** @type {Rule[]} */
+  const rules = [];
+  /** @type {string[]} */
+  const closers = [];
+  let next = 0;
+  let groups = 0;
+  let start = -1;
+  let nameAtRule = '';
+  let end = 0;
+  while (end < css.length && next < positions.length) {
+    const index = end;
+    RE_TOKEN.lastIndex = index;
+    const match = RE_TOKEN.exec(css);
+    if (!match) return null;
+    const token = match[0];
+    end = RE_TOKEN.lastIndex;
+    if (match[1] !== undefined) continue;
+
+    const position = positions[next] ?? Infinity;
+    if (start === -1) {
+      if (position < index) return null;
+      if (token === '}' && groups) {
+        groups--;
+        continue;
+      }
+      start = index;
+      nameAtRule = token.length > 1 && token[0] === '@' ? unescapeIdentifier(token) : '';
+    }
+
+    // Unquoted URLs may hold any character but `)`
+    if (css[end] === '(' && unescapeIdentifier(token).toLowerCase() === 'url') {
+      RE_URL_UNQUOTED.lastIndex = end;
+      if (RE_URL_UNQUOTED.test(css)) end = RE_URL_UNQUOTED.lastIndex;
+      continue;
+    }
+
+    let isEnd = false;
+    if (closers.length && token === closers[closers.length - 1]) {
+      closers.pop();
+      isEnd = !closers.length && token === '}';
+    } else if (token === '{' && !closers.length && position > index && RE_AT_RULE_GROUP.test(nameAtRule)) {
+      groups++;
+      start = -1;
+    } else if (closersByOpener[token]) {
+      closers.push(closersByOpener[token]);
+    } else if (!closers.length && token === ';') {
+      isEnd = nameAtRule !== '';
+    } else if (!closers.length && token === '}' && groups) {
+      if (position <= index) return null;
+      groups--;
+      start = -1;
+    }
+
+    if (isEnd) {
+      if (position < end) rules.push({ start, end });
+      while ((positions[next] ?? Infinity) < end) next++;
+      start = -1;
+    }
+  }
+
+  return next === positions.length ? rules : null;
+}
+
+/**
+ * Replace the rules Lightning CSS reports with unknown at-rules, which it leaves in place
+ * @param {string} css
+ * @param {Array<{line: number, column: number} | undefined>} locations - One-based
+ * @returns {{css: string, name: string, restore: (output: string) => string | null} | null} The
+ *  style sheet to minify, what the names of the at-rules start with, and a function that puts the
+ *  rules back (null where they aren’t all in place); null where the rules can’t be kept alone
+ */
+function setRulesAside(css, locations) {
+  const lines = [0];
+  for (const match of css.matchAll(RE_LINE_BREAK)) lines.push(match.index + match[0].length);
+  const positions = locations.map(location => location ? (lines[location.line - 1] ?? NaN) + location.column - 1 : NaN);
+  if (positions.some(Number.isNaN)) return null;
+
+  const rules = findRules(css, positions.sort((a, b) => a - b));
+  if (!rules) return null;
+  const texts = rules.map(({ start, end }) => css.slice(start, end));
+  if (texts.some(text => RE_AT_RULE_ORDERED.test(text))) return null;
+
+  const name = uniqueId(css);
+  let rest = '';
+  let last = 0;
+  rules.forEach(({ start, end }, i) => {
+    rest += `${css.slice(last, start)}@${name}-${i};`;
+    last = end;
+  });
+
+  return {
+    css: rest + css.slice(last),
+    name,
+    restore: output => {
+      let count = 0;
+      let isOrdered = true;
+      const restored = output.replace(new RegExp(`@${name}-(\\d+);`, 'g'), (_match, i) => {
+        isOrdered &&= Number(i) === count++;
+        return texts[i] ?? '';
+      });
+      return isOrdered && count === texts.length ? restored : null;
+    }
+  };
+}
+
+export { setRulesAside };

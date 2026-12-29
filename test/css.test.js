@@ -294,15 +294,11 @@ describe('CSS', () => {
       '<style>@scope (.poem) { white-space: pre-line; p { color: red } }</style>',
       '<style>@scope (.poem) { color: red }</style>',
       // Valid declarations before an invalid one
-      '<style>a { color: red; *zoom: 1 } b { top: 0 }</style>',
       '<style>a { color: red; *zoom: 1; margin: 0 }</style>',
-      '<style>@media print { a { color: red; *zoom: 1 } }</style>',
       '<style>a { color: red; @keyframes b { from { top: 0 } } margin: 0 }</style>',
       '<style>a { color: red; @property --b { syntax: "invalid"; inherits: false } margin: 0 }</style>',
       // CDATA markers in comments and strings, which browsers don’t read as such
-      '<style>/*<![CDATA[*/ a { color: red; *zoom: 1 } /*]]>*/</style>',
       '<style>a { content: "<![CDATA[ ]]>"; *zoom: 1 }</style>',
-      '<style>.a\\"b { top: 0 } p { color: red; *zoom: 1 } a { content: "<![CDATA[ ]]>" }</style>',
       '<p style="color: red; *zoom: 1">a</p>',
       '<p style="color: red; *zoom: 1; margin: 0">a</p>'
     ];
@@ -312,6 +308,60 @@ describe('CSS', () => {
       assert.strictEqual(output, input);
       assert.ok(logs.some(message => message.startsWith('Warning: Lightning CSS reported invalid CSS')), input);
     }
+  });
+
+  test('Keeps only the rules as written that Lightning CSS can’t read', async () => {
+    const cases = [
+      ['a { color: red; *zoom: 1 } b { top: 0 }', 'a { color: red; *zoom: 1 }b{top:0}'],
+      ['b { top: 0 }\n\na, { color: red }\n\ni { top: 0 }', 'b{top:0}a, { color: red }i{top:0}'],
+      ['b { top: 0 } @media print and(width > 1px) { a { top: 0 } } i { top: 0 }', 'b{top:0}@media print and(width > 1px) { a { top: 0 } }i{top:0}'],
+      // Within rules that group others
+      ['@media print { a { color: red; *zoom: 1 } b { top: 0 } }', '@media print{a { color: red; *zoom: 1 }b{top:0}}'],
+      ['@media print { @supports (top: 0) { a, { top: 0 } b { top: 0 } } } i { top: 0 }', '@media print{@supports (top:0){a, { top: 0 }b{top:0}}}i{top:0}'],
+      // What looks like the end of a rule, but isn’t
+      ['a { content: "}"; background: url(}); /* } */ *zoom: 1; top: 0 } b { top: 0 }', 'a { content: "}"; background: url(}); /* } */ *zoom: 1; top: 0 }b{top:0}'],
+      ['a { background: \\75 rl(}); *zoom: 1; top: 0 } b { top: 0 }', 'a { background: \\75 rl(}); *zoom: 1; top: 0 }b{top:0}'],
+      ['a:not(}, ) { top: 0 } b { top: 0 }', 'a:not(}, ) { top: 0 }b{top:0}'],
+      // Stray characters belong to the next rule
+      ['a { top: 0 } } b { top: 0 } i { top: 0 }', 'a{top:0}} b { top: 0 }i{top:0}'],
+      // Positions count UTF-16 code units, and all line breaks
+      ['/* 😀 */ b { top: 0 }\f/* 😀 */ a, { top: 0 } i { top: 0 }', 'b{top:0}a, { top: 0 }i{top:0}'],
+      // Comments around rules
+      ['/*<![CDATA[*/ a { color: red; *zoom: 1 } /*]]>*/', 'a { color: red; *zoom: 1 }'],
+      ['.a\\"b { top: 0 } p { color: red; *zoom: 1 } a { content: "<![CDATA[ ]]>" }', '.a\\"b{top:0}p { color: red; *zoom: 1 }a{content:"<![CDATA[ ]]>"}']
+    ];
+    for (const [input, output] of cases) {
+      const logs = [];
+      assert.strictEqual(
+        await minify(`<style>${input}</style>`, { minifyCSS: true, log: message => logs.push(String(message)) }),
+        `<style>${output}</style>`
+      );
+      assert.ok(logs.some(message => message.startsWith('Warning: Lightning CSS reported invalid CSS')), input);
+    }
+  });
+
+  test('Keeps the order of rules around those kept as written', async () => {
+    assert.strictEqual(
+      await minify('<style>a { top: 0 } a { color: red; *zoom: 1 } a { margin: 0 }</style>', { minifyCSS: true }),
+      '<style>a{top:0}a { color: red; *zoom: 1 }a{margin:0}</style>'
+    );
+    const inputs = [
+      // Lightning CSS moves layers across other rules, which may change their order
+      '<style>@layer a; @supports foo { @layer b { a { top: 0 } } } @layer c;</style>',
+      // A rule the end of the style sheet or the group ends could take in what follows
+      '<style>b { top: 0 } a { color: red; *zoom: 1; top: 0</style>',
+      '<style>@media print { b { top: 0 } foo } @media print { a { top: 0 } }</style>'
+    ];
+    for (const input of inputs) {
+      assert.strictEqual(await minify(input, { minifyCSS: true }), input);
+    }
+  });
+
+  test('Removes unused CSS around rules kept as written', async () => {
+    assert.strictEqual(
+      await minify('<style>.a { top: 0 } .b, { top: 0 } .c { top: 0 } .d, .a { left: 0 }</style><p class="a">x</p>', { minifyCSS: true, removeUnusedCSS: true }),
+      '<style>.a{top:0}.b, { top: 0 }.a{left:0}</style><p class="a">x</p>'
+    );
   });
 
   test('Minifies CSS whose warnings cost no valid declarations', async () => {
@@ -334,7 +384,7 @@ describe('CSS', () => {
     const logs = [];
     const output = await minify(input, { minifyCSS: true, log: message => logs.push(String(message)) });
 
-    assert.strictEqual(output, input, 'The style sheet should be kept, as warnings don’t tell what else was dropped');
+    assert.strictEqual(output, input, 'The rule should be kept, as warnings don’t tell what else was dropped');
     assert.ok(
       logs.some(message => message.startsWith('Warning: Lightning CSS reported invalid CSS')),
       'The rule should be reported through `log`'
