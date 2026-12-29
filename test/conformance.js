@@ -85,8 +85,9 @@ try {
   const entries = [...outputs.values()];
   [...outputs.keys()].forEach((output, index) => fs.writeFileSync(path.join(dirOutput, `${index}.html`), output));
 
-  // Not `vnu`, which is another, outdated package
-  const { error, status, stdout, stderr } = spawnSync('npx', ['--yes', 'vnu-jar', '--errors-only', '--exit-zero-always', '--format', 'json', '--stdout', dirOutput], { encoding: 'utf8', maxBuffer: Infinity });
+  // Not `vnu`, which is another, outdated package; Windows runs `npx` only through a shell,
+  // which the directory’s path as an argument would need quoting for
+  const { error, status, stdout, stderr } = spawnSync('npx', ['--yes', 'vnu-jar', '--errors-only', '--exit-zero-always', '--format', 'json', '--stdout', '.'], { cwd: dirOutput, encoding: 'utf8', maxBuffer: Infinity, shell: process.platform === 'win32' });
   if (error || status !== 0) throw error ?? new Error(`Validator failed: ${stderr || stdout}`);
 
   /** @type {Map<string, {sets: string[], extract: string}>} */

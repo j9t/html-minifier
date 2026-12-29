@@ -30,6 +30,8 @@ function escapeInvalidCharacters(output, source, language) {
     return output;
   }
   return output.replace(RE_CHARACTER_INVALID, character => {
+    // Minifiers write it as `\v` in literals, so it’s whitespace here
+    if (language === 'js' && character === '\v') return character;
     if (language === 'css') return `\\${character.codePointAt(0)?.toString(16)} `;
     // By code unit, as not every escape takes a code point
     return character.split('').map(unit => {

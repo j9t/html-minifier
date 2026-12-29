@@ -92,10 +92,10 @@ export async function check(html, options) {
   return { differences: [...compareMarkup(html, output, options), ...compareParseErrors(html, output, options)], output };
 }
 
-function parseErrorsOf(/** @type {string} */ html) {
+function parseErrorsOf(/** @type {string} */ html, scriptingEnabled = true) {
   /** @type {Set<string>} */
   const codes = new Set();
-  parse(html, { onParseError: err => codes.add(err.code) });
+  parse(html, { scriptingEnabled, onParseError: err => codes.add(err.code) });
   return codes;
 }
 
@@ -107,11 +107,14 @@ const PARSE_ERRORS_DECODED = new Map([
 
 // Parse errors only the output has, except those `removeTagWhitespace` is known for
 function compareParseErrors(/** @type {string} */ html, /** @type {string} */ output, /** @type {Record<string, unknown>} */ options) {
-  const parseErrors = parseErrorsOf(html);
-  return [...parseErrorsOf(output)]
-    .filter(code => !parseErrors.has(code) && !parseErrors.has(PARSE_ERRORS_DECODED.get(code) ?? '') &&
-      !(options.removeTagWhitespace && code.startsWith('missing-whitespace-')))
-    .map(code => ({ kind: 'parse', input: '', output: code }));
+  // Without scripting, `noscript` content is markup, too
+  const codes = new Set([true, false].flatMap(scripting => {
+    const parseErrors = parseErrorsOf(html, scripting);
+    return [...parseErrorsOf(output, scripting)]
+      .filter(code => !parseErrors.has(code) && !parseErrors.has(PARSE_ERRORS_DECODED.get(code) ?? '') &&
+        !(options.removeTagWhitespace && code.startsWith('missing-whitespace-')));
+  }));
+  return [...codes].map(code => ({ kind: 'parse', input: '', output: code }));
 }
 
 /**
