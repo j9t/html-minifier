@@ -295,6 +295,9 @@ describe('HTML', () => {
     assert.deepStrictEqual(await parseErrors('<a href=?b=c>d</a>'), [
       'Warning: Parse error at line 1, column 11: Kept `=` in unquoted attribute value'
     ]);
+    assert.deepStrictEqual(await parseErrors('<p title=a"b>c</p>'), [
+      'Warning: Parse error at line 1, column 11: Kept `"` in unquoted attribute value'
+    ]);
     assert.deepStrictEqual(await parseErrors('<a href=?b=c>d</a>', { customAttrSurround: [[/\{\{#if\s+\w+\}\}/, /\{\{\/if\}\}/]] }), [
       'Warning: Parse error at line 1, column 11: Kept `=` in unquoted attribute value'
     ]);
@@ -496,8 +499,9 @@ describe('HTML', () => {
     // Case-insensitive deduplication in HTML mode
     assert.strictEqual(await minify('<div Class="a" CLASS="b" class="c"></div>'), '<div class="a"></div>');
 
-    // `İ` lowercases to two characters, so names of different lengths can still match
-    assert.strictEqual(await minify('<p İd="a" i̇d="b"></p>'), '<p i̇d="a"></p>');
+    // Browsers lowercase only ASCII letters, so these are different names
+    assert.strictEqual(await minify('<p İd="a" i̇d="b"></p>'), '<p İd="a" i̇d="b"></p>');
+    assert.strictEqual(await minify('<p \u212A="a" k="b"></p>'), '<p \u212A="a" k="b"></p>');
 
     // Many attributes
     const attrsMany = Array.from({ length: 10 }, (_, i) => `data-a${i}="${i}"`).join(' ');
@@ -9627,6 +9631,81 @@ describe('HTML', () => {
         const output = await minify(input);
         assert.ok(!output.includes(`</${tag}><p`) && output.endsWith(`</${tag}>`), output);
       }
+    }
+  });
+
+  test('Reads attribute names up to where browsers end them', async () => {
+    const attributesOf = (/** @type {string} */ html) => {
+      /** @type {any} */
+      let node = parse(html);
+      while (node && node.nodeName !== 'img') node = node.childNodes.find((/** @type {any} */ child) => /^(?:html|body|img)$/.test(child.nodeName));
+      return node?.attrs;
+    };
+    // What `\s` matches beyond the whitespace of HTML
+    const chars = Array.from({ length: 0x10000 }, (_, code) => String.fromCharCode(code))
+      .filter(char => /[^\S \t\n\f\r]/.test(char));
+    assert.strictEqual(chars.length, 20);
+
+    const long = 'a'.repeat(21000);
+    for (const char of chars) {
+      for (const tag of [
+        `<img data-x${char}onerror="alert(1)">`,
+        `<img ${char}onerror="alert(1)">`,
+        `<img data-x="a"${char}onerror="alert(1)">`,
+        `<img data-x='a''${char}onerror="alert(1)">`,
+        `<img data-x${char}="a">`,
+        `<img data-x${char}>`,
+        `<img data-x="a"${char}>`,
+        // Past the parser’s window
+        `<img data-x${char}onerror="${long}">`,
+        `<img data-x="${long}"${char}onerror="alert(1)">`,
+        `<img data-x="${long}""${char}onerror="alert(1)">`
+      ]) {
+        for (const options of [{ continueOnParseError: true }, { continueOnParseError: true, customAttrSurround: [[/\{\{a\}\}/, /\{\{b\}\}/]] }]) {
+          const output = await minify(tag, /** @type {any} */ (options));
+          assert.deepStrictEqual(attributesOf(output), attributesOf(tag), `U+${char.charCodeAt(0).toString(16)}: ${tag.slice(0, 60)}`);
+        }
+      }
+      const input = `<img data-x${char}onerror="alert(1)">`;
+      assert.strictEqual(await minify(input), input);
+      const surrounded = `<img {{a}}${char}onerror="alert(1)"{{b}}>`;
+      assert.strictEqual(await minify(surrounded, { customAttrSurround: [[/\{\{a\}\}/, /\{\{b\}\}/]] }), surrounded);
+    }
+  });
+
+  test('Lowercases only the letters browsers do in names', async () => {
+    // The Kelvin sign lowercases to an ASCII `k` in Unicode
+    for (const input of [
+      '<p on\u212Aeydown="alert(1)">a</p>',
+      '<lin\u212A rel="stylesheet" href="a">b</lin\u212A>',
+      '<mark>a</mar\u212A>b</mark>',
+      '<p data-\u00C9="a">b</p>'
+    ]) {
+      const output = await minify(input);
+      assert.strictEqual(output, input.replace('</mar\u212A>', ''));
+    }
+    assert.strictEqual(await minify('<P onKEYDOWN="a()">b</P>'), '<p onkeydown="a()">b</p>');
+  });
+
+  test('Reads unquoted values with quotes as browsers do, with `continueOnParseError`', async () => {
+    const attributesOf = (/** @type {string} */ html) =>
+      /** @type {any} */ (parse(html)).childNodes[0].childNodes[1].childNodes[0].attrs;
+    const long = 'a'.repeat(21000);
+    for (const tag of [
+      '<p x=a"="b"onclick=alert(1)>',
+      "<p x=a'='b'onclick=alert(1)>",
+      '<p x=="b"onclick="alert(1)">',
+      '<p x=a"b\'c id=d>',
+      '<p x=a" onclick="alert(1)">',
+      '<p x=a"/>',
+      `<p x=${long}"="b"onclick=alert(1)>`,
+      `<p x=a"${long}"="b"onclick=alert(1) id=d>`
+    ]) {
+      for (const options of [{}, { removeAttributeQuotes: true, removeTagWhitespace: true }, { decodeEntities: true, quoteCharacter: "'" }]) {
+        const output = await minify(tag, /** @type {any} */ ({ continueOnParseError: true, ...options }));
+        assert.deepStrictEqual(attributesOf(output), attributesOf(tag), tag.slice(0, 60));
+      }
+      await assert.rejects(minify(tag), /Parse error/);
     }
   });
 
