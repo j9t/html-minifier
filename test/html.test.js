@@ -9673,6 +9673,17 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps tags as written where a `customAttrSurround` pattern may close past the parser’s window', async () => {
+    const customAttrSurround = [[/\{\{#if a\}\}/, /\{\{\/if\}\}/]];
+    for (const options of [{}, { continueOnParseError: true }]) {
+      for (const length of [19985, 45000]) {
+        const value = 'a'.repeat(length) + (options.continueOnParseError ? '"' : '');
+        const input = `<p {{#if a}}x=${value}{{/if}} id=y>${'b'.repeat(30000)}</p>`;
+        assert.strictEqual(await minify(input, /** @type {any} */ ({ ...options, customAttrSurround, removeTagWhitespace: true })), input, `length ${length}`);
+      }
+    }
+  });
+
   test('Lowercases only the letters browsers do in names', async () => {
     // The Kelvin sign lowercases to an ASCII `k` in Unicode
     for (const input of [

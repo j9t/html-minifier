@@ -1963,4 +1963,17 @@ describe('SVG and MathML', () => {
       }
     });
   });
+
+  test('Lowercases only ASCII letters in names with `minifySVG`', async () => {
+    const path = '<path d="M0 0"/></svg>';
+    for (const minifySVG of [true, (/** @type {string} */ svg) => svg]) {
+      for (const input of [
+        `<svg on\u212Aeydown="alert(1)">${path}`,
+        `<svg data-\u00C9="a" data-\u00E9="b">${path}`
+      ]) {
+        assert.strictEqual(await minify(input, { minifySVG }), input);
+      }
+      assert.strictEqual(await minify(`<svg VIEWBOX="0 0 1 1">${path}`, { minifySVG }), `<svg viewBox="0 0 1 1">${path}`);
+    }
+  });
 });

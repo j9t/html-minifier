@@ -762,7 +762,7 @@ const RE_FOREIGN_ELEMENT_PROBE = /<(?:svg|math)[\s/>]/i;
 // A name in foreign content as the HTML parser reads it
 /** @param {string} name */
 function nameForeign(name) {
-  const nameLower = name.toLowerCase();
+  const nameLower = lowercase(name);
   return namesForeignMixedCase.get(nameLower) ?? nameLower;
 }
 

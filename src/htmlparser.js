@@ -1197,6 +1197,7 @@ export class HTMLParser {
       let consumed = 1 + tagName.length;
       let currentPos = startPos + consumed;
       let close, attr;
+      let keepsAsWritten = false;
 
       // Caps the input the attribute regex sees, against catastrophic backtracking on huge values
       const MAX_ATTR_PARSE_LENGTH = 20000; // 20 KB should be enough for any reasonable tag
@@ -1270,6 +1271,12 @@ export class HTMLParser {
           break;
         }
 
+        // Without a surround matched, a value about as long as the window may have taken in a
+        // closing pattern that was past it when the opening one was read
+        if (isLimited && (attr[baseIndex + 4]?.length ?? 0) > MAX_ATTR_PARSE_LENGTH / 2 && !isEmptyOption(handler.customAttrSurround)) {
+          keepsAsWritten = true;
+        }
+
         const attrLen = /** @type {string} */ (attr[0]).length;
         currentPos += attrLen;
         consumed += attrLen;
@@ -1280,6 +1287,7 @@ export class HTMLParser {
         match.unarySlash = (close & 1) ? '/' : '';
         consumed += close >> 1;
         match.advance = consumed;
+        if (keepsAsWritten) match.written = fullHtml.slice(startPos + 1 + tagName.length, startPos + consumed - 1);
         return match;
       }
       return undefined;
