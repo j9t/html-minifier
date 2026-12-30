@@ -9681,6 +9681,25 @@ describe('HTML', () => {
         const input = `<p {{#if a}}x=${value}{{/if}} id=y>${'b'.repeat(30000)}</p>`;
         assert.strictEqual(await minify(input, /** @type {any} */ ({ ...options, customAttrSurround, removeTagWhitespace: true })), input, `length ${length}`);
       }
+      const input = `<p {{#if a}}${' '.repeat(19985)}x=a{{/if}} id=y>${'b'.repeat(30000)}</p>`;
+      assert.strictEqual(await minify(input, /** @type {any} */ ({ ...options, customAttrSurround, removeTagWhitespace: true })), input);
+    }
+  });
+
+  test('Reads attribute names reaching past the parser’s window whole', async () => {
+    const tail = `<p>${'b'.repeat(25000)}</p>`;
+    for (const options of [{}, { continueOnParseError: true }]) {
+      for (const char of ['', '\u00A0']) {
+        // Names cut anywhere in what would be a name of its own
+        for (let length = 19975; length <= 20005; length++) {
+          const input = `<img data-${'a'.repeat(length - 'data-'.length)}${char}onerror="alert(1)">${tail}`;
+          assert.strictEqual(await minify(input, options), input, `length ${length}`);
+        }
+      }
+      for (const value of ['', `="${'c'.repeat(30000)}"`, `=${'c'.repeat(30000)}`]) {
+        const input = `<img data-${'a'.repeat(45000)}${value} id="d">${tail}`;
+        assert.strictEqual(await minify(input, options), input);
+      }
     }
   });
 

@@ -98,6 +98,8 @@ const RE_TAG_START = /^<\/?[a-z]/i;
 const RE_MARKUP_START = /^<(?:\/?[a-z]|!)/i;
 // Markup past the start of the input
 const RE_MARKUP_WITHIN = /<(?:\/|!|[a-z])/i;
+// The rest of an attribute name the attribute window cut short
+const RE_ATTR_NAME_REST = /[^ \t\n\f\r<>/=]*/y;
 const RE_ASSIGN_IGNORE = /=\s*<!-- htmlmin:ignore -->/;
 const RE_ATTR_NAME_END = /[ \t\n\f\r/>=]/;
 
@@ -451,6 +453,9 @@ export class HTMLParser {
 
     // An attribute window shared by attributes, re-sliced only when parsing leaves it;
     // custom patterns rule it out, as where its edge cuts one off, an alternative can match
+    const surroundOpen = isEmptyOption(handler.customAttrSurround)
+      ? null
+      : new RegExp('^[ \\t\\n\\f\\r]*(?:' + /** @type {RegExp[][]} */ (handler.customAttrSurround).map(pair => '(?:' + embedSource(/** @type {RegExp} */ (pair[0])) + ')').join('|') + ')');
     const sharesAttrWindow = isEmptyOption(handler.customAttrAssign) && isEmptyOption(handler.customAttrSurround);
     let attrWindowStart = -1;
     let attrWindowEnd = -1;
@@ -1197,7 +1202,9 @@ export class HTMLParser {
       let consumed = 1 + tagName.length;
       let currentPos = startPos + consumed;
       let close, attr;
-      let keepsAsWritten = false;
+      // Up to where the window reached that an opening `customAttrSurround` pattern was read in
+      // without its closing one, which may be past it
+      let surroundWindowEnd = Infinity;
 
       // Caps the input the attribute regex sees, against catastrophic backtracking on huge values
       const MAX_ATTR_PARSE_LENGTH = 20000; // 20 KB should be enough for any reasonable tag
@@ -1234,8 +1241,21 @@ export class HTMLParser {
           }
           if (!attr) {
             // Create a temporary substring only for attribute parsing (limited for safety)
-            const searchStr = fullHtml.substring(currentPos, currentPos + MAX_ATTR_PARSE_LENGTH);
+            let searchStr = fullHtml.substring(currentPos, currentPos + MAX_ATTR_PARSE_LENGTH);
             attr = searchStr.match(attribute);
+
+            // A name up to the window’s end is read again whole, and with what follows,
+            // as its rest would otherwise become another attribute
+            if (attr && attr[baseIndex + 1] === undefined && attr[0].length > searchStr.length - 100) {
+              RE_ATTR_NAME_REST.lastIndex = currentPos + attr[0].length;
+              const nameRest = RE_ATTR_NAME_REST.exec(fullHtml)?.[0] ?? '';
+              searchStr = fullHtml.substring(currentPos, currentPos + attr[0].length + nameRest.length + MAX_ATTR_PARSE_LENGTH);
+              attr = searchStr.match(attribute);
+            }
+
+            if (surroundOpen && attr?.[baseIndex] !== undefined && surroundOpen.test(searchStr)) {
+              surroundWindowEnd = Math.min(surroundWindowEnd, currentPos + searchStr.length);
+            }
 
             // If input was limited and there’s a match, check if the value might be truncated
             if (attr) {
@@ -1248,7 +1268,7 @@ export class HTMLParser {
                 const rest = unquotedRest.exec(fullHtml)?.[0] ?? '';
                 attr[0] += rest;
                 attr[baseIndex + 4] = unquotedValue + rest;
-              } else if (attrEnd > MAX_ATTR_PARSE_LENGTH - 100) {
+              } else if (attrEnd > searchStr.length - 100) {
                 // If the match ends near the limit, a quoted value might be truncated,
                 // so extract the attribute manually
                 attr = readLongQuotedAttr(currentPos, searchStr) ?? attr;
@@ -1271,12 +1291,6 @@ export class HTMLParser {
           break;
         }
 
-        // Without a surround matched, a value about as long as the window may have taken in a
-        // closing pattern that was past it when the opening one was read
-        if (isLimited && (attr[baseIndex + 4]?.length ?? 0) > MAX_ATTR_PARSE_LENGTH / 2 && !isEmptyOption(handler.customAttrSurround)) {
-          keepsAsWritten = true;
-        }
-
         const attrLen = /** @type {string} */ (attr[0]).length;
         currentPos += attrLen;
         consumed += attrLen;
@@ -1287,7 +1301,9 @@ export class HTMLParser {
         match.unarySlash = (close & 1) ? '/' : '';
         consumed += close >> 1;
         match.advance = consumed;
-        if (keepsAsWritten) match.written = fullHtml.slice(startPos + 1 + tagName.length, startPos + consumed - 1);
+        if (startPos + consumed > surroundWindowEnd) {
+          match.written = fullHtml.slice(startPos + 1 + tagName.length, startPos + consumed - 1);
+        }
         return match;
       }
       return undefined;
