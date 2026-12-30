@@ -4,10 +4,11 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [5.8.4] - 2026-12-30
+## [5.8.4] - 2026-12-31
 
 ### Fixed
 
+* Fixed cross-site scripting through `minifySVG` writing empty HTML elements within `svg` elements without their end tags (e.g., `<textarea></textarea>` in `foreignObject` became `<textarea/>`), which had browsers read the markup after them as their content ([@@](https://github.com/j9t/html-minifier/security/advisories/@@)
 * Fixed `minifySVG` breaking HTML `style` and `script` elements in `desc`, `title`, `foreignObject`, and MathML text elements within `svg` elements, by writing their content as XML (e.g., `content:"x"` became `content:&quot;x&quot;`, and `b>i{…}` became `<![CDATA[b>i{…}]]>`)
   - `svg` elements that hold them outside of HTML in `foreignObject` now skip SVGO, which could otherwise merge their style sheets with those of the SVG
   - `mergeScripts` now also reads scripts in `foreignObject` that hold `&` or `<`, which it could merge so that code was lost to a comment, or ran in strict mode

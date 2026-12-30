@@ -768,6 +768,30 @@ describe('SVG and MathML', () => {
     }
   });
 
+  test('Keeps end tags of empty HTML elements within SVG', async () => {
+    // HTML ignores the slash in `<textarea/>`, so that the element would hold what follows,
+    // up to an end tag in an attribute value
+    for (const tag of ['div', 'iframe', 'script', 'style', 'textarea', 'title', 'xmp']) {
+      for (const [start, end] of [
+        ['<foreignObject>', '</foreignObject>'],
+        ['<foreignObject><section>', '</section></foreignObject>'],
+        ['<foreignObject><math><mi>', '</mi></math></foreignObject>']
+      ]) {
+        const input = `<svg>${start}<${tag}></${tag}>${end}</svg><p title="</${tag}><img src=x onerror=alert(1)>">a</p>`;
+        assert.strictEqual(await minify(input, { minifySVG: true }), input);
+      }
+    }
+    for (const tag of ['desc', 'title']) {
+      const input = `<svg><${tag}><script src="a.js"></script></${tag}></svg>`;
+      assert.strictEqual(await minify(input, { minifySVG: true }), input);
+    }
+    // Not where the slash counts, or where there is no end tag
+    assert.strictEqual(
+      await minify('<svg><foreignObject><br><svg><rect class="a"></rect></svg></foreignObject><rect class="b"></rect></svg>', { minifySVG: true }),
+      '<svg><foreignObject><br/><svg><rect class="a"/></svg></foreignObject><rect class="b"/></svg>'
+    );
+  });
+
   test('Merges HTML scripts within SVG as it does elsewhere', async () => {
     const options = { mergeScripts: true, minifySVG: true };
     for (const [start, end] of [['<foreignObject>', '</foreignObject>'], ['<desc>', '</desc>']]) {

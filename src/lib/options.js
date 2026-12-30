@@ -4,7 +4,7 @@
 
 import { createUrlMinifier } from './urls.js';
 import { LRU, MAX_CACHE_ENTRY_SIZE, stableStringify, hashContent, identity, isThenable, lowercase, paramCase, replaceAsync, parseRegExp, describeQuantifierRisk, lostFlag, findTagEnd } from './utils.js';
-import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, svgoPluginsInline, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
+import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, integrationPointsForeign, svgoPluginsInline, voidElements, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
 import { canCollapseWhitespace, canTrimWhitespace } from './whitespace.js';
 import { escapeInvalidCharacters, wrapCSS, unwrapCSS } from './content.js';
 import { setRulesAside } from './css-rules.js';
@@ -127,6 +127,31 @@ const pluginCDATAEnd = {
       }
     }
   })
+};
+
+// SVGO writes elements without content with a slash, which HTML ignores, so that HTML elements
+// (as in `foreignObject`) would stay open; empty text has SVGO write their end tags
+const pluginEndTagsHTML = {
+  name: 'keepEndTagsHTML',
+  fn: () => {
+    // Whether each open element holds HTML
+    /** @type {boolean[]} */
+    const holdsHTML = [];
+    return {
+      element: {
+        enter: (/** @type {{name: string, children: Array<{type: string, value: string}>}} */ node) => {
+          const { name, children } = node;
+          const isHTML = Boolean(holdsHTML[holdsHTML.length - 1]) && name !== 'svg' && name !== 'math';
+          if (isHTML && !children.length && !voidElements.has(name)) children.push({ type: 'text', value: '' });
+          holdsHTML.push(isHTML || name === 'foreignObject' || name === 'annotation-xml' ||
+            integrationPointsForeign.svg.has(name) || integrationPointsForeign.math.has(name));
+        },
+        exit: () => {
+          holdsHTML.pop();
+        }
+      }
+    };
+  }
 };
 
 // Remove the `-->` on a last line of its own that hid a script from old browsers
@@ -844,8 +869,8 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
           return await cachedMinify(svgMinifyCache, svgKey, async () => {
             const optimize = await getSvgo();
             const plugins = removeNamespaces
-              ? [...svgoOptions.plugins, pluginNamespacesHTML, pluginCDATAEnd]
-              : [...svgoOptions.plugins, pluginCDATAEnd];
+              ? [...svgoOptions.plugins, pluginNamespacesHTML, pluginCDATAEnd, pluginEndTagsHTML]
+              : [...svgoOptions.plugins, pluginCDATAEnd, pluginEndTagsHTML];
             const result = optimize(svgInput, { ...svgoOptions, plugins });
             let data = result.data;
             // The root’s declaration was added for SVGO, unless all of them go
