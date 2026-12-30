@@ -2,7 +2,7 @@
  * Unused-CSS removal
  */
 
-import { findTagEnd } from './utils.js';
+import { findTagEnd, matchCommentEnd } from './utils.js';
 
 // Attributes whose values name elements by ID or hold space-separated ID lists
 const idReferenceAttributes = new Set([
@@ -337,16 +337,14 @@ function findStyleSheets(html) {
     markupPattern.lastIndex = cursor;
     const match = markupPattern.exec(html);
     if (!match) break;
-    const isComment = match[0] === '<!--';
-    // `<!-->` is a comment, too
-    const end = isComment ? html.indexOf('-->', match.index + 2) : findTagEnd(html, markupPattern.lastIndex);
-    if (end === -1) break;
-    cursor = end + (isComment ? 3 : 1);
+    // `0` where it isn’t closed
+    cursor = match[0] === '<!--' ? (matchCommentEnd(html, match.index)?.end ?? 0) : findTagEnd(html, markupPattern.lastIndex) + 1;
+    if (!cursor) break;
 
     const name = (match[1] ?? '').toLowerCase();
     const endPattern = Object.hasOwn(rawTextEndPatterns, name) ? rawTextEndPatterns[name] : undefined;
     // In SVG, these may close themselves
-    if (!endPattern || html[end - 1] === '/') continue;
+    if (!endPattern || html[cursor - 2] === '/') continue;
     endPattern.lastIndex = cursor;
     const bodyEnd = endPattern.exec(html)?.index ?? -1;
     if (bodyEnd === -1) break;

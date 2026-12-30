@@ -1147,7 +1147,7 @@ describe('CSS', () => {
         assert.strictEqual(styleOf(await minify(style(css), { minifyCSS: true, removeUnusedCSS: true })), '', css);
       }
       // Nor does what looks like a style sheet before keep any
-      for (const source of ['<p title="<style>">x</p>', '<!-- <style> -->', '<script>x("<style>")</script>', '<TITLE><style></TITLE>']) {
+      for (const source of ['<p title="<style>">x</p>', '<!-- <style> -->', '<!-- x --!>', '<script>x("<style>")</script>', '<TITLE><style></TITLE>']) {
         const output = await minify(source + '<STYLE>[data-absent]{color:red}p{top:0}</STYLE><p>x</p>', { minifyCSS: true, removeUnusedCSS: true });
         assert.ok(output.includes('>p{top:0}</'), output);
       }
