@@ -727,6 +727,21 @@ describe('SVG and MathML', () => {
     }
   });
 
+  test('Keeps CSS escapes from ending HTML `style` elements within SVG', async () => {
+    // SVGO only writes a CDATA section, which means nothing in HTML, where the CSS holds a `>`
+    const style = '<style>b>i{color:red}a{content:"\\3c /style\\3e \\3c img>"}</style>';
+    for (const [start, end] of [
+      ['<desc>', '</desc>'],
+      ['<title>', '</title>'],
+      ['<foreignObject>', '</foreignObject>'],
+      ['<foreignObject><math><mi>', '</mi></math></foreignObject>']
+    ]) {
+      const result = await minify(`<svg>${start}${style}${end}</svg>`, { minifySVG: true });
+      assert.ok(result.includes('</style>' + end), result);
+      assert.ok(!result.includes('<img'), result);
+    }
+  });
+
   test('Keeps escaped `<` and `]]>` in SVG `style` content from reading as markup', async () => {
     // HTML-escaped and CSS-escaped alike
     for (const css of ['a::before{content:"]]&gt;&lt;img>"}', 'a::before{content:"\\5d\\5d\\3e \\3c img>"}']) {

@@ -4,6 +4,12 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.3] - 2026-12-30
+
+### Fixed
+
+* Fixed cross-site scripting through CSS escapes that `minifySVG` decoded into markup that ends `style` elements in `desc`, `title`, `foreignObject`, and MathML text elements within `svg` elements ([GHSA-5rh6-f24p-jmm2](https://github.com/j9t/html-minifier/security/advisories/GHSA-5rh6-f24p-jmm2)—thanks [@zachary-satterly](https://github.com/zachary-satterly))
+
 ## [5.8.2] - 2026-12-30
 
 ### Fixed
