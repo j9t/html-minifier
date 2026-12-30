@@ -884,7 +884,6 @@ export {
   findLiteralsCSS,
   findLiteralsJS,
   guardPlaceholders,
-  hasTopLevelAlternation,
   toDelimitedFragment,
   toFragment,
   replaceCustomFragments,

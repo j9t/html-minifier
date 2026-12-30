@@ -7,7 +7,7 @@
  * output instead could break actual template code next to it.
  */
 
-import { findLiteralsCSS, findLiteralsJS, hasTopLevelAlternation, replaceCustomFragments, toFragment } from './fragments.js';
+import { findLiteralsCSS, findLiteralsJS, replaceCustomFragments, toFragment } from './fragments.js';
 import { identity, isThenable } from './utils.js';
 
 /** @import { ProcessedOptions } from './options.js' */
@@ -70,9 +70,11 @@ const RE_SVG_BOUNDARY = /[<>"']/;
 const RE_ESCAPE_COMMENTS = /(\\(?:[\da-f]{1,6}\s?|[^]))(?:\/\*[^]*?(?:\*\/|$))+/gi;
 const fragmentStyle = toFragment(/<style[\s\S]*?<\/style>/);
 const RE_REGEXP_SPECIAL = /[\\^$.*+?()[\]{}|]/g;
-// Patterns starting with an opening delimiter from above (like the default for PHP);
+// Patterns starting with an opening delimiter from above (like the default for PHP),
+// with nothing before their body that could match a closing one, and ending in one;
 // digits after `{` would make for a quantifier
-const RE_PATTERN_COVERED = /^(?:<(?:\\?[%#@]|\\\?)|\\?\{(?:\\?[{%#!]|\\\$)|(?:\\?[!#@]|\\[$*])\\?\{|\\?#\\\[|\\\[(?:\\?[%#@=]|\\[[(]))(?![?*{\d])/;
+const RE_PATTERN_COVERED = /^(?:<(?:\\?[%#@]|\\\?)|\\?\{(?:\\?[{%#!]|\\\$)|(?:\\?[!#@]|\\[$*])\\?\{|\\?#\\\[|\\\[(?:\\?[%#@=]|\\[[(]))(?![?*{\d])(?:\\[$nrstw]|\[(?!\^)|[\w\t =|?:!()\]-])*(?:\[\\s\\S\]|\.|\[\^((?:\\[^]|[^\]\\])+)\])(?:[*+]|\{\d+,\d*\})(\??)((?:\\[^\w]|[%#!)}\]>])+)$/;
+const RE_ESCAPE_PATTERN = /\\(?=[^\w])/g;
 
 // How long matches of custom fragments without literal delimiters can’t be known,
 // while looking at all text before would take quadratic time, so text following
@@ -81,6 +83,20 @@ const REACH_PATTERNS = 200;
 // Character references and placeholders (for custom fragments and SVG text) escaping would break,
 // and characters numeric references don’t stand for (`&#128;` is `€`)
 const RE_UNESCAPABLE = /^(?:&#?\w+;?|[\x80-\x9f]|\s*u[\da-f]{32}\d+u[\da-f]{32}\t?|\/\*!u[\da-f]{32}\d+\*\/)+/;
+
+/**
+ * Whether a custom fragment ends where a default pair does, so that it matches nothing beyond it
+ * @param {string} source
+ */
+function isCovered(source) {
+  const [match, excluded = '', lazy, rawClose = ''] = RE_PATTERN_COVERED.exec(source) ?? [];
+  if (match === undefined) return false;
+  const text = source.replace(RE_ESCAPE_PATTERN, '');
+  const closePattern = rawClose.replace(RE_ESCAPE_PATTERN, '');
+  return pairsDefault.some(([open, close]) => close === closePattern && text.startsWith(open)) &&
+    // Other bodies run up to the last closing delimiter
+    (lazy === '?' || [...closePattern].some(char => excluded.includes(char)));
+}
 
 /**
  * @param {RegExp[]} [patterns] - `ignoreCustomFragments`
@@ -95,7 +111,7 @@ function createDelimiters(patterns = []) {
       if (!pairs.some(([open, close]) => open === fragment.open && close === fragment.close)) {
         pairs.push([fragment.open, fragment.close]);
       }
-    } else if (!RE_PATTERN_COVERED.test(pattern.source) || hasTopLevelAlternation(pattern.source)) {
+    } else if (!isCovered(pattern.source)) {
       others.push(fragment);
     }
   }

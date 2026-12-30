@@ -7970,6 +7970,28 @@ describe('HTML', () => {
     );
   });
 
+  test('Keeps escaped text from completing `ignoreCustomFragments` matches that extend past default delimiters', async () => {
+    const options = { decodeEntities: true, minifyCSS: true, removeComments: true };
+    for (const [pattern, code, end] of /** @type {Array<[RegExp, string, string]>} */ ([
+      [/!\{[^}]+\}[a-z]/, '!{a}', ''],
+      [/\{\{[^}]+\}\}[a-z]/, '{{a}}', ''],
+      [/\{\{[^}]+\}\}[a-z]\}\}/, '{{a}}', '}}'],
+      [/\{\{[^}]+\}\}x[\s\S]*?\}\}/, '{{a}}', '}}']
+    ])) {
+      const ignoreCustomFragments = [pattern];
+      const style = `<style>a{content:"${code}\\78 ${end}"}</style>`;
+      assert.strictEqual(await minify(style, { ...options, ignoreCustomFragments }), style);
+      const text = `<p title="${code}&#120;${end}">${code}&#120;${end}</p>`;
+      assert.strictEqual(await minify(text, { ...options, ignoreCustomFragments }), text);
+    }
+
+    // Patterns that end where the default does don’t have text after removed comments escaped
+    const text = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(5).trim();
+    for (const pattern of [/\{\{[^}]{0,1000}\}\}/, /\{%[^}]*%\}/, /<\?(?:php|=)[\s\S]*?\?>/, /#\[[^\]]*\]/]) {
+      assert.strictEqual(await minify(`<p>${text}<!-- -->${text}</p>`, { ...options, ignoreCustomFragments: [pattern] }), `<p>${text}${text}</p>`, String(pattern));
+    }
+  });
+
   test('Keeps references to characters that template syntax may start with', async () => {
     const decode = { decodeEntities: true };
     const js = { minifyJS: true };
