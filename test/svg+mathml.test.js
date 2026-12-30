@@ -768,6 +768,25 @@ describe('SVG and MathML', () => {
     }
   });
 
+  test('Merges HTML scripts within SVG as it does elsewhere', async () => {
+    const options = { mergeScripts: true, minifySVG: true };
+    for (const [start, end] of [['<foreignObject>', '</foreignObject>'], ['<desc>', '</desc>']]) {
+      for (const scripts of [
+        '<script>a() // A</script><script>b()</script>',
+        '<script>a(1 && 2) // A</script><script>b()</script>',
+        '<script>"use strict"; a()</script><script>b = 1</script>',
+        '<script>"use strict"; a(1 && 2)</script><script>b = 1</script>',
+        '<script>a();</script><script>b("c")</script>',
+        '<script></script><script>b("c")</script>'
+      ]) {
+        assert.strictEqual(
+          await minify(`<svg>${start}${scripts}${end}</svg>`, options),
+          `<svg>${start}${await minify(scripts, options)}${end}</svg>`
+        );
+      }
+    }
+  });
+
   test('Keeps HTML style sheets within SVG apart from those of the SVG', async () => {
     // SVG `style` elements hold markup, so that the string would become an element there
     const input = '<svg><style>b{color:red}</style><desc><style>i{content:"<img src=x onerror=alert(1)>"}</style></desc></svg>';

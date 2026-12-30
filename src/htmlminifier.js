@@ -1421,7 +1421,20 @@ async function minifyHTML(value, options, partialMarkup) {
   }
 
   function recordContentOf(/** @type {MergeRecord} */ record) {
-    return buffer.slice(record.content, record.end).join('');
+    return restoreSVGRawText(buffer.slice(record.content, record.end).join(''));
+  }
+
+  // The placeholder that text passes SVGO as
+  function hideFromSVGO(/** @type {string} */ text) {
+    uidSVGRawText ||= uniqueId(value);
+    svgRawTexts.push(text);
+    return '/*!' + uidSVGRawText + (svgRawTexts.length - 1) + '*/';
+  }
+
+  function restoreSVGRawText(/** @type {string} */ text) {
+    return uidSVGRawText && text.includes(uidSVGRawText)
+      ? text.replace(new RegExp('/\\*!' + uidSVGRawText + '([0-9]+)\\*/', 'g'), (match, index) => svgRawTexts[+index] ?? match)
+      : text;
   }
 
   // Custom fragments as written, to compare attributes by
@@ -1522,6 +1535,7 @@ async function minifyHTML(value, options, partialMarkup) {
         continue;
       }
       const last = /** @type {MergeRecord} */ (merged[merged.length - 1]);
+      const hidesText = uidSVGRawText !== '' && merged.some(record => buffer[record.content]?.includes(uidSVGRawText));
       // The first whitespace between the elements stays, right after the first one
       let gapFrom = -1;
       let gapTo = -1;
@@ -1552,7 +1566,8 @@ async function minifyHTML(value, options, partialMarkup) {
         for (let i = 0; i < written.length; i++) output.set(first.start + i, withoutIDs[i] ?? '');
       }
       if (first.kind === 'script') {
-        output.set(first.content, joinScripts(parts, markers));
+        const script = joinScripts(parts, markers);
+        output.set(first.content, hidesText ? hideFromSVGO(script) : script);
         continue;
       }
       const css = joinStyleSheets(parts);
@@ -2236,16 +2251,12 @@ async function minifyHTML(value, options, partialMarkup) {
       if (!rawText) {
         text = escapeXML(text);
         if (!options.insideForeignContent && /^\s|\s$/.test(text)) {
-          uidSVGRawText ||= uniqueId(value);
-          svgRawTexts.push(text);
-          text = '/*!' + uidSVGRawText + (svgRawTexts.length - 1) + '*/';
+          text = hideFromSVGO(text);
         }
       } else {
         // Outside of `foreignObject`, SVGO merges HTML style sheets with those of the SVG
         if (options.insideForeignContent) svgKeepsTypes = true;
-        uidSVGRawText ||= uniqueId(value);
-        svgRawTexts.push(text);
-        text = '/*!' + uidSVGRawText + (svgRawTexts.length - 1) + '*/';
+        text = hideFromSVGO(text);
       }
     } else if (text && !textKeepsDelimiters && (textForeign ? textForeignDecoded : options.decodeEntities && !rawText)) {
       text = escapeText(text);
@@ -3314,12 +3325,10 @@ async function minifyHTML(value, options, partialMarkup) {
   }
   // Also where an SVG left open never reached SVGO
   if (svgRawTexts.length) {
-    const pattern = new RegExp('/\\*!' + uidSVGRawText + '([0-9]+)\\*/', 'g');
     for (let i = 0; i < buffer.length; i++) {
       const segment = /** @type {string} */ (buffer[i]);
-      if (segment.indexOf(uidSVGRawText) !== -1) {
-        output.set(i, segment.replace(pattern, (/** @type {string} */ match, /** @type {string} */ index) => svgRawTexts[+index] ?? match));
-      }
+      const restored = restoreSVGRawText(segment);
+      if (restored !== segment) output.set(i, restored);
     }
   }
 
