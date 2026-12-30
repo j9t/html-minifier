@@ -742,6 +742,38 @@ describe('SVG and MathML', () => {
     }
   });
 
+  test('Keeps HTML `style` and `script` content within SVG as HTML reads it', async () => {
+    const contexts = [
+      ['<desc>', '</desc>'],
+      ['<title>', '</title>'],
+      ['<foreignObject>', '</foreignObject>'],
+      ['<foreignObject><math><mi>', '</mi></math></foreignObject>']
+    ];
+    for (const [start, end] of contexts) {
+      for (const content of [
+        '<style>a{content:"x"}</style>',
+        '<style>b > i{color: red}</style>',
+        '<style>b>i{color:red}a{content:"\\3c /style\\3e "}</style>',
+        '<style>a{content:"&amp;"}</style>',
+        '<style media="print">a{color:red}</style><style media="print">b{color:red}</style>',
+        '<script>f("a", b > c && d)</script>'
+      ]) {
+        const input = `<svg>${start}${content}${end}</svg>`;
+        assert.strictEqual(await minify(input, { minifySVG: true }), input);
+      }
+      assert.strictEqual(
+        await minify(`<svg>${start}<style>b > i { color: red }</style><script>f("a", b > c)</script>${end}</svg>`, { minifySVG: true, minifyCSS: true, minifyJS: true }),
+        `<svg>${start}<style>b>i{color:red}</style><script>f("a",b>c)</script>${end}</svg>`
+      );
+    }
+  });
+
+  test('Keeps HTML style sheets within SVG apart from those of the SVG', async () => {
+    // SVG `style` elements hold markup, so that the string would become an element there
+    const input = '<svg><style>b{color:red}</style><desc><style>i{content:"<img src=x onerror=alert(1)>"}</style></desc></svg>';
+    assert.strictEqual(await minify(input, { minifySVG: true }), input);
+  });
+
   test('Keeps escaped `<` and `]]>` in SVG `style` content from reading as markup', async () => {
     // HTML-escaped and CSS-escaped alike
     for (const css of ['a::before{content:"]]&gt;&lt;img>"}', 'a::before{content:"\\5d\\5d\\3e \\3c img>"}']) {

@@ -283,7 +283,6 @@
   "zCKx2mbLwbdzFyIo": {"signature":"thrown:Parse error at line 1, column 16:","input":"<!DOCTYPE html><!--"},
   "zEwuvnEvDasgM5t0": {"signature":"thrown:Parse error at line 1, column 1:","input":"<b"},
   "zFvR1j7OMj_kkmKY": {"signature":"thrown:Parse error at line 1, column 27:","input":"<!DOCTYPE html><!"},
-  "zMJh01AbJCtqgFPN": {"signature":"render:plaintext / plaintext","input":"<!doctype html><svg><title><plaintext>","options":{"minifySVG":true}},
   "zXDnrWtWhQDphsTy": {"signature":"tree:font@ / p@","input":"<p><font></p>\n<p>","options":{"removeOptionalTags":true}},
   "zkX8K9su7kgm7bwu": {"signature":"tree:comments:[] / html@","input":"<!doctype html><iframe></iframe><frameset>","options":{"removeEmptyElements":true}},
   "zsEduKlzSe0G2iZL": {"signature":"thrown:Parse error at line 1, column 4:","input":"<!--"},

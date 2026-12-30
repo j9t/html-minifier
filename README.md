@@ -509,7 +509,7 @@ const result = await minify(html, {
 });
 ```
 
-Unlike an SVG file, an inline SVG is part of the page. HM runs SVGO’s `preset-default` with the plugins that assume a standalone file turned off or restricted (see overrides below), as SVGO doesn’t see the CSS of the page, which may select SVG elements and set strokes, fills, and more. `style` elements in SVG are minified through `minifyCSS` and SVGO.
+Unlike an SVG file, an inline SVG is part of the page. HM runs SVGO’s `preset-default` with the plugins that assume a standalone file turned off or restricted (see overrides below), as SVGO doesn’t see the CSS of the page, which may select SVG elements and set strokes, fills, and more. `style` elements in SVG are minified through `minifyCSS` and SVGO, those in HTML within SVG (as in `foreignObject`) only through `minifyCSS`.
 
 You can pass custom SVGO options. Options without `plugins` (e.g., `{ floatPrecision: 2 }`) keep HM’s plugin set; options with `plugins` replace it, so include the overrides for inline SVG unless the SVGs don’t depend on the rest of the page. Leaving out the `mergePaths` line saves the most, but is only safe if your CSS and scripts don’t address individual paths, and if your CSS doesn’t apply anything that depends on a path’s bounds, like gradients:
 
@@ -560,7 +560,7 @@ const result = await minify(html, {
 **Important:**
 
 * SVG minification only applies within `<svg>` elements
-  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, template blocks with quotes in attribute values, escaped template delimiters, or certain `style` and `script` types as described above); plugins you configured (e.g., `removeScripts`) then don’t run on them and can’t be relied on to sanitize all SVG
+  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, template blocks with quotes in attribute values, escaped template delimiters, certain `style` and `script` types as described above, or HTML `style` and `script` elements in `desc`, `title`, or MathML); plugins you configured (e.g., `removeScripts`) then don’t run on them and can’t be relied on to sanitize all SVG
 * Case sensitivity and self-closing slashes are automatically preserved in SVG (regardless of global settings); where SVGO reads, names are written the way HTML reads them (e.g., `viewbox` as `viewBox`), and attributes without a value get an empty one (e.g., Vue’s `data-v-…` markers), which `collapseEmptyAttributes` removes again after SVGO
 * SVG that uses `xlink:` attributes without declaring the XLink namespace, which HTML needs not, gets the declaration for SVGO, which reads XML, and loses it again after
 * For maximum compression, use `minifySVG` together with `collapseWhitespace` and other options
