@@ -829,6 +829,8 @@ HTML Minifier can’t tell template code from text that looks like it. If you mi
 
 HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in attribute values, scripts, style sheets, and comments. Where a block starts in one of them and ends elsewhere, so that browsers read the markup differently, HM keeps everything from there on as written (and reports it through `log`). This doesn’t cover delimiters in regular text, which patterns of your own may match without a `<` (e.g., `{{ … }}`).
 
+The safest option is to minify after all template engines have run, as nothing can then turn text into template code.
+
 If a template engine runs after HM, text may hold that engine’s syntax in escaped form (e.g., `&lt;%`, `\x3c%`, or `&#36;name`). HM keeps it escaped in two cases:
 
 * Where your `ignoreCustomFragments` patterns match it. **Make sure they cover all of the engine’s syntax**, including short forms like `$name`, `@name`, or `{name}` (see [“Custom Fragment Examples”](#custom-fragment-examples)).
