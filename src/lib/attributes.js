@@ -38,7 +38,7 @@ import {
 import { trimWhitespace, collapseWhitespaceAll } from './whitespace.js';
 import { shouldMinifyInnerHTML } from './options.js';
 import { collectUsage } from './unused-css.js';
-import { escapeDelimiters, formsDelimiters, formsDelimitersEscaped } from './delimiters.js';
+import { decodeAroundSpecial, escapeDelimiters, escapeSpecial, formsDelimiters, formsDelimitersEscaped, holdsSpecialReference } from './delimiters.js';
 import { escapeXML, findAttr, identity, isThenable, lowercase, uniqueId } from './utils.js';
 
 /** @import { ProcessedOptions } from './options.js' */
@@ -82,7 +82,8 @@ function escapeReferences(value) {
   return value && value.indexOf('&') !== -1 ? value.replace(RE_AMP_REFERENCE_ATTR, '&amp;') : value;
 }
 
-const RE_REFERENCE = /&#?[0-9a-z]+;?/gi;
+// In attribute values, names followed by `=` are no references
+const RE_REFERENCE = /&(?:#[0-9]+|#x[0-9a-f]+|[0-9a-z]+(?![0-9a-z=]));?/gi;
 
 /**
  * Decode an attribute value except for what may be part of template delimiters
@@ -97,8 +98,11 @@ function decodeAroundDelimiters(value, decode, delimiters) {
   /** @type {string[]} */
   const references = [];
   // The placeholders start and end so that they don’t affect how references next to them are read
-  const masked = value.replace(RE_REFERENCE, reference =>
-    delimiters.pairs.some(([open]) => open.includes(decode(reference))) ? `<${uid}${references.push(reference) - 1}>` : reference);
+  const masked = value.replace(RE_REFERENCE, reference => {
+    if (!delimiters.pairs.some(([open]) => open.includes(decode(reference)))) return reference;
+    // Without a semicolon, what’s decoded after it could become part of it
+    return `<${uid}${references.push(reference.endsWith(';') ? reference : reference + ';') - 1}>`;
+  });
   return escapeReferences(decode(masked)).replace(RE_CR, '&#13;')
     .replace(new RegExp(`<${uid}([0-9]+)>`, 'g'), (match, index) => references[+index] ?? match);
 }
@@ -1267,16 +1271,31 @@ function normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, t
     const settle = (/** @type {(text: string) => string} */ decode) => {
       const decoded = decode(attrValue);
       // SVGO writes every `<` escaped
-      const forms = options.insideSVG && options.minifySVG ? formsDelimitersEscaped : formsDelimiters;
+      const readAsXML = Boolean(options.insideSVG && options.minifySVG);
+      const forms = readAsXML ? formsDelimitersEscaped : formsDelimiters;
+      const isCode = readAsXML || minifiesDecodedValue(tag, attrName, attrNameOut, options);
       const normalized = normalizeAttrContinue(attrName, attrNameOut, options.decodeEntities ? decoded : attrValue, attr, attrs, tag, tagOut, options, minifyHTML, markers);
-      if (!forms(attrValue, decoded, options.delimiters)) return normalized;
-      const guard = (/** @type {ReturnType<typeof normalizeAttrFinish>} */ result) => {
-        if (!result?.value) return result;
+      const formsAny = forms(attrValue, decoded, options.delimiters);
+      // SVGO would decode these references, too
+      const holdsSpecial = !readAsXML && holdsSpecialReference(attrValue);
+      if (!formsAny && !holdsSpecial) return normalized;
+      const guardDelimiters = (/** @type {ReturnType<typeof normalizeAttrFinish>} */ result) => {
+        if (!formsAny || !result?.value) return result;
         const escaped = escapeDelimiters(attrValue, result.value, options.delimiters, decode);
         if (escaped !== null) return { ...result, value: escaped, keepsDelimiters: escaped !== result.value };
-        const isCode = Boolean(options.insideSVG && options.minifySVG) || minifiesDecodedValue(tag, attrName, attrNameOut, options);
         const value = isCode ? attrValue : decodeAroundDelimiters(attrValue, decode, options.delimiters);
         return { attr, name: attrNameOut, value: value.replace(RE_FALLBACK_END, '&lt;'), keepsDelimiters: true };
+      };
+      const guard = (/** @type {ReturnType<typeof normalizeAttrFinish>} */ normalizedAttr) => {
+        const result = guardDelimiters(normalizedAttr);
+        if (!holdsSpecial || !result?.value) return result;
+        let value = escapeSpecial(attrValue, result.value, decode);
+        if (value === null) {
+          value = isCode ? attrValue : decodeAroundSpecial(attrValue, text => escapeReferences(decode(text)).replace(RE_CR, '&#13;'));
+          if (forms(attrValue, value, options.delimiters)) value = decodeAroundDelimiters(attrValue, decode, options.delimiters);
+          value = value.replace(RE_FALLBACK_END, '&lt;');
+        }
+        return { ...result, value };
       };
       return isThenable(normalized) ? normalized.then(guard) : guard(normalized);
     };

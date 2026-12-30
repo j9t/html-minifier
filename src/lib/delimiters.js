@@ -19,9 +19,13 @@ import { identity, isThenable } from './utils.js';
  *  delimiters; `key` tells sets of them apart
  */
 
-// What common template engines and server-side includes use, whether or not `ignoreCustomFragments`
-// names it; opening delimiters decide, as closing ones have no meaning without them—except for
-// `%>`, which EJS removes anywhere, joining what’s around it (`&%>lt;`), so it’s listed by itself
+// What some template engines and server-side includes use, whether or not `ignoreCustomFragments`
+// names it; what ordinary text and code hold, too (`$a`, `@a`, `{a}`), is for users to name.
+// Opening delimiters decide, as closing ones have no meaning without them—except for `%>`, which
+// EJS removes anywhere, joining what’s around it (`&%>lt;`), so it’s listed by itself.
+//
+// This is a convenience, not a guarantee (see SECURITY.md): Only add delimiters that ordinary
+// text and code hardly hold, and that complete an engine’s coverage.
 /** @type {[string, string][]} */
 const pairsDefault = [
   ['<%', '%>'],
@@ -38,13 +42,23 @@ const pairsDefault = [
   ['{$', '}'],
   ['${', '}'],
   ['#{', '}'],
+  ['!{', '}'],
+  ['#[', ']'],
   ['@{', '}'],
   ['*{', '}'],
   ['[[', ']]'],
   ['[(', ')]'],
   ['[%', '%]'],
-  ['[#', ']']
+  ['[#', ']'],
+  ['[@', ']'],
+  ['[=', ']']
 ];
+
+// References to characters that template syntax may start with, whatever the engine; as HTML
+// has no need for them, they’re likely there to escape such syntax
+const RE_REFERENCE_SPECIAL = /&(?:#0*(?:33|35|36|64|91|123)(?!\d)|#x0*(?:21|23|24|40|5b|7b)(?![\da-f])|(?:commat|dollar|excl|lbrace|lbrack|lcub|lsqb|num)(?=;));?/i;
+const RE_REFERENCES_SPECIAL = new RegExp(RE_REFERENCE_SPECIAL, 'gi');
+const RE_REFERENCES_OR_SPECIAL = /&(?:#(?:\d+|x[\da-f]+)|[\da-z]+);?|[!#$@[{]/gi;
 
 const MESSAGE_KEPT = 'Keeping CSS or JavaScript as written, as minifying would turn escaped text into template code';
 
@@ -56,9 +70,11 @@ const RE_SVG_BOUNDARY = /[<>"']/;
 const RE_ESCAPE_COMMENTS = /(\\(?:[\da-f]{1,6}\s?|[^]))(?:\/\*[^]*?(?:\*\/|$))+/gi;
 const fragmentStyle = toFragment(/<style[\s\S]*?<\/style>/);
 const RE_REGEXP_SPECIAL = /[\\^$.*+?()[\]{}|]/g;
-// Patterns starting with an opening delimiter from above (like the default for PHP);
+// Patterns starting with an opening delimiter from above (like the default for PHP),
+// with nothing before their body that could match a closing one, and ending in one;
 // digits after `{` would make for a quantifier
-const RE_PATTERN_COVERED = /^(?:<(?:\\?[%#@]|\\\?)|\\?\{(?:\\?[{%#!]|\\\$)|(?:\\?[#@]|\\[$*])\\?\{|\\\[(?:\\?[%#]|\\[[(]))(?![?*{\d])/;
+const RE_PATTERN_COVERED = /^(?:<(?:\\?[%#@]|\\\?)|\\?\{(?:\\?[{%#!]|\\\$)|(?:\\?[!#@]|\\[$*])\\?\{|\\?#\\\[|\\\[(?:\\?[%#@=]|\\[[(]))(?![?*{\d])(?:\\[$nrstw]|\[(?!\^)|[\w\t =|?:!()\]-])*(?:\[\\s\\S\]|\.|\[\^((?:\\[^]|[^\]\\])+)\])(?:[*+]|\{\d+,\d*\})(\??)((?:\\[^\w]|[%#!)}\]>])+)$/;
+const RE_ESCAPE_PATTERN = /\\(?=[^\w])/g;
 
 // How long matches of custom fragments without literal delimiters can’t be known,
 // while looking at all text before would take quadratic time, so text following
@@ -67,6 +83,20 @@ const REACH_PATTERNS = 200;
 // Character references and placeholders (for custom fragments and SVG text) escaping would break,
 // and characters numeric references don’t stand for (`&#128;` is `€`)
 const RE_UNESCAPABLE = /^(?:&#?\w+;?|[\x80-\x9f]|\s*u[\da-f]{32}\d+u[\da-f]{32}\t?|\/\*!u[\da-f]{32}\d+\*\/)+/;
+
+/**
+ * Whether a custom fragment ends where a default pair does, so that it matches nothing beyond it
+ * @param {string} source
+ */
+function isCovered(source) {
+  const [match, excluded = '', lazy, rawClose = ''] = RE_PATTERN_COVERED.exec(source) ?? [];
+  if (match === undefined || hasTopLevelAlternation(source)) return false;
+  const text = source.replace(RE_ESCAPE_PATTERN, '');
+  const closePattern = rawClose.replace(RE_ESCAPE_PATTERN, '');
+  return pairsDefault.some(([open, close]) => close === closePattern && text.startsWith(open)) &&
+    // Other bodies run up to the last closing delimiter
+    (lazy === '?' || [...closePattern].some(char => excluded.includes(char)));
+}
 
 /**
  * @param {RegExp[]} [patterns] - `ignoreCustomFragments`
@@ -81,7 +111,7 @@ function createDelimiters(patterns = []) {
       if (!pairs.some(([open, close]) => open === fragment.open && close === fragment.close)) {
         pairs.push([fragment.open, fragment.close]);
       }
-    } else if (!RE_PATTERN_COVERED.test(pattern.source) || hasTopLevelAlternation(pattern.source)) {
+    } else if (!isCovered(pattern.source)) {
       others.push(fragment);
     }
   }
@@ -225,6 +255,44 @@ function escapeDelimiters(source, output, delimiters, decode) {
   );
   // Escaping can break character references, or have no reference to use
   return holds(escaped) || decode(escaped) !== decode(output) ? null : escaped;
+}
+
+/** @param {string} text */
+function holdsSpecialReference(text) {
+  return RE_REFERENCE_SPECIAL.test(text);
+}
+
+/**
+ * Decode text except for references to characters that template syntax may start with
+ * @param {string} text
+ * @param {(text: string) => string} decode - Also escapes what needs to be
+ */
+function decodeAroundSpecial(text, decode) {
+  let out = '';
+  let position = 0;
+  for (const match of text.matchAll(RE_REFERENCES_SPECIAL)) {
+    const reference = match[0];
+    // Without a semicolon, what’s decoded after it could become part of it
+    out += decode(text.slice(position, match.index)) + reference + (reference.endsWith(';') ? '' : ';');
+    position = match.index + reference.length;
+  }
+  return out + decode(text.slice(position));
+}
+
+/**
+ * Escape characters again that the source only has as references
+ * @param {string} source
+ * @param {string} output - With `&` escaped as needed
+ * @param {(text: string) => string} decode
+ * @returns {string | null} `null` if the source also has them unescaped, so that there’s no telling
+ */
+function escapeSpecial(source, output, decode) {
+  const escaped = new Set(Array.from(source.matchAll(RE_REFERENCES_SPECIAL), ([reference]) => decode(reference)));
+  const isUnescaped = (/** @type {string} */ match) => escaped.has(match);
+  const matches = new Set(output.match(RE_REFERENCES_OR_SPECIAL)?.filter(isUnescaped));
+  if (!matches.size) return output;
+  if (source.match(RE_REFERENCES_OR_SPECIAL)?.some(match => matches.has(match))) return null;
+  return output.replace(RE_REFERENCES_OR_SPECIAL, match => isUnescaped(match) ? `&#${match.charCodeAt(0)};` : match);
 }
 
 /**
@@ -444,12 +512,15 @@ export {
   MESSAGE_KEPT,
   closeTag,
   createDelimiters,
+  decodeAroundSpecial,
   escapeDelimiters,
   escapeJunction,
+  escapeSpecial,
   formsDelimiters,
   formsDelimitersEscaped,
   formsTemplateCode,
   formsTemplateCodeJS,
   formsTemplateCodeSVG,
-  guardCodeMinifier
+  guardCodeMinifier,
+  holdsSpecialReference
 };

@@ -4,6 +4,20 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.2] - 2026-12-30
+
+### Fixed
+
+* Fixed escaped template syntax in untrusted text turning into template code for more template engines, like Razor, Svelte, Dust, Pug, and Velocity ([GHSA-xxx6-3q67-wrq8](https://github.com/j9t/html-minifier/security/advisories/GHSA-xxx6-3q67-wrq8)—thanks [@watsaps](https://github.com/watsaps))
+  - `decodeEntities` now keeps character references that may escape template syntax (e.g., `&#36;` for `$`)
+  - **For escaped syntax in scripts, style sheets, JSON, and SVG, set `ignoreCustomFragments`** if you minify untrusted content before a template engine runs (see [“Untrusted Content”](README.md#untrusted-content))
+* Fixed `decodeEntities` changing characters in attribute values that hold template delimiters, where a reference without a semicolon came before another one (e.g., `&#123&#49;` became `&#1231`)
+
+### Changed
+
+* Added `ignoreCustomFragments` patterns for Razor, Svelte, Dust, Pug, and Velocity to the documentation, and extended the one for Angular
+* Clarified in the documentation and the security policy which template syntax stays escaped
+
 ## [5.8.1] - 2026-12-30
 
 ### Fixed

@@ -56,6 +56,31 @@ describe('HTML performance', () => {
     await assertLinearGrowth(count => minify('<p>' + '<% '.repeat(count) + '</p>', { continueOnParseError: true }), 20000, 'Scanning unclosed fragments');
   });
 
+  // The patterns are those the README recommends
+  test('Stays cheap on template syntax that is never closed', async () => {
+    const angular = [/\{\{[\s\S]{0,1000}?\}\}/, /@(?:case|default|defer|else|empty|error|for|if|let|loading|placeholder|switch)\b(?:\s*\([^)]{0,1000}\))?/];
+    const pug = [/!\{[^}]*?\}/, /#\{[^}]*?\}/, /#\[[^\]]*?\]/];
+    const razor = [/@\*[\s\S]*?\*@/, /@\{[^}]*?\}/, /@(?:[a-z_][\w.]*)?(?:\s*\([^)]{0,1000}\))?/i];
+    const svelte = [/\{[^}]*?\}/];
+    const velocity = [/\$!?\{?[a-z][\w.]*(?:\([^)]{0,1000}\))?/i, /#\{?(?:define|else|elseif|end|evaluate|foreach|if|include|macro|parse|set)\b\}?(?:\s*\([^)]{0,1000}\))?/];
+    for (const [ignoreCustomFragments, part] of /** @type {Array<[RegExp[], string]>} */ ([
+      [angular, '@if ('],
+      [pug, '!{'],
+      [pug, '#['],
+      [razor, '@{'],
+      [razor, '@a ('],
+      [svelte, '{'],
+      [velocity, '$a('],
+      [velocity, '#if (']
+    ])) {
+      await assertLinearGrowth(count => minify(`<p>${part.repeat(count)}</p>`, { ignoreCustomFragments, strictCustomFragments: true }), 5000, `Scanning \`${part}\``);
+    }
+  });
+
+  test('Keeps character references that may escape template syntax in linear time', async () => {
+    await assertLinearGrowth(count => minify(`<p title="${'&#36;'.repeat(count)}">${'&#36;'.repeat(count)}</p>`, { decodeEntities: true }), 10000, 'Keeping references');
+  });
+
   test('Prevents ReDoS in custom fragments processing', async () => {
     // Long whitespace that a backtracking pattern would scan quadratically
     const options = {
