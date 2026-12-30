@@ -868,7 +868,7 @@ You can use `ignoreCustomFragments` to hand HTML Minifier a regular expression t
 ignoreCustomFragments: [
   /<%[\s\S]*?%>/,                // Lazy scan up to a literal terminator
   /<\?php[\s\S]{0,5000}?\?>/,    // PHP with explicit bounds
-  /\{\{[^}]{0,500}\}\}/          // Handlebars without nested braces
+  /\{\{[^}]{0,1000}\}\}/          // Handlebars without nested braces
 ]
 ```
 
@@ -887,31 +887,31 @@ ignoreCustomFragments: [
 
 ```js
 // Vue.js
-ignoreCustomFragments: [/\{\{[\s\S]{0,500}?\}\}/]
+ignoreCustomFragments: [/\{\{[\s\S]{0,1000}?\}\}/]
 
 // Angular
-ignoreCustomFragments: [/\{\{[\s\S]{0,500}?\}\}/, /@(?:case|default|defer|else|empty|error|for|if|let|loading|placeholder|switch)\b(?:\s*\([^)]*\))?/]
+ignoreCustomFragments: [/\{\{[\s\S]{0,1000}?\}\}/, /@(?:case|default|defer|else|empty|error|for|if|let|loading|placeholder|switch)\b(?:\s*\([^)]{0,1000}\))?/]
 
 // Handlebars/Mustache
 ignoreCustomFragments: [/\{\{[\s\S]{0,1000}?\}\}/]
 
 // Liquid (Jekyll)
-ignoreCustomFragments: [/\{%[\s\S]{0,500}?%\}/, /\{\{[\s\S]{0,500}?\}\}/]
+ignoreCustomFragments: [/\{%[\s\S]{0,1000}?%\}/, /\{\{[\s\S]{0,1000}?\}\}/]
 
 // Razor
-ignoreCustomFragments: [/@\*[\s\S]*?\*@/, /@\{[^}]*\}/, /@(?:[a-z_][\w.]*)?(?:\s*\([^)]*\))?/i]
+ignoreCustomFragments: [/@\*[\s\S]*?\*@/, /@\{[^}]*?\}/, /@(?:[a-z_][\w.]*)?(?:\s*\([^)]{0,1000}\))?/i]
 
 // Svelte, Dust
-ignoreCustomFragments: [/\{[^}]*\}/]
+ignoreCustomFragments: [/\{[^}]*?\}/]
 
 // Pug (plain HTML in templates)
-ignoreCustomFragments: [/!\{[^}]*\}/, /#\{[^}]*\}/, /#\[[^\]]*\]/]
+ignoreCustomFragments: [/!\{[^}]*?\}/, /#\{[^}]*?\}/, /#\[[^\]]*?\]/]
 
 // Velocity (add your own macros)
-ignoreCustomFragments: [/\$!?\{?[a-z][\w.]*(?:\([^)]*\))?/i, /#\{?(?:define|else|elseif|end|evaluate|foreach|if|include|macro|parse|set)\b\}?(?:\s*\([^)]*\))?/]
+ignoreCustomFragments: [/\$!?\{?[a-z][\w.]*(?:\([^)]{0,1000}\))?/i, /#\{?(?:define|else|elseif|end|evaluate|foreach|if|include|macro|parse|set)\b\}?(?:\s*\([^)]{0,1000}\))?/]
 ```
 
-Check these patterns against the syntax you use. Most end at the first closing delimiter, so what follows nested ones (e.g., `{f({ a: 1 }) < b}`) is minified like text—use `<!-- htmlmin:ignore -->` there, or a pattern of your own. The ones for Razor, Svelte, Dust, and Velocity also match ordinary CSS or JavaScript (e.g., `@media`, `{ color: red }`, or `$name`), which HM then minifies less or keeps as written. If that’s a problem, minify after the template engine has run.
+Check these patterns against the syntax you use. Bounds like `{0,1000}` keep processing fast where syntax is never closed, so raise them only as far as your templates need. Most end at the first closing delimiter, so what follows nested ones (e.g., `{f({ a: 1 }) < b}`) is minified like text—use `<!-- htmlmin:ignore -->` there, or a pattern of your own. The ones for Razor, Svelte, Dust, and Velocity also match ordinary CSS or JavaScript (e.g., `@media`, `{ color: red }`, or `$name`), which HM then minifies less or keeps as written. If that’s a problem, minify after the template engine has run.
 
 ##### Escaping Patterns in Different Contexts
 
@@ -921,14 +921,14 @@ The escaping requirements for `ignoreCustomFragments` patterns differ depending 
 
 ```json
 {
-  "ignoreCustomFragments": ["\\{%[\\s\\S]{0,1000}?%\\}", "\\{\\{[\\s\\S]{0,500}?\\}\\}"]
+  "ignoreCustomFragments": ["\\{%[\\s\\S]{0,1000}?%\\}", "\\{\\{[\\s\\S]{0,1000}?\\}\\}"]
 }
 ```
 
 **Programmatic (JavaScript/Node.js):**
 
 ```js
-ignoreCustomFragments: [/\{%[\s\S]{0,1000}?%\}/, /\{\{[\s\S]{0,500}?\}\}/]
+ignoreCustomFragments: [/\{%[\s\S]{0,1000}?%\}/, /\{\{[\s\S]{0,1000}?\}\}/]
 ```
 
 **CLI (via config file—recommended):**
@@ -940,7 +940,7 @@ npx html-minifier --config-file=path/to/config.json input.html
 **CLI (inline)** as JSON, with the same escaping as in a config file, in single quotes:
 
 ```shell
-npx html-minifier --ignore-custom-fragments '["\\{%[\\s\\S]{0,1000}?%\\}", "\\{\\{[\\s\\S]{0,500}?\\}\\}"]' input.html
+npx html-minifier --ignore-custom-fragments '["\\{%[\\s\\S]{0,1000}?%\\}", "\\{\\{[\\s\\S]{0,1000}?\\}\\}"]' input.html
 ```
 
 As quoting differs between shells (the above is for Bash, Zsh, and the like), a config file is recommended.
@@ -948,7 +948,7 @@ As quoting differs between shells (the above is for Bash, Zsh, and the like), a 
 **[Web version:](https://htmlminifier.org/)**
 
 ```text
-\{%[\s\S]{0,1000}?%\} \{\{[\s\S]{0,500}?\}\}
+\{%[\s\S]{0,1000}?%\} \{\{[\s\S]{0,1000}?\}\}
 ```
 
 ## Working on HTML Minifier

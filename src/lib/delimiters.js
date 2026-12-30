@@ -273,9 +273,9 @@ function decodeAroundSpecial(text, decode) {
 function escapeSpecial(source, output, decode) {
   const escaped = new Set(Array.from(source.matchAll(RE_REFERENCES_SPECIAL), ([reference]) => decode(reference)));
   const isUnescaped = (/** @type {string} */ match) => escaped.has(match);
-  const matches = output.match(RE_REFERENCES_OR_SPECIAL)?.filter(isUnescaped);
-  if (!matches?.length) return output;
-  if (source.match(RE_REFERENCES_OR_SPECIAL)?.some(match => matches.includes(match))) return null;
+  const matches = new Set(output.match(RE_REFERENCES_OR_SPECIAL)?.filter(isUnescaped));
+  if (!matches.size) return output;
+  if (source.match(RE_REFERENCES_OR_SPECIAL)?.some(match => matches.has(match))) return null;
   return output.replace(RE_REFERENCES_OR_SPECIAL, match => isUnescaped(match) ? `&#${match.charCodeAt(0)};` : match);
 }
 

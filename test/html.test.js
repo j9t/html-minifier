@@ -8006,11 +8006,11 @@ describe('HTML', () => {
   // The patterns are those the README recommends
   test('Keeps escaped template syntax from becoming template code where `ignoreCustomFragments` covers it', async () => {
     const options = { decodeEntities: true, minifyCSS: true, minifyJS: true };
-    const angular = [/\{\{[\s\S]{0,500}?\}\}/, /@(?:case|default|defer|else|empty|error|for|if|let|loading|placeholder|switch)\b(?:\s*\([^)]*\))?/];
-    const pug = [/!\{[^}]*\}/, /#\{[^}]*\}/, /#\[[^\]]*\]/];
-    const razor = [/@\*[\s\S]*?\*@/, /@\{[^}]*\}/, /@(?:[a-z_][\w.]*)?(?:\s*\([^)]*\))?/i];
-    const svelte = [/\{[^}]*\}/];
-    const velocity = [/\$!?\{?[a-z][\w.]*(?:\([^)]*\))?/i, /#\{?(?:define|else|elseif|end|evaluate|foreach|if|include|macro|parse|set)\b\}?(?:\s*\([^)]*\))?/];
+    const angular = [/\{\{[\s\S]{0,1000}?\}\}/, /@(?:case|default|defer|else|empty|error|for|if|let|loading|placeholder|switch)\b(?:\s*\([^)]{0,1000}\))?/];
+    const pug = [/!\{[^}]*?\}/, /#\{[^}]*?\}/, /#\[[^\]]*?\]/];
+    const razor = [/@\*[\s\S]*?\*@/, /@\{[^}]*?\}/, /@(?:[a-z_][\w.]*)?(?:\s*\([^)]{0,1000}\))?/i];
+    const svelte = [/\{[^}]*?\}/];
+    const velocity = [/\$!?\{?[a-z][\w.]*(?:\([^)]{0,1000}\))?/i, /#\{?(?:define|else|elseif|end|evaluate|foreach|if|include|macro|parse|set)\b\}?(?:\s*\([^)]{0,1000}\))?/];
     for (const [ignoreCustomFragments, char, rest] of /** @type {Array<[RegExp[], string, string]>} */ ([
       [angular, '@', 'if (a) { b }'],
       [pug, '!', '{f({ a: 1 })}'],
