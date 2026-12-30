@@ -7713,13 +7713,13 @@ describe('HTML', () => {
     input = '<div style="font: &quot;monospace&#34;">foo&dollar;</div>';
     assert.strictEqual(await minify(input), input);
     assert.strictEqual(await minify(input, { decodeEntities: false }), input);
-    output = '<div style=\'font: "monospace"\'>foo$</div>';
+    output = '<div style=\'font: "monospace"\'>foo&dollar;</div>';
     assert.strictEqual(await minify(input, { decodeEntities: true }), output);
     // CSS is decoded for Lightning CSS to read, regardless of `decodeEntities`
     output = '<div style=\'font:"monospace"\'>foo&dollar;</div>';
     assert.strictEqual(await minify(input, { minifyCSS: true }), output);
     assert.strictEqual(await minify(input, { decodeEntities: false, minifyCSS: true }), output);
-    output = '<div style=\'font:"monospace"\'>foo$</div>';
+    output = '<div style=\'font:"monospace"\'>foo&dollar;</div>';
     assert.strictEqual(await minify(input, { decodeEntities: true, minifyCSS: true }), output);
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false }));
     await assert.doesNotReject(minify(input, { continueOnMinifyError: false, decodeEntities: false }));
@@ -7856,22 +7856,24 @@ describe('HTML', () => {
       // Attributes
       [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, js, `<p onclick='f("&lt;%= a &#37;>")'>x</p>`],
       [`<p onclick="f( '&lt;%= a %&gt;' )">x</p>`, decode, `<p onclick="f( '&lt;%= a &#37;>' )">x</p>`],
-      [`<p onclick="f( '&#123;&#123;a}}' )">x</p>`, { ...js, ...decode }, `<p onclick='f("&#123;{a}}")'>x</p>`],
+      [`<p onclick="f( '&#123;&#123;a}}' )">x</p>`, { ...js, ...decode }, `<p onclick='f("&#123;&#123;a}}")'>x</p>`],
       [`<p onclick="f( '\\x7b\\x7ba}}' )">x</p>`, swc],
       [`<p style="--a: '&lt;?= 1 ?&gt;'; color: red">x</p>`, css, `<p style='--a:"&lt;?= 1 ?>";color:red'>x</p>`],
       [`<p style="--a: '&lt;!-- htmlmin:ignore --&gt;'; color: red">x</p>`, css, `<p style='--a:"&lt;!-- htmlmin:ignore -->";color:red'>x</p>`],
       [`<p style="--a: '\\3c?= 1 ?&gt;'; color: red">x</p>`, css],
-      [`<p style="--a: '&#x5b;&#x5b a ]]'; color: red">x</p>`, css, `<p style='--a:"&#91;[ a ]]";color:red'>x</p>`],
+      [`<p style="--a: '&#x5b;&#x5b a ]]'; color: red">x</p>`, css, `<p style='--a:"&#91;&#91; a ]]";color:red'>x</p>`],
       [`<p style="--a: '\\7b\\7b a}}'">x</p>`, css],
       [`<p style="--a: '\\7b\\7b a}}'">x</p>`, { ...css, ...decode }],
       ['<p title="&lt;%= a %&gt;">x</p>', decode, '<p title="&lt;%= a &#37;>">x</p>'],
-      ['<p title="{&#123;a}}">x</p>', decode, '<p title="&#123;{a}}">x</p>'],
+      ['<p title="{&#123;a}}">x</p>', decode],
       ['<p title="&lcub;&percnt; a %}">x</p>', decode, '<p title="&#123;% a %}">x</p>'],
       ['<p title="&lt;!--#exec cmd=\'a\' --&gt;">x</p>', decode, `<p title="&lt;!--#exec cmd='a' -->">x</p>`],
       // Text
       ['<p>&#123;&#123;a}}</p>', decode],
       ['<title>&lt;%= a %&gt;</title>', decode],
       ['<textarea>&lt;?= a ?&gt;</textarea>', decode],
+      ['<p>&#33;{a} &#35;[b c]</p>', decode],
+      ['<p>&#91;=a] &#91;@b]</p>', decode],
       ['<noscript>&#123;&#123;a}}</noscript>', decode],
       // `srcdoc`
       ['<iframe srcdoc="<p>&lt;%= a %&gt;  b</p>"></iframe>', { collapseWhitespace: true }, '<iframe srcdoc="<p>&lt;%= a &#37;> b</p>"></iframe>'],
@@ -7883,6 +7885,8 @@ describe('HTML', () => {
       ['<script>f( "\\x7b\\x7ba}}" )</script>', swc],
       ['<script type="module">f( "\\{\\{a}}" )</script>', js],
       ['<script>f( "$\\{a}" )</script>', js],
+      ['<script>f( "\\x21{a}", "\\x23[b c]" )</script>', js],
+      ['<script>f( "\\x5b=a]", "\\x5b@b]" )</script>', js],
       ['<script>f( "{" + "{a}}" )</script>', js],
       ['<script>f( `{${"{a}}"}` )</script>', js],
       ['<script>f( "\\x7b\\x7ba}}", { b: "{{b}}" } )</script>', js],
@@ -7891,6 +7895,7 @@ describe('HTML', () => {
       // Style sheets
       ['<style>a::after{content: "\\3c %= a %>"}</style>', css],
       ['<style>a::after{content: "\\7b\\7b a}}"}</style>', css],
+      ['<style>a::after{content: "\\21 {a}"}</style>', css],
       ['<style>a{background: url("\\7b\\7b a}}")}</style>', css],
       ['<style>[title="\\7b\\7b a}}"]{color: red}</style>', css],
       ['<style>a{--a: \\3c%= a %>}</style>', css],
@@ -7912,8 +7917,8 @@ describe('HTML', () => {
       ['<svg><text>&#123;&#123;a}}</text></svg>', svg],
       ['<svg><text><![CDATA[{]]><![CDATA[{a}}]]></text></svg>', svg],
       ['<svg><foreignObject><p>&#123;&#123;a}}</p></foreignObject></svg>', svg],
-      ['<svg><script>f( "&#123;&#123;a}}" )</script></svg>', js, '<svg><script>f("&#123;{a}}")</script></svg>'],
-      ['<svg><style>a{content: "&#123;&#123;a}}"}</style></svg>', css, '<svg><style>a{content:"&#123;{a}}"}</style></svg>'],
+      ['<svg><script>f( "&#123;&#123;a}}" )</script></svg>', js, '<svg><script>f("&#123;&#123;a}}")</script></svg>'],
+      ['<svg><style>a{content: "&#123;&#123;a}}"}</style></svg>', css],
       ['<svg><!-- {{a}} --><text>{<!-- -->{b}}</text></svg>', svg],
       // Next to the same template code, or what URL minification encodes
       ['<script>f( "{{a}}", "\\x7b\\x7ba}}" )</script>', js],
@@ -7939,12 +7944,12 @@ describe('HTML', () => {
     // Functions still get the values, and SVGO the markup
     for (const [input, output, options] of /** @type {Array<[string, string, object]>} */ ([
       ['<p onclick="f(\'&#123;&#123;a}}\')">x</p>', '<p onclick="0">x</p>', { minifyJS: (/** @type {string} */ code) => code === "f('{{a}}')" ? '0' : code }],
-      ['<p style="--a: \'&#123;&#123;a}}\'">x</p>', '<p style="--b:\'&#123;{a}}\'">x</p>', { minifyCSS: () => "--b:'{{a}}'" }],
+      ['<p style="--a: \'&#123;&#123;a}}\'">x</p>', '<p style="--b:\'&#123;&#123;a}}\'">x</p>', { minifyCSS: () => "--b:'{{a}}'" }],
       ['<a href="/&#123;&#123;a}}">x</a>', '<a href="/b">x</a>', { ...decode, minifyURLs: (/** @type {string} */ url) => url === '/{{a}}' ? '/b' : url }],
       ['<a href="/{{a}}&#123;{a}}">x</a>', '<a href="/b">x</a>', { ...decode, minifyURLs: () => '/b' }],
       ['<a href="/{{a}}&#123;{a}}">x</a>', '<a href="/{{a}}&#123;{a}}">x</a>', { ...decode, minifyURLs: () => '/{{a}}' }],
-      ['<a href="/{{a}}&#123;{b}}">x</a>', '<a href="/b/{{a}}">x</a>', { ...decode, minifyURLs: () => '/b/{{a}}' }],
-      ['<p onclick="f(\'{{a}}&#123;{b}}\')">x</p>', '<p onclick="g(\'{{a}}\')">x</p>', { minifyJS: () => "g('{{a}}')" }],
+      ['<a href="/{{a}}&#123;{b}}">x</a>', '<a href="/{{a}}&#123;{b}}">x</a>', { ...decode, minifyURLs: () => '/b/{{a}}' }],
+      ['<p onclick="f(\'{{a}}&#123;{b}}\')">x</p>', '<p onclick="f(\'{{a}}&#123;{b}}\')">x</p>', { minifyJS: () => "g('{{a}}')" }],
       ['<svg><script>f("&#123;{a}}")</script></svg>', '<svg><script>0</script></svg>', { minifyJS: (/** @type {string} */ code) => code === 'f("{{a}}")' ? '0' : code }],
       ['<iframe srcdoc="<svg><script>a()</script><path d=\'M0 0L9 9\'/></svg>&lt;%= a %&gt;"></iframe>', '<iframe srcdoc="<svg><path d=&quot;m0 0 9 9&quot;/></svg>&lt;%= a &#37;>"></iframe>', { minifySVG: { plugins: ['preset-default', 'removeScripts'] } }]
     ])) {
@@ -7956,13 +7961,79 @@ describe('HTML', () => {
       await minify('<p title="&quot;&lt;?php a() ?&gt;&quot; &copy&#123; &amp;lt; &amp; {{ b }}">x</p>', decode),
       `<p title='"&lt;?php a() ?&gt;" ©&#123; &amp;lt; & {{ b }}'>x</p>`
     );
-    assert.strictEqual(await minify(`<p onclick="f( '\\x7b&#123;a}}' )">x</p>`, js), `<p onclick="f( '\\x7b{a}}' )">x</p>`);
+    assert.strictEqual(await minify(`<p onclick="f( '\\x7b&#123;a}}' )">x</p>`, js), `<p onclick="f( '\\x7b&#123;a}}' )">x</p>`);
 
     // With style sheets merged, where any of them holds escaped delimiters
     assert.strictEqual(
       await minify('<style>a{content: "\\7b\\7b a}}"}</style><style>b{color: red}</style>', { ...css, mergeStyles: true }),
       '<style>a{content: "\\7b\\7b a}}"}b{color:red}</style>'
     );
+  });
+
+  test('Keeps references to characters that template syntax may start with', async () => {
+    const decode = { decodeEntities: true };
+    const js = { minifyJS: true };
+    for (const [input, options, output = input] of /** @type {Array<[string, object, string?]>} */ ([
+      // Text
+      ['<p>&#36;a &#x40;a &#35;set($b = 1) &#033;a &lcub;a} &lsqb;a]</p>', decode],
+      ['<p>&copy; &#36;a &amp;lt; &amp;#36; &lt;b> &amp; $b</p>', decode, '<p>© &#36;a &amp;lt; &amp;#36; &lt;b> & $b</p>'],
+      ['<title>&copy; &#64;a &lt;b></title>', decode, '<title>© &#64;a <b></title>'],
+      ['<svg><text>&copy; &#123;a} <![CDATA[&#36;]]></text></svg>', decode],
+      ['<iframe srcdoc="<p>&amp;#36;a  b</p>"></iframe>', { ...decode, collapseWhitespace: true }, '<iframe srcdoc="<p>&amp;#36;a b</p>"></iframe>'],
+      // What follows could become part of a reference without a semicolon
+      ['<p title="&#36&#49;">&#36&#49; &#36a</p>', decode, '<p title="&#36;1">&#36;1 &#36;a</p>'],
+      ['<p title="&amp;&#35;36;">&amp;&#35;36;</p>', decode, '<p title="&amp;&#35;36;">&&#35;36;</p>'],
+      ['<p title="{{a}} &#123;&#123&#49;">x</p>', decode, '<p title="{{a}} &#123;&#123;1">x</p>'],
+      ['<p title="{&lt;% &#123x">y</p>', decode, '<p title="{&lt;% &#123;x">y</p>'],
+      ['<p title="{{a}} &#123;&#123;b}} &lt=c">x</p>', decode],
+      // Attributes
+      ['<p title="&copy; &#36;a &commat;a &#123;a}">x</p>', decode, '<p title="© &#36;a &#64;a &#123;a}">x</p>'],
+      ['<p title="&copy; $a &#36;b &amp;#36;">x</p>', decode, '<p title="© $a &#36;b &amp;#36;">x</p>'],
+      ['<p class=" &#64;a  b ">x</p>', decode, '<p class="&#64;a b">x</p>'],
+      ['<a href="https://example.com/&#36;a">x</a>', { ...decode, minifyURLs: 'https://example.com/' }, '<a href="/&#36;a">x</a>'],
+      ['<p onclick="f( \'&#36;a\' )">x</p>', js, `<p onclick='f("&#36;a")'>x</p>`],
+      ['<p onclick="f( \'&#36;a\' )">x</p>', { ...decode, ...js }, `<p onclick='f("&#36;a")'>x</p>`],
+      ['<p onclick="f( $b, \'&#36;a\' )">x</p>', js],
+      ['<p style="--a: \'&#64;a\'; color: red">x</p>', { minifyCSS: true }, `<p style='--a:"&#64;a";color:red'>x</p>`],
+      ['<iframe srcdoc="<p>&#36;a  b</p>"></iframe>', { collapseWhitespace: true }, '<iframe srcdoc="<p>&#36;a b</p>"></iframe>']
+    ])) {
+      const result = await minify(input, options);
+      assert.strictEqual(result, output);
+      assert.strictEqual(await minify(result, options), output);
+    }
+  });
+
+  // The patterns are those the README recommends
+  test('Keeps escaped template syntax from becoming template code where `ignoreCustomFragments` covers it', async () => {
+    const options = { decodeEntities: true, minifyCSS: true, minifyJS: true };
+    const angular = [/\{\{[\s\S]{0,500}?\}\}/, /@(?:case|default|defer|else|empty|error|for|if|let|loading|placeholder|switch)\b(?:\s*\([^)]*\))?/];
+    const pug = [/!\{[^}]*\}/, /#\{[^}]*\}/, /#\[[^\]]*\]/];
+    const razor = [/@\*[\s\S]*?\*@/, /@\{[^}]*\}/, /@(?:[a-z_][\w.]*)?(?:\s*\([^)]*\))?/i];
+    const svelte = [/\{[^}]*\}/];
+    const velocity = [/\$!?\{?[a-z][\w.]*(?:\([^)]*\))?/i, /#\{?(?:define|else|elseif|end|evaluate|foreach|if|include|macro|parse|set)\b\}?(?:\s*\([^)]*\))?/];
+    for (const [ignoreCustomFragments, char, rest] of /** @type {Array<[RegExp[], string, string]>} */ ([
+      [angular, '@', 'if (a) { b }'],
+      [pug, '!', '{f({ a: 1 })}'],
+      [pug, '#', '[b #[i c]]'],
+      [razor, '@', '(a)'],
+      [razor, '@', 'Html.Raw(a)'],
+      [svelte, '{', 'a}'],
+      [svelte, '{', '@html f({ a: 1 })}'],
+      [velocity, '$', 'a.b'],
+      [velocity, '$', '!{a}'],
+      [velocity, '#', 'set($a = 1)'],
+      [velocity, '#', '{if}($a)']
+    ])) {
+      const code = char.charCodeAt(0);
+      for (const input of [
+        `<p>&#${code};${rest}</p>`,
+        `<p title="&#${code};${rest}">x</p>`,
+        `<script>f( "\\x${code.toString(16)}${rest}" )</script>`,
+        `<style>a::after{content: "\\${code.toString(16)} ${rest}"}</style>`
+      ]) {
+        assert.strictEqual(await minify(input, { ...options, ignoreCustomFragments }), input);
+      }
+    }
   });
 
   test('Keeps text from forming closing template delimiters, which EJS removes anywhere', async () => {
@@ -8012,7 +8083,8 @@ describe('HTML', () => {
     for (const [input, output, options] of /** @type {Array<[string, string, object]>} */ ([
       ['<p>{<!-- a -->{a}}</p>', '<p>{&#123;a}}</p>', { removeComments: true }],
       ['<p>{<!-- a --><b></b>{a}}</p>', '<p>{&#123;a}}</p>', { removeComments: true, removeEmptyElements: true }],
-      ['<p>&#123;<!-- a -->{a}}</p>', '<p>{&#123;a}}</p>', { removeComments: true, decodeEntities: true }],
+      ['<p>&#123;<!-- a -->{a}}</p>', '<p>&#123;{a}}</p>', { removeComments: true, decodeEntities: true }],
+      ['<p>!<!-- a -->{a}</p>', '<p>!&#123;a}</p>', { removeComments: true }],
       ['<p>{a<!-- a -->{a}}</p>', '<p>{a{a}}</p>', { removeComments: true }],
       ['<p>{<br><!-- a -->{a}}</p>', '<p>{<br>{a}}</p>', { removeComments: true }],
       // Where only a comment can separate them
@@ -8043,7 +8115,7 @@ describe('HTML', () => {
     for (const [input, output, options] of /** @type {Array<[string, string, object]>} */ ([
       // Template code `ignoreCustomFragments` doesn’t match
       ['<p title="{{ a &amp;&amp; b }}">&copy; {{ a }}</p>', '<p title="{{ a && b }}">© {{ a }}</p>', all],
-      [`<p style="--a: '{{ a }}&#123;'; color: red">x</p>`, `<p style='--a:"{{ a }}{";color:red'>x</p>`, { minifyCSS: true }],
+      [`<p style="--a: '{{ a }}&#123;'; color: red">x</p>`, `<p style="--a: '{{ a }}&#123;'; color: red">x</p>`, { minifyCSS: true }],
       ['<script>f( "{{ a }}" + "b", "\\x41" )</script>', '<script>f("{{ a }}b","A")</script>', all],
       ['<script>f( "{{", "}}", "\\x7b" )</script>', '<script>f("{{","}}","{")</script>', all],
       ['<script>f( "[[\\"\\u003Cb>\\"]]" )</script>', `<script>f('[["<b>"]]')</script>`, all],
@@ -8052,14 +8124,14 @@ describe('HTML', () => {
       // Ordinary code
       ['<script>f( [ [ 1, 2 ] ], "\\x5b", /\\[/ )</script>', '<script>f([[1,2]],"[",/\\[/)</script>', all],
       ['<script>class A { #a = "\\x7b"; b() { return `${ this.#a }` } }</script>', '<script>class A{#a="{";b(){return`${this.#a}`}}</script>', all],
-      ['<p onclick="f( [ [ 1 ] ], &quot;&#91;&quot; )">x</p>', `<p onclick='f([[1]],"[")'>x</p>`, all],
+      ['<p onclick="f( [ [ 1 ] ], &quot;&#91;&quot; )">x</p>', '<p onclick="f( [ [ 1 ] ], &quot;&#91;&quot; )">x</p>', all],
       ['<style>@media print { #a { content: "\\7b" } .a\\:b { color: red } }</style>', '<style>@media print{#a{content:"{"}.a\\:b{color:red}}</style>', all],
       ['<style>.a\\* { color: red } .b\\{ { color: red }</style>', '<style>.a\\*,.b\\{{color:red}</style>', all],
       ['<style>@media print { /* a */ #a { color: red } } b > */* b */ { color: red }</style>', '<style>@media print{#a{color:red}}b>*{color:red}</style>', all],
       ['<iframe srcdoc="&lt;style&gt;@media print { #a { color: red } }&lt;/style&gt;"></iframe>', '<iframe srcdoc="<style>@media print{#a{color:red}}</style>"></iframe>', { minifyCSS: true }],
       ['<svg><g class="a-[[b].c]:d"><path d="M0 0L9 9" /></g></svg>', '<svg><g class="a-[[b].c]:d"><path d="m0 0 9 9"/></g></svg>', { minifySVG: true }],
       // Text that has no delimiters once escaped again
-      ['<p>&copy; &lt;?php a() ?&gt; &#123;</p>', '<p>© &lt;?php a() ?> {</p>', all]
+      ['<p>&copy; &lt;?php a() ?&gt; &#123;</p>', '<p>© &lt;?php a() ?> &#123;</p>', all]
     ])) {
       assert.strictEqual(await minify(input, options), output);
     }

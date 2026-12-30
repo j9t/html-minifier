@@ -81,7 +81,7 @@ const optionDefinitions = {
     type: 'regexpArray'
   },
   decodeEntities: {
-    description: 'Use direct Unicode characters whenever possible',
+    description: 'Decode character references (e.g., `&copy;` to `©`), except for those that may escape template syntax (e.g., `&#36;` for `$`)',
     type: 'boolean'
   },
   ignoreCustomComments: {

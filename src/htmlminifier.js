@@ -95,7 +95,7 @@ import {
   processScript
 } from './lib/content.js';
 
-import { closeTag, escapeDelimiters, escapeJunction, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG } from './lib/delimiters.js';
+import { closeTag, decodeAroundSpecial, escapeDelimiters, escapeJunction, escapeSpecial, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG, holdsSpecialReference } from './lib/delimiters.js';
 import { declinesMinify, processOptions } from './lib/options.js';
 import { OutputBuffer } from './lib/output.js';
 import { canScriptFollow, canStyleSheetsJoin, getMergeKey, holdsHashbang, isStrictScript, joinScripts, joinStyleSheets } from './lib/merging.js';
@@ -291,8 +291,10 @@ import { guardPlaceholders, replaceCustomFragments, toFragment } from './lib/fra
  *  Default: `false`
  *
  * @prop {boolean} [decodeEntities]
- *  When true, decodes HTML entities in text and attributes before
+ *  When true, decodes character references in text and attributes before
  *  processing, and re-encodes ambiguous ampersands when outputting.
+ *  Character references for `!`, `#`, `$`, `@`, `[`, and `{` (e.g., `&#36;`)
+ *  stay as written, as they may escape template syntax.
  *
  *  Default: `false`
  *
@@ -2012,10 +2014,30 @@ async function minifyHTML(value, options, partialMarkup) {
   // and so is to be escaped again
   let textForeign = false;
   let textForeignDecoded = false;
-  // Whether decoding the text would write template delimiters, so that it stays as written
+  // Whether decoding the text would write template syntax, so that it stays as written, or is
+  // only decoded around that (and escaped)
   let textKeepsDelimiters = false;
   // Whether the text loses its trailing whitespace to the tag after it (see `textTrimmedEndIndex`)
   let textTrimmedEnd = false;
+
+  // Escape decoded text
+  function escapeText(/** @type {string} */ text) {
+    // Escape every `&` that starts a character reference, legacy-named (without `;`) or not
+    // https://mathiasbynens.be/notes/ambiguous-ampersands
+    if (text.indexOf('&') !== -1) {
+      text = text.replace(RE_LEGACY_ENTITIES, '&amp;$1');
+    }
+    if (text.indexOf('<') !== -1) {
+      // Escapable raw text ends at its own end tag alone, so only that one needs escaping;
+      // in foreign content the same element holds markup, where every `<` does
+      const escapeLt = (textForeign ? undefined : RE_ESCAPE_LT_RAW_TEXT[currentTag]) ?? RE_ESCAPE_LT;
+      text = text.replace(escapeLt, '&lt;');
+    }
+    if (text.indexOf('\r') !== -1) {
+      text = text.replace(RE_CR, '&#13;');
+    }
+    return text;
+  }
 
   // Whitespace collapsing phase (sync)
   function charsCollapse(/** @type {string} */ text) {
@@ -2222,20 +2244,7 @@ async function minifyHTML(value, options, partialMarkup) {
         text = '/*!' + uidSVGRawText + (svgRawTexts.length - 1) + '*/';
       }
     } else if (text && !textKeepsDelimiters && (textForeign ? textForeignDecoded : options.decodeEntities && !rawText)) {
-      // Escape every `&` that starts a character reference, legacy-named (without `;`) or not
-      // https://mathiasbynens.be/notes/ambiguous-ampersands
-      if (text.indexOf('&') !== -1) {
-        text = text.replace(RE_LEGACY_ENTITIES, '&amp;$1');
-      }
-      if (text.indexOf('<') !== -1) {
-        // Escapable raw text ends at its own end tag alone, so only that one needs escaping;
-        // in foreign content the same element holds markup, where every `<` does
-        const escapeLt = (textForeign ? undefined : RE_ESCAPE_LT_RAW_TEXT[currentTag]) ?? RE_ESCAPE_LT;
-        text = text.replace(escapeLt, '&lt;');
-      }
-      if (text.indexOf('\r') !== -1) {
-        text = text.replace(RE_CR, '&#13;');
-      }
+      text = escapeText(text);
     } else if (text && textForeign && text.lastIndexOf('<![CDATA[') > text.lastIndexOf(']]>')) {
       // A CDATA section left open at the end of the input closes before the
       // end tags written after it
@@ -3128,7 +3137,16 @@ async function minifyHTML(value, options, partialMarkup) {
         const forms = !foreign && RE_ESCAPE_LT_RAW_TEXT[currentTag] ? formsDelimiters : formsDelimitersEscaped;
         textKeepsDelimiters = forms(text, decoded, options.delimiters);
         // Code is minified first
-        return textKeepsDelimiters && !needsCode ? text : decoded;
+        if (needsCode) return decoded;
+        // SVGO would decode these references, too
+        if (!textKeepsDelimiters && !(options.insideSVG && options.minifySVG) && holdsSpecialReference(text)) {
+          textKeepsDelimiters = true;
+          // CDATA sections hold no references
+          if (foreign) return text;
+          const decodedAround = decodeAroundSpecial(text, part => escapeText(decode(part)));
+          return forms(text, decodedAround, options.delimiters) ? text : decodedAround;
+        }
+        return textKeepsDelimiters ? text : decoded;
       };
 
       // Fast path: All work is sync—skip async machinery (decoding counts
@@ -3171,9 +3189,12 @@ async function minifyHTML(value, options, partialMarkup) {
             if (!foreign) text = escapeStyleEnd(text);
           }
         }
-        if (textKeepsDelimiters && needsCode) {
-          const written = text.replace(RE_LEGACY_ENTITIES, '&amp;$1').replace(RE_ESCAPE_LT, '&lt;').replace(RE_CR, '&#13;');
-          const escaped = escapeDelimiters(textWritten, written, options.delimiters, /** @type {(text: string) => string} */ (await getDecodeHTML()));
+        const holdsSpecial = needsDecode && needsCode && !(options.insideSVG && options.minifySVG) && holdsSpecialReference(textWritten);
+        if (needsCode && (textKeepsDelimiters || holdsSpecial)) {
+          const written = escapeText(text);
+          const decode = /** @type {(text: string) => string} */ (await getDecodeHTML());
+          let escaped = textKeepsDelimiters ? escapeDelimiters(textWritten, written, options.delimiters, decode) : written;
+          if (holdsSpecial && escaped !== null) escaped = escapeSpecial(textWritten, escaped, decode);
           textKeepsDelimiters = escaped !== written;
           if (textKeepsDelimiters) text = escaped ?? textWritten;
         }
