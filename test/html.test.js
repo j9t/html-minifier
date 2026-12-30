@@ -7976,7 +7976,9 @@ describe('HTML', () => {
       [/!\{[^}]+\}[a-z]/, '!{a}', ''],
       [/\{\{[^}]+\}\}[a-z]/, '{{a}}', ''],
       [/\{\{[^}]+\}\}[a-z]\}\}/, '{{a}}', '}}'],
-      [/\{\{[^}]+\}\}x[\s\S]*?\}\}/, '{{a}}', '}}']
+      [/\{\{[^}]+\}\}x[\s\S]*?\}\}/, '{{a}}', '}}'],
+      // The second alternative has an opening delimiter of its own
+      [/\{\{|x[^}]*\}\}/, '', '}}']
     ])) {
       const ignoreCustomFragments = [pattern];
       const style = `<style>a{content:"${code}\\78 ${end}"}</style>`;

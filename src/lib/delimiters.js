@@ -7,7 +7,7 @@
  * output instead could break actual template code next to it.
  */
 
-import { findLiteralsCSS, findLiteralsJS, replaceCustomFragments, toFragment } from './fragments.js';
+import { findLiteralsCSS, findLiteralsJS, hasTopLevelAlternation, replaceCustomFragments, toFragment } from './fragments.js';
 import { identity, isThenable } from './utils.js';
 
 /** @import { ProcessedOptions } from './options.js' */
@@ -90,7 +90,7 @@ const RE_UNESCAPABLE = /^(?:&#?\w+;?|[\x80-\x9f]|\s*u[\da-f]{32}\d+u[\da-f]{32}\
  */
 function isCovered(source) {
   const [match, excluded = '', lazy, rawClose = ''] = RE_PATTERN_COVERED.exec(source) ?? [];
-  if (match === undefined) return false;
+  if (match === undefined || hasTopLevelAlternation(source)) return false;
   const text = source.replace(RE_ESCAPE_PATTERN, '');
   const closePattern = rawClose.replace(RE_ESCAPE_PATTERN, '');
   return pairsDefault.some(([open, close]) => close === closePattern && text.startsWith(open)) &&
