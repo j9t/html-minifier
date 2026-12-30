@@ -114,13 +114,14 @@ const pluginNamespacesHTML = {
 };
 
 // SVGO writes CDATA sections as they are, so one that holds a `]]>` or an end tag that ends a
-// `noscript` element around the SVG (from a style sheet’s strings) is written as text instead
+// `noscript` element around the SVG or an HTML `style` element in it (from a style sheet’s
+// strings) is written as text instead
 const pluginCDATAEnd = {
   name: 'escapeCDATAEnd',
   fn: () => ({
     cdata: {
       enter: (/** @type {{type: string, value: string}} */ node) => {
-        if (node.value.includes(']]>') || node.value.search(RE_FALLBACK_END) !== -1) {
+        if (node.value.includes(']]>') || node.value.search(RE_FALLBACK_END) !== -1 || /<\/style/i.test(node.value)) {
           node.type = 'text';
         }
       }
