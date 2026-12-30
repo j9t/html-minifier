@@ -138,6 +138,13 @@ describe('SVG and MathML', () => {
     assert.strictEqual(await minify('<svg version="1.1"><stop offset="0"/></svg>'), '<svg version="1.1"><stop offset="0"/></svg>');
   });
 
+  test('Keeps end tags of start tags kept as written under `selfCloseForeignElements`', async () => {
+    // A slash would become part of the value, and leave the element open
+    const input = `<svg><g x=${'a'.repeat(21000)}"></g><path d="M0 0"/></svg>`;
+    const options = { continueOnParseError: true, customAttrSurround: [[/\{\{a\}\}/, /\{\{b\}\}/]], selfCloseForeignElements: true };
+    assert.strictEqual(await minify(input, /** @type {any} */ (options)), input);
+  });
+
   test('Self-closes empty foreign elements under `selfCloseForeignElements`', async () => {
     const options = { selfCloseForeignElements: true };
     assert.strictEqual(await minify('<svg><path d="M0 0"></path><g><use href="#a"></use></g><stop offset=".5" ></stop><g></g></svg>', options), '<svg><path d="M0 0"/><g><use href="#a"/></g><stop offset=".5"/><g/></svg>');

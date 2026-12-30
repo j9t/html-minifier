@@ -1084,6 +1084,8 @@ async function minifyHTML(value, options, partialMarkup) {
   let transparentGapPending = false;
   let transparentDepth = 0;
   let currentTag = '';
+  // Whether that tag is kept as written, so that it may end in a value a slash would become part of
+  let currentTagWritten = false;
   /** @type {Array<{name: string, value?: string, quote?: string, customAssign?: string, customOpen?: string, customClose?: string}>} */
   let currentAttrs = [];
   /** @type {OpenElementStack<{tag: string}>} */
@@ -2612,6 +2614,7 @@ async function minifyHTML(value, options, partialMarkup) {
       const charsBefore = currentChars;
       const charsPrevTagBefore = charsPrevTag;
       currentTag = tag;
+      currentTagWritten = written !== undefined;
       charsPrevTag = tag;
       // An empty element that doesn’t render leaves the text before it in play
       if (!inlineTextSet.has(lowerTag || tag) && !inlineElementsTransparentVoid.has(lowerTag || tag)) {
@@ -2922,7 +2925,7 @@ async function minifyHTML(value, options, partialMarkup) {
         currentTag = '';
         isElementEmpty = !hasChars;
       }
-      selfCloses &&= isElementEmpty;
+      selfCloses &&= isElementEmpty && !currentTagWritten;
       // A stray end tag has no open element of its own
       let openElement;
       if (options.removeEmptyElements && openElements.length) {
