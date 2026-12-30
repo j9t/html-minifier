@@ -252,9 +252,12 @@ function isThenable(value) {
   return value != null && typeof value === 'object' && typeof /** @type {any} */ (value).then === 'function';
 }
 
+const RE_NON_ASCII = /[^\0-\x7F]/;
+
+// Only ASCII letters, as in HTML names: Unicode has the Kelvin sign (U+212A) become a `k`
 /** @param {string} value */
 function lowercase(value) {
-  return value.toLowerCase();
+  return RE_NON_ASCII.test(value) ? value.replace(/[A-Z]+/g, letters => letters.toLowerCase()) : value.toLowerCase();
 }
 
 // Option name to CLI flag name (names are ASCII, so no Unicode handling is needed)

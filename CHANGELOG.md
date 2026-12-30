@@ -4,6 +4,13 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.1] - 2026-12-30
+
+### Fixed
+
+* Fixed cross-site scripting through attributes that browsers read differently ([GHSA-x6ww-q363-r3h3](https://github.com/j9t/html-minifier/security/advisories/GHSA-x6ww-q363-r3h3)—thanks [@Farinassi](https://github.com/Farinassi))
+* Fixed `continueOnParseError` ending unquoted attribute values at quotes, which browsers read as part of them (e.g., `style=background-image:url('…')`)
+
 ## [5.8.0] - 2026-12-30
 
 ### Fixed

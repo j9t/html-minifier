@@ -5,8 +5,9 @@
  * http://erik.eae.net/simplehtmlparser/simplehtmlparser.js
  */
 
-import { findAttr, isThenable, isQuirksDoctype, isWhitespaceCode, embedSource, matchCommentEnd } from './lib/utils.js';
+import { findAttr, isThenable, isQuirksDoctype, embedSource, lowercase, matchCommentEnd } from './lib/utils.js';
 import { endlessRawTextElements, escapableRawTextElements, fallbackElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_WS_ONLY } from './lib/constants.js';
+import { isAsciiWhitespace } from './lib/whitespace.js';
 
 /** @import { HTMLAttribute } from './lib/attributes.js' */
 
@@ -54,32 +55,33 @@ import { endlessRawTextElements, escapableRawTextElements, fallbackElements, for
  * });
  */
 
-// Regular expressions for parsing tags and attributes
-const singleAttrIdentifier = /([^\s"'<>/=]+)/;
+// Regular expressions for parsing tags and attributes, where only the whitespace of HTML separates:
+// Browsers read what else `\s` matches as part of names
+const singleAttrIdentifier = /([^ \t\n\f\r"'<>/=]+)/;
 // Lenient attribute name pattern for `continueOnParseError`:
 // Quotes in names are parse errors that browsers keep in the name
-const singleAttrIdentifierLenient = /([^\s<>/=]+)/;
+const singleAttrIdentifierLenient = /([^ \t\n\f\r<>/=]+)/;
 const singleAttrAssigns = [/=/];
 const singleAttrValues = [
   // Repeated closing quotes go with the value, unless they run into a name, which they then start
-  /"([^"]*)"(?:"+(?![^\s/>]))?/.source,
-  /'([^']*)'(?:'+(?![^\s/>]))?/.source,
+  /"([^"]*)"(?:"+(?![^ \t\n\f\r/>]))?/.source,
+  /'([^']*)'(?:'+(?![^ \t\n\f\r/>]))?/.source,
   // Attr value, no quotes (strict: excludes `=` per HTML spec)
   /([^ \t\n\f\r"'`=<>]+)/.source
 ];
-// Lenient unquoted value pattern for `continueOnParseError`: Allows `<`, `=`, and backticks per
-// HTML error-recovery rules (all are parse errors in unquoted-attribute-value state but appended to
-// the value); `"` and `'` remain excluded—permitting them requires broader test coverage
-const singleAttrValueLenientUnquoted = /([^ \t\n\f\r"'>]+)/.source;
+// Lenient unquoted value pattern for `continueOnParseError`: Allows `<`, `=`, backticks, and quotes
+// per HTML error-recovery rules (all are parse errors in unquoted-attribute-value state but
+// appended to the value), other than a quote at the start, which opens a quoted value
+const singleAttrValueLenientUnquoted = /([^ \t\n\f\r"'>][^ \t\n\f\r>]*)/.source;
 // The characters the lenient pattern takes in beyond the strict one, each a parse error
-const RE_UNQUOTED_VALUE_ERROR = /[<=`]/;
+const RE_UNQUOTED_VALUE_ERROR = /[<=`"']/;
 const RE_ATTR_NAME_QUOTE = /["']/;
 // An attribute name and `=`, for reading a quoted value too long for the attribute pattern
-const RE_ATTR_NAME_ASSIGN = /^\s*([^\s"'<>/=]+)\s*=\s*/;
+const RE_ATTR_NAME_ASSIGN = /^[ \t\n\f\r]*([^ \t\n\f\r"'<>/=]+)[ \t\n\f\r]*=[ \t\n\f\r]*/;
 // The rest of an unquoted value, strict and lenient, as one character class read in a single
 // pass from where the attribute window cut the value short
 const RE_UNQUOTED_VALUE_REST = new RegExp(/** @type {string} */ (singleAttrValues[2]).slice(1, -2) + '*', 'y');
-const RE_UNQUOTED_VALUE_REST_LENIENT = new RegExp(singleAttrValueLenientUnquoted.slice(1, -2) + '*', 'y');
+const RE_UNQUOTED_VALUE_REST_LENIENT = /[^ \t\n\f\r>]*/y;
 // https://www.w3.org/TR/1999/REC-xml-names-19990114/#NT-QName
 const qnameCapture = (function () {
   // https://www.npmjs.com/package/ncname
@@ -96,6 +98,8 @@ const RE_TAG_START = /^<\/?[a-z]/i;
 const RE_MARKUP_START = /^<(?:\/?[a-z]|!)/i;
 // Markup past the start of the input
 const RE_MARKUP_WITHIN = /<(?:\/|!|[a-z])/i;
+// The rest of an attribute name the attribute window cut short
+const RE_ATTR_NAME_REST = /[^ \t\n\f\r<>/=]*/y;
 const RE_ASSIGN_IGNORE = /=\s*<!-- htmlmin:ignore -->/;
 const RE_ATTR_NAME_END = /[ \t\n\f\r/>=]/;
 
@@ -310,7 +314,7 @@ function buildAttrRegex(handler) {
   const attrValues = [singleAttrValues[0], singleAttrValues[1], unquotedValue];
   const attrName = handler.continueOnParseError ? singleAttrIdentifierLenient : singleAttrIdentifier;
   let pattern = attrName.source +
-    '(?:\\s*(' + joinSingleAttrAssigns(handler) + ')' +
+    '(?:[ \\t\\n\\f\\r]*(' + joinSingleAttrAssigns(handler) + ')' +
     '[ \\t\\n\\f\\r]*(?:' + attrValues.join('|') + '))?';
   if (handler.customAttrSurround) {
     if (!Array.isArray(handler.customAttrSurround)) {
@@ -323,15 +327,15 @@ function buildAttrRegex(handler) {
         throw new Error('`customAttrSurround` entries must be `[RegExp, RegExp]` pairs');
       }
       attrClauses[i] = '(?:' +
-        '(' + embedSource(pair[0]) + ')\\s*' +
+        '(' + embedSource(pair[0]) + ')[ \\t\\n\\f\\r]*' +
         pattern +
-        '\\s*(' + embedSource(pair[1]) + ')' +
+        '[ \\t\\n\\f\\r]*(' + embedSource(pair[1]) + ')' +
         ')';
     }
     attrClauses.push('(?:' + pattern + ')');
     pattern = '(?:' + attrClauses.join('|') + ')';
   }
-  return new RegExp('^\\s*' + pattern);
+  return new RegExp('^[ \\t\\n\\f\\r]*' + pattern);
 }
 
 // Compiled attribute regexes, the sticky one (`y`) for matching at a position in the whole
@@ -449,6 +453,9 @@ export class HTMLParser {
 
     // An attribute window shared by attributes, re-sliced only when parsing leaves it;
     // custom patterns rule it out, as where its edge cuts one off, an alternative can match
+    const surroundOpen = isEmptyOption(handler.customAttrSurround)
+      ? null
+      : new RegExp('^[ \\t\\n\\f\\r]*(?:' + /** @type {RegExp[][]} */ (handler.customAttrSurround).map(pair => '(?:' + embedSource(/** @type {RegExp} */ (pair[0])) + ')').join('|') + ')');
     const sharesAttrWindow = isEmptyOption(handler.customAttrAssign) && isEmptyOption(handler.customAttrSurround);
     let attrWindowStart = -1;
     let attrWindowEnd = -1;
@@ -699,7 +706,7 @@ export class HTMLParser {
     // Whether the text from `textStart` is all such an element holds; kept out of the parse
     // loop, which slows down with every line it grows by
     const isSource = (/** @type {number} */ textStart) =>
-      sourcePos === textStart && fullHtml.charCodeAt(pos + 1) === 47 && matchEndTag(pos)?.name.toLowerCase() === lastTagLower;
+      sourcePos === textStart && fullHtml.charCodeAt(pos + 1) === 47 && lowercase(matchEndTag(pos)?.name ?? '') === lastTagLower;
 
     // In foreign content, text runs through CDATA sections, and one without an end to the
     // end of the input (-1)
@@ -968,7 +975,7 @@ export class HTMLParser {
           } else if (nextCode === 47 && hasCloseAtOrAfter(pos)) {
             const nextEndTagMatch = matchEndTag(pos);
             if (nextEndTagMatch) {
-              nextTag = isDroppedEndTag(nextEndTagMatch.name.toLowerCase()) ? '' : '/' + nextEndTagMatch.name.toLowerCase();
+              nextTag = isDroppedEndTag(lowercase(nextEndTagMatch.name)) ? '' : '/' + lowercase(nextEndTagMatch.name);
               nextAttrs = emptyAttrs;
               cachedNextEndTag = { match: nextEndTagMatch, pos };
             } else {
@@ -1080,13 +1087,13 @@ export class HTMLParser {
 
     // Whether `=` follows a bare attribute name ending at `posAfterName`
     function isAssignAfter(/** @type {number} */ posAfterName) {
-      return /^\s*=/.test(fullHtml.slice(posAfterName, posAfterName + 50));
+      return /^[ \t\n\f\r]*=/.test(fullHtml.slice(posAfterName, posAfterName + 50));
     }
 
     // Whether something other than `=` follows a bare attribute name ending at `posAfterName`,
     // within the same look-ahead, so that no value can belong to it
     function isBareNameEnded(/** @type {number} */ posAfterName) {
-      return /^\s*[^\s=]/.test(fullHtml.slice(posAfterName, posAfterName + 50));
+      return /^[ \t\n\f\r]*[^ \t\n\f\r=]/.test(fullHtml.slice(posAfterName, posAfterName + 50));
     }
 
     // A quoted attribute read from the full input, where the attribute pattern’s window cuts it off
@@ -1102,7 +1109,7 @@ export class HTMLParser {
       let attrEnd = closeQuote + 1;
       while (fullHtml[attrEnd] === quoteChar) attrEnd++;
       const codeAfter = fullHtml.charCodeAt(attrEnd);
-      if (attrEnd < fullLength && !isWhitespaceCode(codeAfter) && codeAfter !== 47 && codeAfter !== 62) {
+      if (attrEnd < fullLength && !isAsciiWhitespace(codeAfter) && codeAfter !== 47 && codeAfter !== 62) {
         attrEnd = closeQuote + 1;
       }
       /** @type {Array<string | undefined>} */
@@ -1123,7 +1130,7 @@ export class HTMLParser {
         const name = args[baseIndex];
         // Double-quoted (`baseIndex + 2`), single-quoted (`+ 3`), or unquoted (`+ 4`)
         const value = args[baseIndex + 2] ?? args[baseIndex + 3] ?? args[baseIndex + 4];
-        return { name: name?.toLowerCase() ?? '', value };
+        return { name: lowercase(name ?? ''), value };
       }).filter(attr => attr.name));
     }
 
@@ -1167,7 +1174,7 @@ export class HTMLParser {
     function matchTagClose(/** @type {number} */ currentPos) {
       let scan = currentPos;
       let code = fullHtml.charCodeAt(scan);
-      while (isWhitespaceCode(code)) {
+      while (isAsciiWhitespace(code)) {
         code = fullHtml.charCodeAt(++scan);
       }
       if (code === 62) { // `>`
@@ -1188,13 +1195,16 @@ export class HTMLParser {
       const match = {
         tagName,
         // Once per tag, for the look-ahead as well as for the start tag itself
-        lowerTagName: tagName.toLowerCase(),
+        lowerTagName: lowercase(tagName),
         attrs: [],
         advance: 0
       };
       let consumed = 1 + tagName.length;
       let currentPos = startPos + consumed;
       let close, attr;
+      // Up to where the window reached that an opening `customAttrSurround` pattern was read in
+      // without its closing one, which may be past it
+      let surroundWindowEnd = Infinity;
 
       // Caps the input the attribute regex sees, against catastrophic backtracking on huge values
       const MAX_ATTR_PARSE_LENGTH = 20000; // 20 KB should be enough for any reasonable tag
@@ -1231,8 +1241,21 @@ export class HTMLParser {
           }
           if (!attr) {
             // Create a temporary substring only for attribute parsing (limited for safety)
-            const searchStr = fullHtml.substring(currentPos, currentPos + MAX_ATTR_PARSE_LENGTH);
+            let searchStr = fullHtml.substring(currentPos, currentPos + MAX_ATTR_PARSE_LENGTH);
             attr = searchStr.match(attribute);
+
+            // A name up to the window’s end is read again whole, and with what follows,
+            // as its rest would otherwise become another attribute
+            if (attr && attr[baseIndex + 1] === undefined && attr[0].length > searchStr.length - 100) {
+              RE_ATTR_NAME_REST.lastIndex = currentPos + attr[0].length;
+              const nameRest = RE_ATTR_NAME_REST.exec(fullHtml)?.[0] ?? '';
+              searchStr = fullHtml.substring(currentPos, currentPos + attr[0].length + nameRest.length + MAX_ATTR_PARSE_LENGTH);
+              attr = searchStr.match(attribute);
+            }
+
+            if (surroundOpen && attr?.[baseIndex] !== undefined && surroundOpen.test(searchStr)) {
+              surroundWindowEnd = Math.min(surroundWindowEnd, currentPos + searchStr.length);
+            }
 
             // If input was limited and there’s a match, check if the value might be truncated
             if (attr) {
@@ -1245,7 +1268,7 @@ export class HTMLParser {
                 const rest = unquotedRest.exec(fullHtml)?.[0] ?? '';
                 attr[0] += rest;
                 attr[baseIndex + 4] = unquotedValue + rest;
-              } else if (attrEnd > MAX_ATTR_PARSE_LENGTH - 100) {
+              } else if (attrEnd > searchStr.length - 100) {
                 // If the match ends near the limit, a quoted value might be truncated,
                 // so extract the attribute manually
                 attr = readLongQuotedAttr(currentPos, searchStr) ?? attr;
@@ -1278,6 +1301,9 @@ export class HTMLParser {
         match.unarySlash = (close & 1) ? '/' : '';
         consumed += close >> 1;
         match.advance = consumed;
+        if (startPos + consumed > surroundWindowEnd) {
+          match.written = fullHtml.slice(startPos + 1 + tagName.length, startPos + consumed - 1);
+        }
         return match;
       }
       return undefined;
@@ -1788,7 +1814,7 @@ export class HTMLParser {
       docModeSettable = false;
       endTagDropped = false;
       let stackIndex;
-      const lowerTagName = tagName ? tagName.toLowerCase() : '';
+      const lowerTagName = lowercase(tagName);
 
       // As with the start tags that break out of foreign content
       if (tag && (lowerTagName === 'p' || lowerTagName === 'br') && namespaceInside(stack[stack.length - 1])) {

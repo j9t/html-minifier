@@ -180,25 +180,11 @@ function deduplicateAttributes(attrs, caseSensitive) {
   // which are faster compared with each other than in a set
   let hasDuplicates = false;
   if (attrs.length <= 8) {
-    // `İ` (U+0130) is the only character whose lowercase is longer than itself; if no
-    // name holds one, names of different lengths can never match in lowercase, and the
-    // check below can rule them out without lowercasing
-    let lengthRulesOut = !caseSensitive;
-    if (lengthRulesOut) {
-      for (const attr of attrs) {
-        if (attr.name.includes('İ')) {
-          lengthRulesOut = false;
-          break;
-        }
-      }
-    }
     for (let i = 1; i < attrs.length && !hasDuplicates; i++) {
       const name = /** @type {HTMLAttribute} */ (attrs[i]).name;
       for (let j = 0; j < i; j++) {
         const other = /** @type {HTMLAttribute} */ (attrs[j]).name;
-        if (name === other || (!caseSensitive &&
-            !(lengthRulesOut && name.length !== other.length) &&
-            name.toLowerCase() === other.toLowerCase())) {
+        if (name === other || (!caseSensitive && name.length === other.length && lowercase(name) === lowercase(other))) {
           hasDuplicates = true;
           break;
         }
@@ -207,7 +193,7 @@ function deduplicateAttributes(attrs, caseSensitive) {
   } else {
     const seen = new Set();
     for (const attr of attrs) {
-      const key = caseSensitive ? attr.name : attr.name.toLowerCase();
+      const key = caseSensitive ? attr.name : lowercase(attr.name);
       if (seen.has(key)) {
         hasDuplicates = true;
         break;
@@ -224,7 +210,7 @@ function deduplicateAttributes(attrs, caseSensitive) {
 
   for (let i = 0; i < attrs.length; i++) {
     const attr = /** @type {HTMLAttribute} */ (attrs[i]);
-    const key = caseSensitive ? attr.name : attr.name.toLowerCase();
+    const key = caseSensitive ? attr.name : lowercase(attr.name);
 
     if (!seen.has(key)) {
       seen.add(key);
