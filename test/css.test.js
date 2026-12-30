@@ -294,15 +294,11 @@ describe('CSS', () => {
       '<style>@scope (.poem) { white-space: pre-line; p { color: red } }</style>',
       '<style>@scope (.poem) { color: red }</style>',
       // Valid declarations before an invalid one
-      '<style>a { color: red; *zoom: 1 } b { top: 0 }</style>',
       '<style>a { color: red; *zoom: 1; margin: 0 }</style>',
-      '<style>@media print { a { color: red; *zoom: 1 } }</style>',
       '<style>a { color: red; @keyframes b { from { top: 0 } } margin: 0 }</style>',
       '<style>a { color: red; @property --b { syntax: "invalid"; inherits: false } margin: 0 }</style>',
       // CDATA markers in comments and strings, which browsers don’t read as such
-      '<style>/*<![CDATA[*/ a { color: red; *zoom: 1 } /*]]>*/</style>',
       '<style>a { content: "<![CDATA[ ]]>"; *zoom: 1 }</style>',
-      '<style>.a\\"b { top: 0 } p { color: red; *zoom: 1 } a { content: "<![CDATA[ ]]>" }</style>',
       '<p style="color: red; *zoom: 1">a</p>',
       '<p style="color: red; *zoom: 1; margin: 0">a</p>'
     ];
@@ -312,6 +308,68 @@ describe('CSS', () => {
       assert.strictEqual(output, input);
       assert.ok(logs.some(message => message.startsWith('Warning: Lightning CSS reported invalid CSS')), input);
     }
+  });
+
+  test('Keeps only the rules as written that Lightning CSS can’t read', async () => {
+    const cases = [
+      ['a { color: red; *zoom: 1 } b { top: 0 }', 'a { color: red; *zoom: 1 }b{top:0}'],
+      ['b { top: 0 }\n\na, { color: red }\n\ni { top: 0 }', 'b{top:0}a, { color: red }i{top:0}'],
+      ['b { top: 0 } @media print and(width > 1px) { a { top: 0 } } i { top: 0 }', 'b{top:0}@media print and(width > 1px) { a { top: 0 } }i{top:0}'],
+      // Within rules that group others
+      ['@media print { a { color: red; *zoom: 1 } b { top: 0 } }', '@media print{a { color: red; *zoom: 1 }b{top:0}}'],
+      ['@media print { @supports (top: 0) { a, { top: 0 } b { top: 0 } } } i { top: 0 }', '@media print{@supports (top:0){a, { top: 0 }b{top:0}}}i{top:0}'],
+      // What looks like the end of a rule, but isn’t
+      ['a { content: "}"; background: url(}); /* } */ *zoom: 1; top: 0 } b { top: 0 }', 'a { content: "}"; background: url(}); /* } */ *zoom: 1; top: 0 }b{top:0}'],
+      ['a { background: \\75 rl(}); *zoom: 1; top: 0 } b { top: 0 }', 'a { background: \\75 rl(}); *zoom: 1; top: 0 }b{top:0}'],
+      ['a:not(}, ) { top: 0 } b { top: 0 }', 'a:not(}, ) { top: 0 }b{top:0}'],
+      // Stray characters belong to the next rule
+      ['a { top: 0 } } b { top: 0 } i { top: 0 }', 'a{top:0}} b { top: 0 }i{top:0}'],
+      // Positions count UTF-16 code units, and all line breaks
+      ['/* 😀 */ b { top: 0 }\f/* 😀 */ a, { top: 0 } i { top: 0 }', 'b{top:0}a, { top: 0 }i{top:0}'],
+      // Comments around rules
+      ['/*<![CDATA[*/ a { color: red; *zoom: 1 } /*]]>*/', 'a { color: red; *zoom: 1 }'],
+      ['.a\\"b { top: 0 } p { color: red; *zoom: 1 } a { content: "<![CDATA[ ]]>" }', '.a\\"b{top:0}p { color: red; *zoom: 1 }a{content:"<![CDATA[ ]]>"}']
+    ];
+    for (const [input, output] of cases) {
+      const logs = [];
+      assert.strictEqual(
+        await minify(`<style>${input}</style>`, { minifyCSS: true, log: message => logs.push(String(message)) }),
+        `<style>${output}</style>`
+      );
+      assert.ok(logs.some(message => message.startsWith('Warning: Lightning CSS reported invalid CSS')), input);
+    }
+  });
+
+  test('Keeps the order of rules around those kept as written', async () => {
+    assert.strictEqual(
+      await minify('<style>a { top: 0 } a { color: red; *zoom: 1 } a { margin: 0 }</style>', { minifyCSS: true }),
+      '<style>a{top:0}a { color: red; *zoom: 1 }a{margin:0}</style>'
+    );
+    const inputs = [
+      // Lightning CSS moves layers across other rules, which may change their order
+      '<style>@layer a; @supports foo { @layer b { a { top: 0 } } } @layer c;</style>',
+      '<style>@layer a; @l\\61yer b ] ; @layer c; a { top: 0 }</style>',
+      // A rule the end of the style sheet or the group ends could take in what follows
+      '<style>b { top: 0 } a { color: red; *zoom: 1; top: 0</style>',
+      '<style>@media print { b { top: 0 } foo } @media print { a { top: 0 } }</style>'
+    ];
+    for (const input of inputs) {
+      assert.strictEqual(await minify(input, { minifyCSS: true }), input);
+    }
+  });
+
+  test('Keeps rules alone that only mention at-rules in strings and comments', async () => {
+    assert.strictEqual(
+      await minify('<style>a { top: 0 } a, { content: "@layer" /* @import */ } a { left: 0 }</style>', { minifyCSS: true }),
+      '<style>a{top:0}a, { content: "@layer" /* @import */ }a{left:0}</style>'
+    );
+  });
+
+  test('Removes unused CSS around rules kept as written', async () => {
+    assert.strictEqual(
+      await minify('<style>.a { top: 0 } .b, { top: 0 } .c { top: 0 } .d, .a { left: 0 }</style><p class="a">x</p>', { minifyCSS: true, removeUnusedCSS: true }),
+      '<style>.a{top:0}.b, { top: 0 }.a{left:0}</style><p class="a">x</p>'
+    );
   });
 
   test('Minifies CSS whose warnings cost no valid declarations', async () => {
@@ -334,7 +392,7 @@ describe('CSS', () => {
     const logs = [];
     const output = await minify(input, { minifyCSS: true, log: message => logs.push(String(message)) });
 
-    assert.strictEqual(output, input, 'The style sheet should be kept, as warnings don’t tell what else was dropped');
+    assert.strictEqual(output, input, 'The rule should be kept, as warnings don’t tell what else was dropped');
     assert.ok(
       logs.some(message => message.startsWith('Warning: Lightning CSS reported invalid CSS')),
       'The rule should be reported through `log`'
@@ -679,6 +737,19 @@ describe('CSS', () => {
       await assertLinearGrowth(count => collectUsedSymbols('<style>' + '</style\t'.repeat(count), true), 8000, 'Scanning');
     });
 
+    test('Scans strings that are never closed in linear time', async () => {
+      for (const quote of ['\'', '"', '`']) {
+        await assertLinearGrowth(count => collectUsedSymbols(`<script>${quote}${`\\${quote}`.repeat(count)}</script>`, true), 8000, `Scanning ${quote}`);
+      }
+    });
+
+    test('Reads strings after quotes that close nothing', () => {
+      const used = collectUsedSymbols('<script>// Don\'t \\\' "a:b"\nx(\'c:d\', `e\n\\`f:g`)</script>', true);
+      for (const name of ['a:b', 'c:d', '\\`f:g']) {
+        assert.ok(used.has(name), name);
+      }
+    });
+
     test('Finds style sheets, scripts, and elements in any ASCII case', () => {
       // A length-changing character must not shift where the bodies are found
       for (const prefix of ['', '<p title="İ">x</p>']) {
@@ -955,6 +1026,144 @@ describe('CSS', () => {
 
       const reverse = styleOf(await minify(style('.footer{color:red}footer{color:blue}') + '<p class="footer"></p>', { minifyCSS: true, removeUnusedCSS: true }));
       assert.strictEqual(reverse, '.footer{color:red}');
+    });
+
+    test('Removes selectors for hyphenated attributes the document doesn’t name', async () => {
+      const options = { minifyCSS: true, removeUnusedCSS: true };
+      const sheet = style('p,[data-gone=a],p[x-gone] p{color:red}[aria-gone]{top:0}[DATA-Kept]{left:0}');
+
+      assert.strictEqual(styleOf(await minify(sheet + '<p data-kept></p>', options)), 'p{color:red}[DATA-Kept]{left:0}');
+      // The CSS cache outlives a `minify()` call
+      assert.strictEqual(
+        styleOf(await minify(sheet + '<p DATA-GONE=b x-gone></p>', options)),
+        'p,[data-gone=a],p[x-gone] p{color:red}'
+      );
+    });
+
+    test('Keeps selectors for attributes that markup or inline scripts may set', async () => {
+      const sheet = style('[data-menu-open]{color:red}');
+      const sources = [
+        '<p :data-menu-open="isOpen"></p>',
+        '<p x-bind="{ \'data-menu-open\': isOpen }"></p>',
+        '<script>x.setAttribute("data-menu-open", "")</script>',
+        '<script>x.dataset.menuOpen = ""</script>',
+        '<svg><script>x.setAttribute("data&#45;menu-open", "")</script></svg>'
+      ];
+      for (const source of sources) {
+        assert.strictEqual(styleOf(await minify(sheet + source, { minifyCSS: true, removeUnusedCSS: true })), '[data-menu-open]{color:red}', source);
+      }
+      assert.strictEqual(
+        styleOf(await minify(style('[aria-expanded]{color:red}') + '<script>x.ariaExpanded = "true"</script>', { minifyCSS: true, removeUnusedCSS: true })),
+        '[aria-expanded]{color:red}'
+      );
+      assert.strictEqual(
+        styleOf(await minify(sheet + '<script>x.dataset.menuOpen = ""</script>', { minifyCSS: true, removeUnusedCSS: { scripts: false } })),
+        ''
+      );
+    });
+
+    test('Keeps selectors for what event handler attributes name, unless `scripts` is disabled', async () => {
+      const cases = [
+        ['[data-active]{color:red}', 'this.dataset.active = 1'],
+        ['[data-active]{color:red}', 'this.data&#115;et.active = 1'],
+        ['.active{color:red}', 'this.classList.add(&quot;active&quot;)'],
+        ['.md\\:flex{color:red}', 'this.classList.add(\'md:flex\')'],
+        ['dialog{color:red}', 'document.createElement(\'dialog\')']
+      ];
+      for (const [css = '', handler] of cases) {
+        const input = style(css) + `<button onclick="${handler}">x</button>`;
+        assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: true })), css, handler);
+        assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: { scripts: false } })), '', handler);
+      }
+    });
+
+    test('Keeps selectors for names that scripts write with escapes', async () => {
+      const css = '[data-active]{color:red}';
+      const names = ['data\\x2dactive', 'data\\u002Dactive', 'data\\u{2d}active', 'data\\55active', 'data\\-active', 'data-\\x61ctive', 'data-\\\nactive'];
+      for (const name of names) {
+        for (const markup of [`<script>x.setAttribute('${name}', '')</script>`, `<p onclick="x.setAttribute('${name}', '')"></p>`]) {
+          assert.strictEqual(styleOf(await minify(style(css) + markup, { minifyCSS: true, removeUnusedCSS: true })), css, markup);
+        }
+      }
+      assert.strictEqual(
+        styleOf(await minify(style('.active,.gone{color:red}') + '<script>x.classList.add("\\x61ctive", "\\u{ffffff}")</script>', { minifyCSS: true, removeUnusedCSS: true })),
+        '.active{color:red}'
+      );
+      // The escaped backslash doesn’t escape the line break, nor what follows it
+      assert.strictEqual(
+        styleOf(await minify(style('.md\\:flex{color:red}') + '<script>x(`a\\\\\n`, "md:flex")</script>', { minifyCSS: true, removeUnusedCSS: true })),
+        '.md\\:flex{color:red}'
+      );
+      // Characters that only class names may hold, and quotes, which end names
+      for (const name of ['md\\x3aflex', 'md\\u003aflex', 'md\\u{3a}flex', 'md\\72flex', '<p class=\\u0022md:flex\\u0022>']) {
+        const input = style('.md\\:flex{color:red}') + `<script>x("${name}")</script>`;
+        assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: true })), '.md\\:flex{color:red}', name);
+      }
+      // Raw strings resolve no escapes
+      assert.strictEqual(
+        styleOf(await minify(style('.md\\\\x3aflex{color:red}') + '<script>x(String.raw`md\\x3aflex`)</script>', { minifyCSS: true, removeUnusedCSS: true })),
+        '.md\\\\x3aflex{color:red}'
+      );
+    });
+
+    test('Keeps selectors for attributes that scripts set through properties', async () => {
+      const cases = [
+        ['data-step-one', 'x.dataset.stepOne = 1'],
+        ['data-step-1', 'x.dataset["step-1"] = 1'],
+        ['data-step-1-a', 'x.dataset["step-1A"] = 1'],
+        ['data-1', 'x.dataset[1] = 1'],
+        ['data--1', 'x.dataset[-1] = 1'],
+        ['aria-labelledby', 'x.ariaLabelledByElements = [x]'],
+        ['aria-activedescendant', 'x.ariaActiveDescendantElement = x']
+      ];
+      for (const [name, script] of cases) {
+        const css = `[${name}]{color:red}`;
+        assert.strictEqual(styleOf(await minify(style(css) + `<script>${script}</script>`, { minifyCSS: true, removeUnusedCSS: true })), css, script);
+      }
+    });
+
+    test('Keeps selectors for what follows text that only looks like a style sheet', async () => {
+      const sheet = '<style>.active,[data-active]{color:red}</style>';
+      const sources = [
+        '<p title="<style>" class="active" data-active>x</p>',
+        '<p title="<style>" data-active class="active" data-z="</style>">x</p>',
+        "<p title='<style>' data-active class='active' data-z='</style>'>x</p>",
+        '<p title="<style>" lang=en class=active data-active data-z="</style>">x</p>',
+        '<p title="<style>" class=active data-active><!-- </style> --></p>',
+        '<p title="<b><style>" class=active data-active>x</p>',
+        '<!-- " --><script>x = "<p title=\\"";</script><p title="<style>" class=active data-active><!-- </style> --></p>',
+        '<!-- <style> --><p class="active" data-active>x</p><!-- </style> -->',
+        '<textarea><style></textarea><p class="active" data-active>x</p>',
+        '<svg><style/></svg><p class="active" data-active>x</p>'
+      ];
+      for (const source of sources) {
+        const output = await minify(source + sheet, { minifyCSS: true, removeUnusedCSS: true });
+        assert.ok(output.endsWith(sheet), output);
+      }
+    });
+
+    test('Removes unused rules from style sheets with strings that look like attributes', async () => {
+      for (const css of ['[data-absent="x=y"]{color:red}', '/* Don’t, don\'t */[data-absent="x"]{color:red}']) {
+        assert.strictEqual(styleOf(await minify(style(css), { minifyCSS: true, removeUnusedCSS: true })), '', css);
+      }
+      // Nor does what looks like a style sheet before keep any
+      for (const source of ['<p title="<style>">x</p>', '<!-- <style> -->', '<!-- x --!>', '<script>x("<style>")</script>', '<TITLE><style></TITLE>']) {
+        const output = await minify(source + '<STYLE>[data-absent]{color:red}p{top:0}</STYLE><p>x</p>', { minifyCSS: true, removeUnusedCSS: true });
+        assert.ok(output.includes('>p{top:0}</'), output);
+      }
+    });
+
+    test('Keeps selectors for attributes that can’t be judged', async () => {
+      // Browsers and scripts set `open` and the like without the document naming them
+      const css = '[open],[style*=color],[data-a\\:b],p:not([data-gone]){color:red}';
+      assert.strictEqual(styleOf(await minify(style(css) + '<p></p>', { minifyCSS: true, removeUnusedCSS: true })), css);
+    });
+
+    test('Keeps selectors for safelisted attributes', async () => {
+      const input = style('p,[data-late],[data-gone]{color:red}') + '<p></p>';
+
+      assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: { safelist: ['data-late'] } })), 'p,[data-late]{color:red}');
+      assert.strictEqual(styleOf(await minify(input, { minifyCSS: true, removeUnusedCSS: { safelist: [/^data-/] } })), 'p,[data-late],[data-gone]{color:red}');
     });
 
     test('Leaves selector lists in `@scope` style sheets alone', async () => {

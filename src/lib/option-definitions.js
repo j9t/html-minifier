@@ -205,7 +205,7 @@ const optionDefinitions = {
     type: 'boolean'
   },
   removeUnusedCSS: {
-    description: 'Remove CSS from `style` elements that name an element, class, or ID the document doesn’t reference—use with `--minify-css`, and `{"safelist": […]}` for names only external scripts use',
+    description: 'Remove CSS from `style` elements that name an element, class, ID, or attribute the document doesn’t reference—use with `--minify-css`, and `{"safelist": […]}` for names only external scripts use',
     type: 'jsonObject'
   },
   selfCloseForeignElements: {

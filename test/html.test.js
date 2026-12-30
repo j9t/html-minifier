@@ -5093,8 +5093,6 @@ describe('HTML', () => {
       '<style>@IMPORT <?= $u ?>; a { top: 0 }</style>',
       '<style>@charset <?= $c ?>; a { top: 0 }</style>',
       '<style>@charset "<?= $c ?>"; a { top: 0 }</style>',
-      '<style>@namespace <?= $n ?>; a { top: 0 }</style>',
-      '<style>@namespace svg <?= $u ?>; a { top: 0 }</style>',
       '<style>@import <?= $u ?></style>'
     ];
     for (const input of inputs) {
@@ -5107,6 +5105,8 @@ describe('HTML', () => {
       ['@import "<?= $u ?>"; a { top: 0 }', '@import "<?= $u ?>";a{top:0}'],
       ['@import url(<?= $u ?>); a { top: 0 }', '@import "<?= $u ?>";a{top:0}'],
       ['@import "a" <?= $m ?>; a { top: 0 }', '@import "a" <?= $m ?>;a{top:0}'],
+      ['@namespace <?= $n ?>; a { top: 0 }', '@namespace <?= $n ?>;a{top:0}'],
+      ['@namespace svg <?= $u ?>; a { top: 0 }', '@namespace svg <?= $u ?>;a{top:0}'],
       ['@media <?= $q ?> { a { top: 0 } }', '@media <?= $q ?> {a{top:0}}'],
       ['@layer <?= $l ?>; a { top: 0 }', '@layer <?= $l ?>;a{top:0}'],
       ['@font-face { src: url(<?= $u ?>) }', '@font-face{src:url(<?= $u ?>)}'],

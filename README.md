@@ -189,7 +189,7 @@ Options can be used in config files (camelCase) or via CLI flags (kebab-case wit
 | `removeOptionalTags`<br>`--remove-optional-tags` | [Remove optional tags](https://perfectionkills.com/experimenting-with-html-minifier/#remove_optional_tags) | `false` |
 | `removeRedundantAttributes`<br>`--remove-redundant-attributes` | [Remove attributes when value matches default](https://meiert.com/blog/optional-html/#toc-attribute-values) or has no effect (as well as `rel` keywords and `meta` elements without effect), unless a `style` element in the document selects on the attribute (external style sheets can’t be checked) | `false` |
 | `removeTagWhitespace`<br>`--remove-tag-whitespace` | Remove space between attributes whenever possible; **note that this will result in invalid HTML** | `false` |
-| `removeUnusedCSS`<br>`--remove-unused-css` | [Remove CSS from `style` elements](#unused-css-removal) that name an element, class, or ID the document doesn’t reference—use with `minifyCSS`, and `safelist` for names only external scripts use | `false` (could be `true`, `{ safelist, scripts }`) |
+| `removeUnusedCSS`<br>`--remove-unused-css` | [Remove CSS from `style` elements](#unused-css-removal) that name an element, class, ID, or attribute the document doesn’t reference—use with `minifyCSS`, and `safelist` for names only external scripts use | `false` (could be `true`, `{ safelist, scripts }`) |
 | `selfCloseForeignElements`<br>`--self-close-foreign-elements` | Self-close empty SVG and MathML elements (e.g., `<path d="…"></path>` → `<path d="…"/>`) | `false` |
 | `sortAttributes`<br>`--sort-attributes` | [Sort attributes by frequency](#sorting-attributes-and-style-classes) | `false` |
 | `sortClassNames`<br>`--sort-class-names` | [Sort style classes by frequency](#sorting-attributes-and-style-classes) | `false` |
@@ -348,7 +348,7 @@ Available Lightning CSS options when passed as an object:
 * `targets`: Oldest browser versions to support; without it, CSS is minified as written. Lightning CSS encodes versions as `major << 16` (e.g., `{ safari: 15 << 16 }`; a plain `15` means version 0.0.15); in a JSON configuration file, use the computed number (`983040` for 15). Projects already using Browserslist can convert their query with Lightning CSS’s `browserslistToTargets()`.
 * `unusedSymbols`: Array of class names, IDs, keyframe names, and CSS variables to remove.
 * `errorRecovery`: Boolean to skip invalid rules instead of throwing errors. This is disabled by default in Lightning CSS, but enabled in HM when the `continueOnMinifyError` option is set to `true` (the default). Explicitly setting `errorRecovery` in `minifyCSS` options will override this automatic behavior.
-  - What Lightning CSS takes issue with is reported through [the `log` hook](#api-only-options)—it passes some of it through (an unknown pseudo-class) and drops the rest, at times along with valid CSS. Where it might drop valid CSS, HM keeps the style sheet or attribute as written. Every document is reported on separately.
+  - What Lightning CSS takes issue with is reported through [the `log` hook](#api-only-options)—it passes some of it through (an unknown pseudo-class) and drops the rest, at times along with valid CSS. Where it might drop valid CSS, HM keeps the affected rule or `style` attribute as written, and minifies the rest of the style sheet. (Where a rule can’t be kept on its own, as with one that contains `@layer`, HM keeps the whole style sheet.) Every document is reported on separately.
 * `sourceMap`: Boolean to generate source maps.
 
 For advanced usage, you can also pass a function:
@@ -378,7 +378,7 @@ Note: Style sheets that Angular renders on the server (`style` elements with an 
 
 ### Unused CSS Removal
 
-`removeUnusedCSS` removes selectors from `style` elements that name an element, class, or ID the document doesn’t reference, as well as rules that are left without selectors. In `.used, .unused { … }`, only `.unused` goes. It needs to be used with `minifyCSS`, because the removal runs through Lightning CSS—passing `minifyCSS` a function of your own replaces that step, so the removal does not apply, either. Both cases are reported through [the `log` hook](#api-only-options). It doesn’t touch `style` or `media` attributes.
+`removeUnusedCSS` removes selectors from `style` elements that name an element, class, ID, or attribute the document doesn’t reference, as well as rules that are left without selectors. In `.used, .unused { … }`, only `.unused` goes. It needs to be used with `minifyCSS`, because the removal runs through Lightning CSS—passing `minifyCSS` a function of your own replaces that step, so the removal does not apply, either. Both cases are reported through [the `log` hook](#api-only-options). It doesn’t touch `style` or `media` attributes.
 
 ```js
 const result = await minify(html, {
@@ -387,7 +387,7 @@ const result = await minify(html, {
 });
 ```
 
-Elements are considered used when the markup contains them (`html`, `head`, and `body` always count, as do `tbody` and `tr` in tables, and `colgroup` with `col`) or when their name appears inside an inline `script` element, unless `scripts` is set to `false`. An element doesn’t count as a reference to a class of the same name, nor the other way around.
+Elements are considered used when the markup contains them (`html`, `head`, and `body` always count, as do `tbody` and `tr` in tables, and `colgroup` with `col`) or when their name appears inside an inline `script` element or event handler attribute, unless `scripts` is set to `false`. An element doesn’t count as a reference to a class of the same name, nor the other way around.
 
 Classes and IDs are considered used when they appear
 
@@ -395,21 +395,23 @@ Classes and IDs are considered used when they appear
 * in an attribute that references an ID (`for`, `headers`, `list`, `popovertarget`, `aria-controls`, and similar),
 * in a same-document fragment URL, as `href="#main"`, `<use href="#icon">`, or `usemap="#map"`, and in a `url(#gradient)` reference from any attribute,
 * anywhere in a `data-*` attribute value, or
-* anywhere inside an inline `script` element, unless `scripts` is set to `false`.
+* anywhere inside an inline `script` element or event handler attribute (like `onclick`), unless `scripts` is set to `false`.
 
 Classes and IDs are compared the way browsers match them, regardless of ASCII case in quirks mode, and exactly otherwise. Without a doctype, [the mode is unknown](#doctypes-and-quirks-mode), so case is ignored, too (except in `srcdoc`, which is never in quirks mode). `safelist` entries follow the same rule, while those for elements always apply regardless of case.
+
+Attributes are only judged when their name contains a hyphen, as in `[data-theme]`, `[aria-expanded="true"]`, or `[my-attribute]`. Browsers and scripts set others, like `open`, without the document naming them. They’re considered used when their name appears anywhere outside of style sheets, or when an inline script uses a property for them (as in `dataset.theme` or `ariaExpanded`), unless `scripts` is set to `false`. Their values don’t matter.
 
 Only a selector’s own compounds are judged: Names inside pseudo-classes and pseudo-elements, as in `:not(.unused)`, `:has(.unused)`, or `:host(.unused)`, keep their selector. Style sheets containing `@scope`—and all of them when [`minifyCSS` carries a Lightning CSS `visitor`](#css-minification) of your own—keep their selector lists whole and only lose rules whose selectors all go.
 
 Names carrying characters that end a CSS identifier—`md:flex`, `w-1/2`, `p-[3px]`—are matched as whole tokens, so utility-CSS class names survive whether they come from markup, a `data-*` value, or a string in an inline script.
 
-**Elements, classes, and IDs that only appear in external scripts cannot be detected.** A minifier sees one document, not the DOM that scripts later build from it, so a `dialog` that, say, a bundle.js creates, or a class it adds, looks exactly like one nobody uses. List those under `safelist`, as strings or regular expressions:
+**Elements, classes, and IDs that only appear in external scripts or framework attributes cannot be detected**, and neither can attributes that only external scripts set. A minifier sees one document, not the DOM that scripts later build from it, so a `dialog` that, say, a bundle.js creates, or a class or `data-theme` attribute it adds, looks exactly like one nobody uses. Framework attributes are those HTML doesn’t define, like `:class="{ 'is-open': open }"`, `x-on:click`, or `ng-class`—their values aren’t read. List such names under `safelist`, as strings or regular expressions:
 
 ```js
 const result = await minify(html, {
   minifyCSS: true,
   removeUnusedCSS: {
-    safelist: ['is-open', /^js-/, 'dialog'],
+    safelist: ['is-open', /^js-/, 'dialog', 'data-theme'],
     // Set to `false` to also drop rules only referenced from inline scripts
     scripts: true
   }
@@ -930,13 +932,13 @@ Note: This section assumes working with main dependencies installed (`npm i`).
 
 ### What to Fix
 
-An issue to be addressed should meet at least one of the following criteria:
+A bug or issue to be addressed should meet at least one of the following criteria:
 
 * It makes valid markup invalid.
 * It changes how valid markup or a real page renders or works.
 * It poses a security risk.
 
-Other problems, like those that only occur in constructed, invalid markup, may not be worth the code it takes to fix them. The [equivalence check](#equivalence-and-conformance-checks) keeps a list of known ones (test/equivalence/known-issues.json).
+Other problems, like those that only occur in constructed, invalid markup, may not be worth the code it takes to fix them. The [equivalence check](#equivalence-and-conformance-checks) keeps a list of known ones ([test/equivalence/known-issues.json](https://github.com/j9t/html-minifier/blob/main/test/equivalence/known-issues.json)).
 
 ### Local Server
 

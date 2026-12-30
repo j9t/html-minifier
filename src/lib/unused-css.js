@@ -2,7 +2,7 @@
  * Unused-CSS removal
  */
 
-import { findTagEnd } from './utils.js';
+import { findTagEnd, matchCommentEnd } from './utils.js';
 
 // Attributes whose values name elements by ID or hold space-separated ID lists
 const idReferenceAttributes = new Set([
@@ -49,7 +49,18 @@ const fragmentURLPattern = /url\(\s*['"]?#([^)'"\s]+)/gi;
 // Class names routinely carry characters that end a CSS identifier (`md:flex`,
 // `w-1/2`, `p-[3px]`), so scripts and `data-*` values contribute whole tokens
 // besides identifiers; quoted strings are where scripts keep such names
-const stringLiteralPattern = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
+const quotePattern = /['"`]/g;
+/** @type {Record<string, RegExp>} */
+const stringBodyPatterns = {
+  '\'': /[^'\\\n]*(?:\\.[^'\\\n]*)*/y,
+  '"': /[^"\\\n]*(?:\\.[^"\\\n]*)*/y,
+  '`': /[^`\\]*(?:\\.[^`\\]*)*/y
+};
+// Escapes in JavaScript strings that may stand for characters of names (`'data\x2dactive'`),
+// including octal ones and line continuations, and escaped backslashes, which start no other escape
+const scriptEscapePattern = /\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|u\{0*([\da-fA-F]{1,6})\}|([4-7][0-7]|1[0-7]{2})|([-\\])|\r?\n|\r)/g;
+// Characters that end names, or strings if resolved
+const nameEndPattern = /[\s"'`\\]/;
 
 // CSS identifiers may contain escapes (`.md\:flex`, `.w-1\/2`), which have to be
 // resolved before comparing them against the plain tokens found in the markup. A
@@ -64,6 +75,18 @@ const cssNamePattern = /(?<![-\w.#@\\])(?:[-_a-zA-Z\x80-\uFFFF]|\\[0-9a-fA-F]{1,
 const escapePattern = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(.))/g;
 // Matches inside comments and scripts only add names
 const startTagPattern = /<([a-z][^\s/>]*)/gi;
+const tagPattern = /<[a-z]/i;
+// Comments and tags, the latter with their name if they start an element
+const markupPattern = /<(?:!--|\/[a-z]|([a-z][^\s/>]*))/gi;
+// Elements without markup in them, by the end tag that closes them
+/** @type {Record<string, RegExp>} */
+const rawTextEndPatterns = Object.fromEntries(['iframe', 'script', 'style', 'textarea', 'title', 'xmp']
+  .map(name => [name, new RegExp(`</${name}(?=[\\s/>])`, 'gi')]));
+// Only hyphenated attributes are judged, as browsers set others on their own (`open`),
+// and scripts through properties of other names (`className`); `dataset[1]` holds no name to find
+const cssAttributePattern = /\[\s*((?!data--?\d)[a-z]\w*-[-\w]*)/gi;
+// Beyond any real style sheet, to bound the pattern built from the names
+const MAX_ATTRIBUTES = 1000;
 
 /**
  * Resolve CSS escape sequences in an identifier.
@@ -132,6 +155,76 @@ function addTokens(text, used) {
     if (token) {
       used.add(token);
     }
+  }
+}
+
+/**
+ * Resolve the escapes in a script that may stand for characters of names, those that end names
+ * to a space.
+ * @param {string} text
+ * @returns {string}
+ */
+function unescapeScriptNames(text) {
+  return text.replace(scriptEscapePattern, (match, hex, unicode, codePoint, octal, literal) => {
+    const digits = hex ?? unicode ?? codePoint ?? octal;
+    if (digits === undefined) {
+      return literal === '\\' ? match : (literal ?? '');
+    }
+    const code = parseInt(digits, octal ? 8 : 16);
+    if (code > 0x10FFFF) {
+      return match;
+    }
+    const character = String.fromCodePoint(code);
+    return nameEndPattern.test(character) ? ' ' : character;
+  });
+}
+
+/**
+ * Add the tokens in the strings of a script
+ * @param {string} script
+ * @param {Set<string>} used
+ */
+function addStringTokens(script, used) {
+  // Where a string isn’t closed, neither are those that the same quote starts within it, and
+  // trying each would take quadratic time
+  /** @type {Record<string, number>} */
+  const unclosedUntil = {};
+  quotePattern.lastIndex = 0;
+  let match;
+  while ((match = quotePattern.exec(script))) {
+    const quote = match[0];
+    const start = match.index + 1;
+    const pattern = stringBodyPatterns[quote];
+    if (!pattern || start <= (unclosedUntil[quote] ?? 0)) {
+      continue;
+    }
+    pattern.lastIndex = start;
+    pattern.test(script);
+    const end = pattern.lastIndex;
+    if (script[end] === quote) {
+      addTokens(script.slice(start, end), used);
+      quotePattern.lastIndex = end + 1;
+    } else {
+      unclosedUntil[quote] = end;
+    }
+  }
+}
+
+/**
+ * Add the identifiers and the tokens in strings of a script
+ * @param {string} script
+ * @param {Set<string>} used
+ * @param {Set<string>} [names] - Also receives each identifier lowercased
+ * @param {Set<string>} [seen] - Identifiers added before, which are skipped
+ */
+function addScriptNames(script, used, names, seen) {
+  const unescaped = unescapeScriptNames(script);
+  addIdentifiers(unescaped, used, names, seen);
+  addStringTokens(unescaped, used);
+  // `String.raw` resolves no escapes
+  if (unescaped !== script && script.includes('raw`')) {
+    addIdentifiers(script, used, names, seen);
+    addStringTokens(script, used);
   }
 }
 
@@ -217,6 +310,53 @@ function findRawTextElements(html, tagName) {
 }
 
 /**
+ * Locate the bodies of the style sheets in a document.
+ *
+ * Style sheets are skipped rather than cut out, so offsets keep pointing into
+ * `html`. Only the body is skipped—the start tag carries ordinary attributes,
+ * and `<style id="theme">` could be what `#theme` refers to. An unclosed
+ * element is not skipped: Reading its contents as markup can only add symbols,
+ * whereas ignoring the rest of the document would lose them. The same goes for
+ * what holds a tag, as it may be markup after something that only looks like a
+ * `style` element (`<svg><style/>`, or in template code).
+ *
+ * Tags are walked from the start, as `<style>` in an attribute value, a comment,
+ * or a script starts no style sheet.
+ *
+ * @param {string} html - Raw document markup
+ * @returns {Array<{start: number, end: number}>} In document order
+ */
+function findStyleSheets(html) {
+  /** @type {Array<{start: number, end: number}>} */
+  const sheets = [];
+  let last = -1;
+  for (const match of html.matchAll(/<style/gi)) last = match.index;
+
+  let cursor = 0;
+  while (cursor <= last) {
+    markupPattern.lastIndex = cursor;
+    const match = markupPattern.exec(html);
+    if (!match) break;
+    // `0` where it isn’t closed
+    cursor = match[0] === '<!--' ? (matchCommentEnd(html, match.index)?.end ?? 0) : findTagEnd(html, markupPattern.lastIndex) + 1;
+    if (!cursor) break;
+
+    const name = (match[1] ?? '').toLowerCase();
+    const endPattern = Object.hasOwn(rawTextEndPatterns, name) ? rawTextEndPatterns[name] : undefined;
+    // In SVG, these may close themselves
+    if (!endPattern || html[cursor - 2] === '/') continue;
+    endPattern.lastIndex = cursor;
+    const bodyEnd = endPattern.exec(html)?.index ?? -1;
+    if (bodyEnd === -1) break;
+    if (name === 'style' && !tagPattern.test(html.slice(cursor, bodyEnd))) {
+      sheets.push({ start: cursor, end: bodyEnd });
+    }
+    cursor = bodyEnd;
+  }
+  return sheets;
+}
+
+/**
  * Collect the class names and IDs a document references.
  *
  * Style sheet contents are excluded, so that a style sheet never counts as
@@ -226,22 +366,14 @@ function findRawTextElements(html, tagName) {
  * kept), under-collecting is not.
  *
  * @param {string} html - Raw document markup
- * @param {boolean} includeScripts - Also treat identifiers inside inline `script` elements as used
+ * @param {boolean} includeScripts - Also treat identifiers inside inline `script` elements and event handler attributes as used
  * @param {((text: string) => string)} [decode] - Resolves character references in attribute values and foreign script contents
  * @param {Set<string>} [elements] - Receives the element names the markup uses, lowercased, and the identifiers found in scripts, as possible element names
+ * @param {Array<{start: number, end: number}>} [skipped] - Style sheet bodies, from `findStyleSheets`
  * @returns {Set<string>} Symbols to keep
  */
-function collectUsedSymbols(html, includeScripts, decode, elements) {
+function collectUsedSymbols(html, includeScripts, decode, elements, skipped = findStyleSheets(html)) {
   const used = new Set();
-
-  // Style sheets are skipped rather than cut out, so offsets keep pointing into
-  // `html`. Only the body is skipped—the start tag carries ordinary attributes,
-  // and `<style id="theme">` could be what `#theme` refers to. An unclosed
-  // element is not skipped: Reading its contents as markup can only add symbols,
-  // whereas ignoring the rest of the document would lose them.
-  const skipped = findRawTextElements(html, 'style')
-    .filter(element => element.closed)
-    .map(element => ({ start: element.bodyStart, end: element.bodyEnd }));
 
   if (elements) {
     collectUsedElements(html, skipped, elements);
@@ -256,6 +388,10 @@ function collectUsedSymbols(html, includeScripts, decode, elements) {
     const element = skipped[skipCursor];
     return element !== undefined && index >= element.start;
   };
+
+  // Scripts repeat their identifiers, which need adding only once
+  /** @type {Set<string>} */
+  const identifiersScript = new Set();
 
   attributePattern.lastIndex = 0;
   let match;
@@ -276,6 +412,8 @@ function collectUsedSymbols(html, includeScripts, decode, elements) {
     } else if (fragmentReferenceAttributes.has(name) && value.charAt(0) === '#') {
       // Only a leading `#`: `href="/page#sec"` names a section of another document
       addTokens(value.slice(1), used);
+    } else if (includeScripts && name.startsWith('on')) {
+      addScriptNames(value, used, elements, identifiersScript);
     }
     if (value.indexOf('(') !== -1) {
       fragmentURLPattern.lastIndex = 0;
@@ -292,9 +430,6 @@ function collectUsedSymbols(html, includeScripts, decode, elements) {
     // isn’t tracked here, both readings count where they differ. An unclosed
     // `script` runs to the end of the document, as it does in a browser.
     skipCursor = 0;
-    // Scripts repeat their identifiers, which need adding only once
-    /** @type {Set<string>} */
-    const identifiersScript = new Set();
     for (const element of findRawTextElements(html, 'script')) {
       if (isSkipped(element.start)) {
         continue;
@@ -302,12 +437,7 @@ function collectUsedSymbols(html, includeScripts, decode, elements) {
       const body = html.slice(element.bodyStart, element.bodyEnd);
       const decoded = (decode && body.indexOf('&') !== -1) ? decode(body) : body;
       for (const text of decoded === body ? [body] : [body, decoded]) {
-        addIdentifiers(text, used, elements, identifiersScript);
-        stringLiteralPattern.lastIndex = 0;
-        let literal;
-        while ((literal = stringLiteralPattern.exec(text))) {
-          addTokens(literal[1] ?? literal[2] ?? literal[3] ?? '', used);
-        }
+        addScriptNames(text, used, elements, identifiersScript);
       }
     }
   }
@@ -317,12 +447,12 @@ function collectUsedSymbols(html, includeScripts, decode, elements) {
 
 /**
  * What a style sheet names, which doesn’t depend on the document
- * @typedef {{symbols: string[], elements: string[]}} NamesCSS
+ * @typedef {{symbols: string[], elements: string[], attributes: string[]}} NamesCSS
  */
 
 /**
- * Collect the class/ID symbols a style sheet defines, less those its at-rules reserve, and the
- * names that may be type selectors.
+ * Collect the class/ID symbols a style sheet defines, less those its at-rules reserve, the names
+ * that may be type selectors, and the hyphenated ones of attribute selectors.
  * @param {string} css - Style sheet contents
  * @returns {NamesCSS}
  */
@@ -340,7 +470,16 @@ function collectNamesCSS(css) {
   for (const name of new Set(css.toWellFormed().replaceAll('<!--', ' ').match(cssNamePattern))) {
     elements.add(unescapeIdentifier(name).toLowerCase());
   }
-  return { symbols: [...symbols].filter(symbol => !reserved.has(symbol)), elements: [...elements] };
+  return { symbols: [...symbols].filter(symbol => !reserved.has(symbol)), elements: [...elements], attributes: collectAttributesCSS(css) };
+}
+
+/**
+ * Collect the hyphenated attributes a style sheet selects by.
+ * @param {string} css
+ * @returns {string[]} Lowercase names
+ */
+function collectAttributesCSS(css) {
+  return [...new Set(Array.from(css.matchAll(cssAttributePattern), match => (match[1] ?? '').toLowerCase()))];
 }
 
 /**
@@ -404,17 +543,57 @@ function collectUsedElements(html, skipped, elements) {
 }
 
 /**
+ * Find the hyphenated attributes that style sheets select by and that nothing else names.
+ * @param {string} html
+ * @param {Array<{start: number, end: number}>} sheets - Style sheet bodies, from `findStyleSheets`
+ * @param {Set<string>} names - Lowercase element names and script identifiers, from `collectUsedSymbols`
+ * @returns {Set<string>} Lowercase attribute names
+ */
+function findUnusedAttributes(html, sheets, names) {
+  const unused = new Set();
+  for (const { start, end } of sheets) {
+    for (const name of collectAttributesCSS(html.slice(start, end))) {
+      // Scripts may use properties, as with `ariaExpanded`, `ariaLabelledByElements`,
+      // and `dataset.menuOpen`, whose names only drop hyphens before letters
+      const nameJoined = name.replaceAll('-', '');
+      const properties = name.startsWith('data-')
+        ? [name.slice(5).replace(/-(?=[a-z])/g, '')]
+        : [nameJoined, `${nameJoined}element`, `${nameJoined}elements`];
+      if (!names.has(name) && !properties.some(property => names.has(property))) {
+        unused.add(name);
+      }
+    }
+  }
+  if (!unused.size || unused.size > MAX_ATTRIBUTES) {
+    return new Set();
+  }
+
+  // Matches outside tags count, too, as frameworks name attributes in values (`x-bind`)
+  const pattern = new RegExp(`(?:${[...unused].join('|')})(?![-\\w])`, 'gi');
+  let last = 0;
+  for (const { start, end } of [...sheets, { start: html.length, end: html.length }]) {
+    for (const name of html.slice(last, start).match(pattern) ?? []) {
+      unused.delete(name.toLowerCase());
+    }
+    last = end;
+  }
+  return unused;
+}
+
+/**
  * Build the unused-CSS context for a document.
  * @param {string} html - Raw document markup
  * @param {boolean} includeScripts - Also treat identifiers inside inline `script` elements as used
  * @param {((text: string) => string)} [decode] - Resolves character references in attribute values and foreign script contents
  * @param {boolean} [ignoresCase] - Whether classes and IDs match selectors regardless of ASCII case, as in quirks mode
- * @returns {{usedSymbols: Set<string>, ignoresCase: boolean, usedElements: Set<string>}}
+ * @returns {{usedSymbols: Set<string>, ignoresCase: boolean, usedElements: Set<string>, unusedAttributes: Set<string>}}
  */
 function collectUsage(html, includeScripts, decode, ignoresCase = false) {
   // A script may create the elements a rule is for, so its identifiers count as names, too
   const usedElements = new Set();
-  const usedSymbols = collectUsedSymbols(html, includeScripts, decode, usedElements);
+  const sheets = findStyleSheets(html);
+  const usedSymbols = collectUsedSymbols(html, includeScripts, decode, usedElements, sheets);
+  const unusedAttributes = findUnusedAttributes(html, sheets, usedElements);
   // Elements the parser supplies inside a `table`, added after script identifiers, as a script
   // may create a `table`, too
   if (usedElements.has('table')) {
@@ -427,13 +606,14 @@ function collectUsage(html, includeScripts, decode, ignoresCase = false) {
   return {
     usedSymbols: ignoresCase ? new Set([...usedSymbols].map(lowercaseASCII)) : usedSymbols,
     ignoresCase,
-    usedElements
+    usedElements,
+    unusedAttributes
   };
 }
 
 /**
  * Create a Lightning CSS `Selector` visitor that drops selectors naming an unused
- * class, ID, or element from their list, so the rule stays for the selectors that
+ * class, ID, element, or attribute from their list, so the rule stays for the selectors that
  * remain (`unusedSymbols` alone only removes rules whose selectors are all unused).
  *
  * Only a selector’s own compounds are judged: Names inside pseudo-class and
@@ -442,10 +622,12 @@ function collectUsage(html, includeScripts, decode, ignoresCase = false) {
  * @param {string[]} unusedSymbols - Class/ID symbols safe to remove, from `findUnusedSymbols`
  * @param {Set<string>} usedElements - Lowercase element names the document contains or its scripts name
  * @param {Array<string | RegExp>} safelist - Symbols to keep regardless
+ * @param {string[]} unusedAttributes - Attributes safe to remove, in lowercase
  * @returns {(selector: Array<{type: string, name?: string}>) => [] | undefined}
  */
-function createSelectorPruner(unusedSymbols, usedElements, safelist) {
+function createSelectorPruner(unusedSymbols, usedElements, safelist, unusedAttributes) {
   const unused = new Set(unusedSymbols);
+  const unusedAttributeNames = new Set(unusedAttributes);
   /** @type {Map<string, boolean>} */
   const unusedElements = new Map();
   const isUnusedElement = (/** @type {string} */ name) => {
@@ -464,7 +646,8 @@ function createSelectorPruner(unusedSymbols, usedElements, safelist) {
         continue;
       }
       if (((component.type === 'class' || component.type === 'id') && unused.has(name)) ||
-          (component.type === 'type' && isUnusedElement(name))) {
+          (component.type === 'type' && isUnusedElement(name)) ||
+          (component.type === 'attribute' && unusedAttributeNames.has(name.toLowerCase()))) {
         return [];
       }
     }
@@ -532,5 +715,7 @@ export {
   collectUsedSymbols,
   createSelectorPruner,
   findUnusedSymbols,
-  normalizeUnusedCSSOptions
+  isSafelisted,
+  normalizeUnusedCSSOptions,
+  unescapeIdentifier
 };
