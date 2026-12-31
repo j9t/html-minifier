@@ -6,7 +6,7 @@ Only the latest and therefore current version of HTML Minifier is supported. It�
 
 ## Reporting a Vulnerability
 
-To report a vulnerability, please use [GitHub’s private security advisories](https://github.com/j9t/html-minifier/security/advisories/new) or email security@meiert.com directly. Do not report vulnerabilities via public issues.
+To report a vulnerability, please [file a private security advisory](https://github.com/j9t/html-minifier/security/advisories/new) or email security@meiert.com. Do not report vulnerabilities via public issues.
 
 Please include the version and options used, what processes the output (if anything but a browser—e.g., a template engine), a minimal input that shows the problem, and what an attacker needs to control. AI-assisted reports are welcome if you reproduced the problem with the latest version.
 
