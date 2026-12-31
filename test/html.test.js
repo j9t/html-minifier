@@ -8160,6 +8160,74 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps browsers ignoring what they ignore in the source', async () => {
+    const head = '<head onfocus=alert(1)>';
+    const frameset = '<frameset onload=alert(1)>';
+    for (const [input, output, options] of /** @type {Array<[string, string, object]>} */ ([
+      // They only read a `head` with nothing before it …
+      [`</head>${head}`, `<head>${head}`, {}],
+      [`<body>${head}`, `<head>${head}`, { removeOptionalTags: true }],
+      [`<li></li>${head}`, `<head>${head}`, { removeEmptyElements: true }],
+      [`<p>a</p><li></li>${head}`, `<p>a</p>${head}`, { removeEmptyElements: true }],
+      // … and a `frameset` depending on what stands there
+      [`<li></li>${frameset}`, `<li></li>${frameset}`, { removeEmptyElements: true }],
+      [`<body>${frameset}`, `<body>${frameset}`, { removeOptionalTags: true }],
+      [`<!--a--><![CDATA[b>c]]>${frameset}`, `<![CDATA[b>c]]>${frameset}`, { removeComments: true }],
+      // And only add attributes to `html` and `body` that these lack
+      ['<body onfocus=""><p>a</p><body onfocus=alert(1)>', '<body onfocus=""><p>a</p><body onfocus=alert(1)>', { removeEmptyAttributes: true }]
+    ])) {
+      assert.strictEqual(await minify(input, options), output);
+    }
+
+    // Not where that makes no difference
+    assert.strictEqual(await minify('<html><head><title>a</title></head><body><p>b</p></body></html>', { removeOptionalTags: true }), '<title>a</title><p>b');
+  });
+
+  test('Reads what custom fragments and `htmlmin:ignore` blocks in text hold as browsers do', async () => {
+    const ignore = '<!-- htmlmin:ignore -->';
+    const options = { minifyCSS: true, removeComments: true, removeEmptyElements: true };
+    const payload = '<style><a title="</style><img src=x onerror=alert(1)>"></a></style>';
+
+    // Where they put what follows in another place, everything stays as written
+    for (const input of [
+      `<% <svg> %>${payload}`,
+      `<svg><% </svg> %><style><!-- <img src=x onerror=alert(1)> --></style></svg>`,
+      `<% <textarea> %><!-- </textarea> --><i></i>`,
+      `<% <svg> %><i></i>${payload}`
+    ]) {
+      assert.strictEqual(await minify(input, options), input);
+    }
+    assert.strictEqual(await minify(`${ignore}<svg>${ignore}${payload}`, options), `<svg>${payload}`);
+    // The comments stay where they end a tag for browsers
+    const inputCut = `${ignore}<link a=">"${ignore}<xmp><img src=x onerror=alert(1)></xmp>`;
+    assert.strictEqual(await minify(inputCut), inputCut);
+
+    // Elsewhere, the rest is minified, also behind elements that one opens and another closes
+    for (const [input, output] of [
+      [`${ignore}<div>${ignore}<p  class="b">a</p>${ignore}</div>${ignore}`, '<div><p class="b">a</p></div>'],
+      [`${ignore}<svg>${ignore}<text  x="1">a</text>${ignore}</svg>${ignore}<p  class="b">a</p>`, '<svg><text x="1">a</text></svg><p class="b">a</p>'],
+      ['<% echo("<select>") %><option  value="a">b</option><% echo("</select>") %><p  class="b">a</p>', '<% echo("<select>") %><option value="a">b</option><% echo("</select>") %><p class="b">a</p>']
+    ]) {
+      const result = await minify(input, options);
+      assert.strictEqual(result, output);
+    }
+  });
+
+  test('Keeps elements that only hold an `htmlmin:ignore` block', async () => {
+    const ignore = '<!-- htmlmin:ignore -->';
+    assert.strictEqual(await minify(`<div>${ignore}a${ignore}</div><p></p>`, { removeEmptyElements: true }), '<div>a</div>');
+    assert.strictEqual(await minify(`<div>${ignore}${ignore}</div>`, { removeEmptyElements: true }), '');
+  });
+
+  test('Keeps end tags of `noscript` in attributes from hiding markup', async () => {
+    for (const input of ['<noscript><b a="</noscript><script>"></noscript><img src=x onerror=alert(1)>', '<noscript></b a="</noscript><script>"></noscript><img src=x onerror=alert(1)>']) {
+      assert.strictEqual(await minify(input), input);
+    }
+    // Nor in blocks
+    const input = '<noscript><title><% </noscript> %></title><p  title="</noscript>">a</p></noscript>';
+    assert.strictEqual(await minify(input), input);
+  });
+
   test('Keeps decoded end tags from ending `noscript`, `noframes`, and `noembed` elements', async () => {
     const code = 'img src=x onerror=alert(1)';
     for (const tag of ['noscript', 'noframes', 'noembed']) {
@@ -8197,12 +8265,9 @@ describe('HTML', () => {
     // Elsewhere, scripts are minified all the same
     assert.strictEqual(await minify('<noscript>x</noscript><script>a( "<\\/noscript>" )</script>', { minifyJS: true }), '<noscript>x</noscript><script>a("</noscript>")</script>');
 
-    // An end tag in the source doesn’t let decoded markup through, there or in later attributes
-    for (const [input, output] of [
-      ['<a title="</noscript>&lt;/noframes><b>">x</a>', '<a title="&lt;/noscript>&lt;/noframes><b>">x</a>'],
-      ['<a title="</noframes>&lt;b>">x</a>', '<a title="&lt;/noframes><b>">x</a>'],
-      ['<a title="</noframes>" rel="&lt;b>">x</a>', '<a title="&lt;/noframes>" rel="<b>">x</a>']
-    ]) {
+    // Browsers end the element at an end tag in the source, so everything stays from there on
+    for (const input of ['<a title="</noscript>&lt;/noframes><b>">x</a>', '<a title="</noframes>&lt;b>">x</a>', '<a title="</noframes>" rel="&lt;b>">x</a>']) {
+      const output = input.startsWith('<a title="</noscript>') ? '<a title="&lt;/noscript>&lt;/noframes><b>">x</a>' : input;
       assert.strictEqual(await minify(`<noframes>${input}</noframes>`, { decodeEntities: true }), `<noframes>${output}</noframes>`);
     }
   });
@@ -8324,7 +8389,8 @@ describe('HTML', () => {
       `<b${marker}${marker}${code}`,
       `<b${marker}${code}${marker}`,
       `${marker}<b ${marker}${code}`,
-      `${marker}<b title="c"${marker}${code}`
+      `${marker}<b title="c"${marker}${code}`,
+      `${marker}<b title="c  d${marker} e">f</b>`
     ]) {
       const output = await minify(input, { continueOnParseError: true });
       assert.ok(output.includes(marker) && !output.includes(`<${code}`) && !/<b[^>]*img src/.test(output), output);
@@ -8338,7 +8404,6 @@ describe('HTML', () => {
     for (const [input, output] of [
       [`<p>a</p>${marker}<b>  c</b>${marker}<i>d</i>`, '<p>a</p><b>  c</b><i>d</i>'],
       [`<a title="b ${marker}c  d${marker}">e</a>`, '<a title="b c  d">e</a>'],
-      [`${marker}<a title="b  c${marker} d">e</a>`, '<a title="b  c d">e</a>'],
       // Within a tag, browsers end that at the first comment
       [`<div ${marker}class="a  b"${marker} id="c">d</div>`, `<div ${marker}class="a  b"${marker} id="c">d</div>`]
     ]) {
@@ -10582,6 +10647,10 @@ describe('HTML', () => {
       `<select><svg><textarea>${image}</textarea>`,
       `<select><title>a</title><p title="</title>${image}">`,
       `<template><col><style><p title="</style></b c='"><i title='>">${image}'></i>`,
+      `<template><caption><math></table><xmp>${image}</xmp>`,
+      `<tr><a><tbody><math></a><style>${image}</style>`,
+      `<select></select<%%>><p title="</title>${image}">`,
+      `<template><meta charset=utf-8></br><col><style><p title="</style></b c='"><i title='>">${image}'></i>`,
       `<noscript><svg><noscript>${image}</noscript>`,
       `<p><noembed></p><style><p title="</style></b c='"><i title='>">${image}'></i>`
     ]) {

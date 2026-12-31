@@ -796,6 +796,8 @@ function canDeleteEmptyAttribute(tag, attrName, attrValue, options, tagOut = tag
   if (typeof options.removeEmptyAttributes === 'function') {
     return options.removeEmptyAttributes(attrNameOut, tagOut);
   }
+  // Browsers add attributes of a later `html` or `body` start tag that the first one lacks
+  if ((tag === 'html' || tag === 'body') && attrName.startsWith('on')) return false;
   return (tag === 'input' && attrName === 'value') || RE_EMPTY_ATTRIBUTE.test(attrName);
 }
 

@@ -30,6 +30,7 @@ import { isAsciiWhitespace } from './lib/whitespace.js';
  *   parseError?: Function | undefined,
  *   continueOnParseError?: boolean | undefined,
  *   partialMarkup?: boolean | undefined,
+ *   holdsFrameset?: boolean | undefined,
  *   noQuirksMode?: boolean | undefined,
  *   wantsNextTag?: boolean | undefined,
  *   toSource?: ((text: string) => string) | undefined,
@@ -184,6 +185,10 @@ const impliedEndTagElements = new Set(['dd', 'dt', 'li', 'optgroup', 'option', '
 const droppedInForeign = new Set(['body', 'frame', 'frameset', 'head', 'html', 'image']);
 const tableOnlyElements = new Set(['caption', 'col', 'colgroup']);
 
+// Elements that don’t decide how browsers read what follows in a `template`
+// https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-intemplate
+const metadataElements = new Set(['base', 'basefont', 'bgsound', 'link', 'meta', 'noframes', 'script', 'style', 'template', 'title']);
+
 // Elements in which browsers read tags differently, which note, as does all they hold,
 // whether that is in SVG or MathML, where on the stack the last run of HTML or foreign
 // elements starts, where the `select` around it is, and whether it holds an element
@@ -237,6 +242,45 @@ function findRawTextEnd(text, tag) {
     return { content: text.slice(0, candidate), length: end === -1 ? -1 : end + 1 };
   }
   return null;
+}
+
+// End tags that browsers don’t ignore without an element to close
+const RE_IMPLYING_END_TAG = /^(?:body|br|head|html)$/;
+
+const isRawTextName = (/** @type {string} */ lowerTag) =>
+  special.has(lowerTag) || genericRawTextElements.has(lowerTag) || escapableRawTextElements.has(lowerTag) || fallbackElements.has(lowerTag) || endlessRawTextElements.has(lowerTag);
+
+/**
+ * @param {string} text - What a custom fragment or `htmlmin:ignore` block holds
+ * @returns {{isCut: boolean, tags: Array<{tag: string, isEnd: boolean, isClosed: boolean}>}}
+ *   The tags in there, and whether it ends within a tag, a comment, or raw text
+ */
+function readTags(text) {
+  const tags = [];
+  for (let start = text.indexOf('<'); start !== -1; start = text.indexOf('<', start)) {
+    if (text.startsWith('<!--', start)) {
+      const comment = matchCommentEnd(text, start);
+      if (!comment) return { isCut: true, tags };
+      start = comment.end;
+      continue;
+    }
+    if (!RE_TAG_START.test(text.slice(start, start + 3))) {
+      start++;
+      continue;
+    }
+    const close = findEndTagClose(text, start);
+    if (close === -1) return { isCut: true, tags };
+    const isEnd = text[start + 1] === '/';
+    const tag = lowercase(/^[^ \t\n\f\r/>]+/.exec(text.slice(start + (isEnd ? 2 : 1), close))?.[0] ?? '');
+    tags.push({ tag, isEnd, isClosed: text[close - 1] === '/' });
+    start = close + 1;
+    if (!isEnd && isRawTextName(tag)) {
+      const length = findRawTextEnd(text.slice(start), tag)?.length ?? -1;
+      if (length === -1) return { isCut: true, tags };
+      start += length;
+    }
+  }
+  return { isCut: false, tags };
 }
 
 // What changes the state script content is read in; a tag name ends as in `endsTagName`,
@@ -422,6 +466,14 @@ export class HTMLParser {
     // The outermost open element that is another one for browsers, as a block next to its name
     // is part of the name (and that decides the namespace of what it holds), or `-1`
     let joinedIndex = -1;
+    // Elements that blocks in the text before opened, of those that matter to how tags are read;
+    // whether what they closed isn’t among them; and whether they held tags at all
+    /** @type {string[]} */
+    const blockElements = [];
+    /** @type {Map<string, number>} */
+    const blockCounts = new Map();
+    let isNamespaceUnknown = false;
+    let hasUnknownElements = false;
 
     const hasPlaceholders = Boolean(handler.toSource);
 
@@ -490,10 +542,6 @@ export class HTMLParser {
 
     const advance = (/** @type {number} */ n) => {
       pos += n;
-      // An end tag within a start tag is escaped in the output, so the next one counts
-      if (pos > fallbackEnd && pos - n < fallbackEnd) {
-        fallbackEnd = findFallbackEnd();
-      }
     };
 
     // Where browsers end the `noscript`, `noframes`, or `noembed` element last entered: at the
@@ -505,7 +553,10 @@ export class HTMLParser {
     const findFallbackEnd = () => {
       const pattern = new RegExp('</' + fallbackTag + '[ \\t\\n\\f\\r/>]', 'gi');
       pattern.lastIndex = pos;
-      return pattern.exec(fullHtml)?.index ?? fullLength;
+      const end = pattern.exec(fullHtml)?.index ?? fullLength;
+      pattern.lastIndex = 0;
+      // With one in a block, nothing in the element is safe to change
+      return pattern.test(sourceOf(fullHtml.slice(pos, end)) ?? '') ? pos : end;
     };
 
     // Browsers drop an end tag that is never closed with all that follows
@@ -556,13 +607,54 @@ export class HTMLParser {
       return source === text ? null : source;
     };
 
+    // For a block in text, whose markup browsers read; returns whether to keep the rest, and
+    // otherwise notes where the block may leave them in another namespace than the parser
+    const keepsApartContent = (/** @type {string} */ text) => {
+      // Without the comments around ignored markup, which don’t get written
+      const source = sourceOf(text)?.replaceAll('<!-- htmlmin:ignore -->', '');
+      if (!source || !RE_MARKUP_WITHIN.test(source)) return false;
+      const { isCut, tags } = readTags(source);
+      if (isCut) return keepsApart();
+      if (tags.length) hasUnknownElements = true;
+      const inForeign = Boolean(stack[stack.length - 1]?.context?.inForeign);
+      /** @type {string[]} */
+      const open = [];
+      for (const { tag, isEnd, isClosed } of tags) {
+        const isContainer = tag === 'select' || tag === 'template';
+        if (isNamespaceSwitch(tag) || isContainer) {
+          if (!isEnd) {
+            if (isClosed && !isContainer) continue;
+            blockElements.push(tag);
+            blockCounts.set(tag, countBlockElements(tag) + 1);
+          } else {
+            const last = blockElements.pop();
+            if (last) blockCounts.set(last, countBlockElements(last) - 1);
+            // In SVG and MathML, it also closes what the parser has open there
+            if (last !== tag || inForeign) isNamespaceUnknown = true;
+          }
+        } else if (inForeign || isNestingUnclear()) {
+          const index = isEnd ? open.lastIndexOf(tag) : -1;
+          if (!isEnd) open.push(tag);
+          if (index !== -1) open.length = index;
+          if (isEnd ? index === -1 : breaksOutOfForeignContent.has(tag)) isNamespaceUnknown = true;
+        }
+      }
+      return false;
+    };
+
+    // Whether a block may have browsers in another namespace than the parser, for all it knows
+    const isNestingUnclear = () => isNamespaceUnknown ||
+      blockElements.length > countBlockElements('select') + countBlockElements('template');
+
+    const countBlockElements = (/** @type {string} */ tag) => blockCounts.get(tag) ?? 0;
+
     // For a start tag, which stays as written where a placeholder’s source spans more than it
     const keepsApartTag = (/** @type {StartTagMatch} */ match) => {
       // The `>` of an `htmlmin:ignore` comment ends the tag in an unquoted value
       const end = pos + match.advance;
       if (fullHtml.startsWith('-->', end - 3) && match.attrs[match.attrs.length - 1]?.[0]?.includes('=') &&
           handler.toSource?.(fullHtml.slice(pos, end)) !== handler.toSource?.(fullHtml.slice(pos, end - 1)) + '>') return keepsApart();
-      if (joinedIndex !== -1 && isTextElsewhere(match)) return keepsApart();
+      if ((isNamespaceUnknown || blockElements.length || joinedIndex !== -1) && isTextElsewhere(match)) return keepsApart();
       const source = sourceOf(fullHtml.slice(pos, end));
       if (!source) return false;
       const close = findEndTagClose(source, 0);
@@ -592,7 +684,7 @@ export class HTMLParser {
       return (close === -1 || (isDropping && /["']/.test(source)) ||
         // Nor may what is text behind the end of the tag be dropped with it
         (close < source.length - 1 && findEndTagTarget(lowercase(match.name)) === -1) || RE_MARKUP_WITHIN.test(source.slice(close + 1)) ||
-        (!endsTagName(source.charCodeAt(2 + match.name.length)) && isNamespaceSwitch(lowercase(match.name)))) && keepsApart();
+        (!endsTagName(source.charCodeAt(2 + match.name.length)) && (isNamespaceSwitch(lowercase(match.name)) || contextElements.has(lowercase(match.name))))) && keepsApart();
     };
 
     // For any other markup from `pos` to the `>` at `end`, which browsers end at the first `>`
@@ -600,9 +692,6 @@ export class HTMLParser {
       const source = sourceOf(fullHtml.slice(pos, end + 1));
       return source !== null && source.indexOf('>') < source.length - 1 && keepsApart();
     };
-
-    const isRawTextName = (/** @type {string} */ lowerTag) =>
-      special.has(lowerTag) || genericRawTextElements.has(lowerTag) || escapableRawTextElements.has(lowerTag) || fallbackElements.has(lowerTag);
 
     // Whether what the start tag at `pos` opens holds markup, if read as text
     const holdsMarkup = (/** @type {StartTagMatch} */ match) => {
@@ -615,7 +704,9 @@ export class HTMLParser {
     // in SVG and MathML, or the other way around, where browsers may not be in the namespace
     // the parser is in
     const isTextElsewhere = (/** @type {StartTagMatch} */ match) => {
-      if (stack[joinedIndex]?.joined !== true) {
+      if (isNestingUnclear() && ((match.unarySlash && !voidElements.has(match.lowerTagName)) || breaksOutOfForeignContent.has(match.lowerTagName))) return true;
+      if (isTablePart(match.lowerTagName) && countBlockElements('template')) return true;
+      if (!isNamespaceUnknown && !blockElements.length && stack[joinedIndex]?.joined !== true) {
         joinedIndex = -1;
         return false;
       }
@@ -758,14 +849,21 @@ export class HTMLParser {
       if (!parent || (!parent.context && pos > fallbackEnd)) return false;
       const { lowerTagName } = match;
       const { inForeign, run, selectIndex } = parent.context ?? contextPlain;
+      let { pScope } = parent;
+      if (inForeign && breaksOutOfForeignContent.has(lowerTagName)) {
+        // These end the foreign elements first
+        let index = stack.length - 1;
+        while (index >= 0 && namespaceInside(stack[index])) index--;
+        pScope = stack[index]?.pScope ?? -1;
+      }
       // Some browsers drop these in a `select`, and none closes with them what is open around it
       if (selectIndex !== -1 && (lowerTagName === 'svg' || lowerTagName === 'math' || (lowerTagName !== 'script' && isRawTextName(lowerTagName)) ||
-        (closesP.has(lowerTagName) && parent.pScope !== -1 && parent.pScope < selectIndex) ||
+        (closesP.has(lowerTagName) && pScope !== -1 && pScope < selectIndex) ||
         (isTablePart(lowerTagName) && findTag('table') < selectIndex))) return keepsRestMisnested(lowerTagName);
       // They drop most of what follows a `col` that a `template` holds
       if (lowerTagName === 'col' && lastTagLower === 'template') return keepsRestMisnested(lowerTagName);
       // Only its own end tag ends a fallback element, and one written in it could be that
-      if (pos <= fallbackEnd && (fallbackElements.has(lowerTagName) || (closesP.has(lowerTagName) && parent.pScope !== -1 && parent.pScope < fallbackIndex) ||
+      if (pos <= fallbackEnd && (fallbackElements.has(lowerTagName) || (closesP.has(lowerTagName) && pScope !== -1 && pScope < fallbackIndex) ||
         (isTablePart(lowerTagName) && findTag('table') < fallbackIndex))) return keepsRestMisnested(lowerTagName);
       if (!inForeign) return false;
       if (namespaceOf(parent, lowerTagName)) {
@@ -776,22 +874,39 @@ export class HTMLParser {
         (isTablePart(lowerTagName) && findTag('table') < run)) && keepsRestMisnested(lowerTagName);
     };
 
+    // Whether an end tag may close what a block opened, or, being dropped, could change whether
+    // browsers read a `frameset`
+    const isEndUnclear = (/** @type {string} */ lowerTagName) => {
+      const target = findEndTagTarget(lowerTagName);
+      if (handler.holdsFrameset && target === -1 && RE_IMPLYING_END_TAG.test(lowerTagName)) return true;
+      if (!hasUnknownElements) return false;
+      if (isNestingUnclear()) return target === -1 || target !== stack.length - 1;
+      return target === -1 && Boolean(countBlockElements(lowerTagName) || stack[stack.length - 1]?.context);
+    };
+
     // For the end tag at `pos`
     const keepsRestEnd = (/** @type {string} */ name) => {
+      if ((hasUnknownElements || handler.holdsFrameset) && isEndUnclear(lowercase(name))) return keepsApart();
       const top = stack[stack.length - 1];
       const inFallback = pos <= fallbackEnd;
       if (!top || (!top.context && !inFallback)) return false;
       const { holdsElement, inForeign, selectIndex } = top.context ?? contextPlain;
       // Before any element in a `template`, browsers ignore these rather than reading one
       if (top.lowerTag === 'template' && !holdsElement && /^(?:br|p)$/i.test(name)) return keepsRestMisnested('/' + name);
-      if (!inFallback && !inForeign && selectIndex === -1) return false;
+      if (!inFallback && !inForeign && selectIndex === -1 && findTag('template') === -1) return false;
       const lowerTagName = lowercase(name);
       const target = findEndTagTarget(lowerTagName);
-      if (target !== -1 && (target < selectIndex || (inFallback && target < fallbackIndex))) return keepsRestMisnested('/' + lowerTagName);
+      if (target !== -1 && (target < selectIndex || (target < findTag('template') && lowerTagName !== 'form') || (inFallback && target < fallbackIndex))) return keepsRestMisnested('/' + lowerTagName);
       if (!inForeign) return false;
+      // Browsers ignore an `html` in there, which so is no boundary to them
+      if (target === -1 && findTag(lowerTagName) !== -1 && findTag('html') > findTag(lowerTagName)) return keepsRestMisnested('/' + lowerTagName);
       let { run } = top.context ?? contextPlain;
       if (target === -1) {
-        return isImpliedTablePart(lowerTagName) && findTag('table') < run && keepsRestMisnested('/' + lowerTagName);
+        // Without a `table`, browsers ignore table parts, which closed nothing for them then, while
+        // a `template` may hold these, which the end tags of others close
+        return ((isImpliedTablePart(lowerTagName) && findTag('table') < run) ||
+          ((lowerTagName === 'table' || isTablePart(lowerTagName)) && findTag('template') !== -1) ||
+          (findTag('table') === -1 && [...tablePartElements, ...tableOnlyElements].some(tag => findTag(tag) !== -1))) && keepsRestMisnested('/' + lowerTagName);
       }
       // Handled as in browsers
       if (lowerTagName === 'form' && !stack[target]?.namespace && readFormEnd(target, findTag('template') >= 0)) return false;
@@ -866,7 +981,7 @@ export class HTMLParser {
             const startTagMatch = cachedNextStartTag.match;
             cachedNextStartTag = null;
             cachedNextEndTag = null;
-            if ((hasPlaceholders && keepsApartTag(startTagMatch)) || keepsRestStart(startTagMatch)) continue;
+            if ((hasPlaceholders && keepsApartTag(startTagMatch)) || keepsRestStart(startTagMatch) || keepsRest(pos + startTagMatch.advance)) continue;
             advance(startTagMatch.advance);
             // Awaited only when the handler has reason to, which is what keeps a plain
             // document off the microtask queue once per tag
@@ -878,7 +993,7 @@ export class HTMLParser {
             const endTagMatch = cachedNextEndTag.match;
             cachedNextStartTag = null;
             cachedNextEndTag = null;
-            if ((hasPlaceholders && keepsApartEndTag(endTagMatch)) || keepsRestEnd(endTagMatch.name)) continue;
+            if ((hasPlaceholders && keepsApartEndTag(endTagMatch)) || keepsRestEnd(endTagMatch.name) || (pos <= fallbackEnd && lowercase(endTagMatch.name) !== fallbackTag && keepsRest(pos + endTagMatch.text.length))) continue;
             advance(endTagMatch.text.length);
             prevTag = endTagTokenOf(parseEndTag(endTagMatch.text, endTagMatch.name));
             prevAttrs = emptyAttrs;
@@ -903,6 +1018,7 @@ export class HTMLParser {
                 // Without the `<`, as a comment may be a placeholder itself
                 const source = sourceOf(fullHtml.slice(pos + 1, comment.end));
                 if (source && matchCommentEnd('<' + source, 0)?.end !== source.length + 1 && keepsApart()) continue;
+                if (hasPlaceholders && keepsApartContent(fullHtml.slice(pos, comment.end))) continue;
                 if (handler.comment) {
                   const result = handler.comment(fullHtml.substring(pos + 4, comment.dataEnd));
                   if (isThenable(result)) await result;
@@ -1002,7 +1118,7 @@ export class HTMLParser {
             if (hasCloseAtOrAfter(pos)) {
               const endTagMatch = matchEndTag(pos);
               if (endTagMatch) {
-                if ((hasPlaceholders && keepsApartEndTag(endTagMatch)) || keepsRestEnd(endTagMatch.name)) continue;
+                if ((hasPlaceholders && keepsApartEndTag(endTagMatch)) || keepsRestEnd(endTagMatch.name) || (pos <= fallbackEnd && lowercase(endTagMatch.name) !== fallbackTag && keepsRest(pos + endTagMatch.text.length))) continue;
                 advance(endTagMatch.text.length);
                 prevTag = endTagTokenOf(parseEndTag(endTagMatch.text, endTagMatch.name));
                 prevAttrs = emptyAttrs;
@@ -1035,7 +1151,7 @@ export class HTMLParser {
           } else {
             const startTagMatch = parseStartTag(pos);
             if (startTagMatch) {
-              if ((hasPlaceholders && keepsApartTag(startTagMatch)) || keepsRestStart(startTagMatch)) continue;
+              if ((hasPlaceholders && keepsApartTag(startTagMatch)) || keepsRestStart(startTagMatch) || keepsRest(pos + startTagMatch.advance)) continue;
               advance(startTagMatch.advance);
               const started = handleStartTag(startTagMatch);
               prevTag = isThenable(started) ? await started : started;
@@ -1047,6 +1163,7 @@ export class HTMLParser {
 
         // Text only holds an end tag within CDATA sections
         if (keepsRest(textEnd >= 0 ? textEnd : fullLength)) continue;
+        if (hasPlaceholders && keepsApartContent(fullHtml.slice(pos, textEnd >= 0 ? textEnd : fullLength))) continue;
         let text;
         if (textEnd >= 0) {
           text = fullHtml.substring(pos, textEnd);
@@ -1575,7 +1692,7 @@ export class HTMLParser {
       const parent = stack[stack.length - 1];
       let namespace = '';
       if (parent?.context) {
-        parent.context.holdsElement = true;
+        if (!metadataElements.has(lowerTagName)) parent.context.holdsElement = true;
         namespace = namespaceOf(parent, lowerTagName);
       }
       if (!namespace) closeImplied(tagName, lowerTagName);
@@ -2017,7 +2134,7 @@ export class HTMLParser {
       } else {
         // An end tag with nothing to close is dropped
         endTagDropped = Boolean(tag);
-        handler.strayEnd?.();
+        handler.strayEnd?.(lowerTagName);
       }
       // Returned so the parse loop can skip lowercasing the name again
       return lowerTagName;

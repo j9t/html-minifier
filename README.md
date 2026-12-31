@@ -829,7 +829,7 @@ Patterns given as strings, in a configuration file or on the command line, may b
 
 HTML Minifier can’t tell template code from text that looks like it. If you minify rendered pages, which may contain text from other people, set `ignoreCustomFragments` to `[]`, so that `<%` and `%>` in such text have no meaning. If a template engine still processes the output, including one in the browser (e.g., Vue), only list that engine’s syntax instead.
 
-HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in tags, attribute values, scripts, style sheets, and comments. Where a block starts in one of them and ends elsewhere, or stands between attributes with something like markup behind it, so that browsers read the markup differently, HM keeps everything from there on as written (and reports it through `log`). This doesn’t cover delimiters in regular text, which patterns of your own may match without a `<` (e.g., `{{ … }}`).
+HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in tags, attribute values, scripts, style sheets, and comments. Where a block starts in one of them and ends elsewhere, or stands between attributes with something like markup behind it, so that browsers read the markup differently, HM keeps everything from there on as written (and reports it through `log`). The same goes for blocks in regular text, where the markup they hold (e.g., an opening `<svg>` or `<textarea>`) has browsers read what follows differently. This doesn’t cover delimiters in regular text otherwise, which patterns of your own may match without a `<` (e.g., `{{ … }}`).
 
 The safest option is to minify after all template engines have run, as nothing can then turn text into template code.
 

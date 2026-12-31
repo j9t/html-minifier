@@ -1,6 +1,5 @@
 {
   "-1tuaUSvmzpN9Gii": {"signature":"thrown:Parse error at line 1, column 8:","input":"< "},
-  "09H9kk8XaEh_uh93": {"signature":"tree:body@ / frameset@","input":"<!doctype html><v><body><frameset>","options":{"removeOptionalTags":true}},
   "0GXJEKDZIhs2fy1V": {"signature":"thrown:Parse error at line 3, column 8:","input":"<!doctype n><b '>"},
   "0T_FxQY746NJn3O3": {"signature":"tree:body@ / head@","input":"<head></html><meta>","options":{"removeEmptyElements":true}},
   "0vfq2pgymLjHRU8v": {"signature":"thrown:Parse error at line 1, column 1:","input":"<!DOCTYPE <>"},
@@ -89,7 +88,6 @@
   "LYM8JzF_HrX8GSlk": {"signature":"tree:b@ / end","input":"<dl><b></dl>\n</l>","options":{"removeOptionalTags":true}},
   "LrxLhQD4gnOnpvut": {"signature":"thrown:Parse error at line 1, column 1:","input":"<?"},
   "M-vr0wwAN-1hQohd": {"signature":"thrown:Parse error at line 1, column 1:","input":"<d '>"},
-  "M4PVNjKaSUOem150": {"signature":"tree:body@ / frameset@","input":"<!doctype html><v><body><frameset>","options":{"removeOptionalTags":true}},
   "M6oICF753D577CDH": {"signature":"parse: / non-void-html-element-start-tag-with-trailing-solidus","input":"<!DOCTYPE html><frameset><math><i>","options":{"selfCloseForeignElements":true}},
   "MdOM2H6jTa51_paT": {"signature":"thrown:Parse error at line 1, column 4:","input":"<!--"},
   "MtantQfA4cWoGxNo": {"signature":"thrown:Parse error at line 1, column 1:","input":"<d '>"},
@@ -149,7 +147,6 @@
   "Z3CCHJYWyXxXBv16": {"signature":"thrown:Parse error at line 1, column 1:","input":"<d '>"},
   "Z5yun9xH0IzHw5u4": {"signature":"tree:html@ / comments:[]","input":"<!DOCTYPE html><html xml:lang=l>","options":{"removeEmptyElements":true,"removeRedundantAttributes":true}},
   "ZKXGIWjFcNdKDwsc": {"signature":"thrown:Parse error at line 1, column 16:","input":"<!DOCTYPE html><!--"},
-  "ZOVRp3Z8V1vjFGx6": {"signature":"tree:template#text / template#text","input":"<template s=\"\">>\n"},
   "ZY4qT8HEcFe-VvhX": {"signature":"thrown:Parse error at line 1, column 1:","input":"<v '>"},
   "ZotEMRoN_X64xiKd": {"signature":"thrown:Parse error at line 1, column 4:","input":"<!--"},
   "Zwr7-8byex6gfkyG": {"signature":"thrown:Parse error at line 1, column 1:","input":"<b"},
@@ -227,7 +224,6 @@
   "rpYNjS1OAJ6W8fP0": {"signature":"tree:b@ / p@","input":"<p><b></p>\n<p>","options":{"removeOptionalTags":true}},
   "rt-ymMU0QUkvvcBN": {"signature":"render:desc / details","input":"<!doctype l PUBLIC \"\"><details><svg e=\"\" x=\"\"><desc><b>x</b></desc><h2>","options":{"minifySVG":true}},
   "rzm0Ht9k6OyAF5X5": {"signature":"tree:small@ / end","input":"<!doctype html><dfn><small></dfn>\t</l>","options":{"collapseWhitespace":true,"decodeEntities":true}},
-  "s-kcR44OCggZrJLD": {"signature":"tree:body@ / frameset@","input":"<!doctype html><body><frameset>","options":{"removeOptionalTags":true}},
   "s3_hTOaR4ml9HFcf": {"signature":"thrown:Parse error at line 1, column 1:","input":"<?"},
   "sSf7vS4aHFoVhz9-": {"signature":"thrown:Parse error at line 1, column 1:","input":"<!"},
   "sXw70TlYS7lfuq6A": {"signature":"tree:end / meta@","input":"<head></html><meta>"},
@@ -254,12 +250,10 @@
   "yUzCamwxbcY6K69_": {"signature":"thrown:Parse error at line 1, column 4:","input":"<!--"},
   "ygryKEeSIfSIndMv": {"signature":"thrown:Parse error at line 10, column 3:","input":"<!doctype l PUBLIC \"<\">"},
   "z2tizwfpdULV7y5N": {"signature":"parse: / non-void-html-element-start-tag-with-trailing-solidus","input":"<!DOCTYPE html><frameset><svg><g></g>","options":{"selfCloseForeignElements":true}},
-  "z2w6tPK3XCzJCylo": {"signature":"tree:comments:[] / html@","input":"<!doctype html><body><frameset>","options":{"removeEmptyElements":true,"removeOptionalTags":true}},
   "zCKx2mbLwbdzFyIo": {"signature":"thrown:Parse error at line 1, column 16:","input":"<!DOCTYPE html><!--"},
   "zEwuvnEvDasgM5t0": {"signature":"thrown:Parse error at line 1, column 1:","input":"<b"},
   "zFvR1j7OMj_kkmKY": {"signature":"thrown:Parse error at line 1, column 27:","input":"<!DOCTYPE html><!"},
   "zXDnrWtWhQDphsTy": {"signature":"tree:font@ / p@","input":"<p><font></p>\n<p>","options":{"removeOptionalTags":true}},
-  "zkX8K9su7kgm7bwu": {"signature":"tree:comments:[] / html@","input":"<!doctype html><iframe></iframe><frameset>","options":{"removeEmptyElements":true}},
   "zsEduKlzSe0G2iZL": {"signature":"thrown:Parse error at line 1, column 4:","input":"<!--"},
   "zzMj16z4oKHkmrow": {"signature":"thrown:Parse error at line 22, column 2:","input":"<!doctype \"><a \">"}
 }
