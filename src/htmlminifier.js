@@ -16,6 +16,7 @@ import {
   RE_FALLBACK_END,
   RE_STYLE_END,
   RE_HTML_ENCODING,
+  RE_MARKUP_WITHIN,
   RE_WS_START,
   RE_WS_ONLY,
   RE_WS_NBSP_END,
@@ -999,6 +1000,13 @@ function keepsEdgeWhitespace(options) {
   return Boolean(options.collapseWhitespace && options.partialMarkup && !options.conservativeCollapse);
 }
 
+const RE_FRAMESET = /<frameset[\s/>]/i;
+// Thrown to start over without removing anything
+const framesetFound = new Error('Found `frameset`');
+
+// Output that browsers still read a `head` behind (they ignore most end tags there)
+const RE_HEAD_AHEAD = /^\uFEFF?(?:[ \t\n\f\r]|<!--(?:(?!-->)[^])*-->|<(?:!(?!--)|\?|\/(?![a-z]))[^>]*>|<(?:html|\/(?!(?:head|body|html|br)[\s/>])[a-z][^\s/>]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>)*$/i;
+
 /**
  * @param {string} text
  * @param {number} pos
@@ -1017,6 +1025,22 @@ function splitsTag(text, pos) {
  * @returns {Promise<string>}
  */
 async function minifyHTML(value, options, partialMarkup) {
+  try {
+    return await minifyHTMLOnce(value, { ...options }, partialMarkup);
+  } catch (err) {
+    if (err !== framesetFound) throw err;
+    // Whether browsers read or ignore a `frameset` is up to most of what stands before it
+    return minifyHTMLOnce(value, { ...options, minifySVG: null, removeEmptyElements: false, removeOptionalTags: false, holdsFrameset: true }, partialMarkup);
+  }
+}
+
+/**
+ * @param {string} value
+ * @param {ProcessedOptions} options - Changed while minifying
+ * @param {boolean} [partialMarkup] - Whether treating input as partial markup
+ * @returns {Promise<string>}
+ */
+async function minifyHTMLOnce(value, options, partialMarkup) {
   // Input length limit, against ReDoS
   if (options.maxInputLength && value.length > options.maxInputLength) {
     throw new Error(`Input length (${value.length}) exceeds maximum allowed length (${options.maxInputLength})`);
@@ -1052,6 +1076,9 @@ async function minifyHTML(value, options, partialMarkup) {
   // How many elements are open whose end tag, in a script, ends them (see `RE_FALLBACK_END`),
   // in all and by name
   let fallbackDepth = 0;
+  // Whether something is gone behind which browsers ignore a `head`
+  let headBlockerRemoved = false;
+  let headAhead = true;
   /** @type {Map<string, number>} */
   const fallbackCounts = new Map();
   /** @type {string} */
@@ -1063,6 +1090,8 @@ async function minifyHTML(value, options, partialMarkup) {
   let currentChars = '';
   /** @type {boolean} */
   let hasChars = false;
+  // Whether an `htmlmin:ignore` block follows the last start tag
+  let holdsIgnored = false;
   // Open elements under `removeEmptyElements`, so an element whose content went is removed,
   // too: where its start tag sits in `buffer`, and whether anything kept went in since,
   // and what the text before it was (including entries its start tag trimmed)
@@ -1297,6 +1326,9 @@ async function minifyHTML(value, options, partialMarkup) {
         return text;
       }
     : undefined;
+  if (toSource && (ignoredMarkupChunks.some(chunk => RE_FRAMESET.test(chunk)) || ignoredCustomMarkupChunks.some(chunk => RE_FRAMESET.test(chunk?.[0] ?? '')))) {
+    startOverForFrameset();
+  }
 
   // Custom fragment and `htmlmin:ignore` placeholders hold these
   const markers = [uidAttr, uidIgnore].filter(marker => marker !== undefined);
@@ -1332,6 +1364,31 @@ async function minifyHTML(value, options, partialMarkup) {
       raw += (attr.customAssign ?? '=') + (attr.quote ?? '') + attr.value + (attr.quote ?? '');
     }
     return (attr.customOpen ?? '') + raw + (attr.customClose ?? '');
+  }
+
+  // Behind a custom fragment that may end the tag for browsers, decoding or minifying a value
+  // must not write what they would read as markup, so that such an attribute stays as written
+  function keepMarkupOut(/** @type {any} */ result, /** @type {HTMLAttribute} */ attr) {
+    if (!result || result.value === attr.value || !RE_MARKUP_WITHIN.test(result.value ?? '')) return result;
+    return keepAttrWritten(attr);
+  }
+
+  function keepAttrWritten(/** @type {HTMLAttribute} */ attr) {
+    /** @type {HTMLAttribute} */
+    const raw = { name: rawAttr(attr), customAssign: '', customOpen: '', customClose: '', quote: '' };
+    opaqueAttrs.add(raw);
+    return { name: raw.name, value: undefined, attr: raw };
+  }
+
+  // The last index of each attribute name browsers may read, also in and next to custom fragments
+  function findLastNames(/** @type {HTMLAttribute[]} */ attrs) {
+    /** @type {Map<string, number>} */
+    const lastNames = new Map();
+    attrs.forEach((attr, i) => {
+      const source = toSource?.(attr.name) ?? attr.name;
+      for (const name of source.toLowerCase().split(/[\s"'/=>]+/)) lastNames.set(name, i);
+    });
+    return lastNames;
   }
 
   /**
@@ -1694,9 +1751,25 @@ async function minifyHTML(value, options, partialMarkup) {
     return output.skipRun(output.runStartless, buffer.length - 1);
   }
 
+  // Browsers ignore a `head` with anything but comments before it,
+  // so where that has been removed, another one takes its place
+  function keepHeadIgnored() {
+    if (!headBlockerRemoved || !headAhead) return;
+    const written = buffer.join('');
+    // Browsers may read a custom fragment as a comment
+    if (RE_HEAD_AHEAD.test(toSource?.(written) ?? written)) output.push('<head>', true);
+    // Something is there now that keeps any other `head` from being read
+    headAhead = false;
+  }
+
+  function startOverForFrameset() {
+    if (!options.holdsFrameset) throw framesetFound;
+  }
+
   function removeStartTag(/** @type {boolean} */ capture = false) {
     const index = lastStartTagIndex();
     const text = capture ? buffer.slice(index).join('') : undefined;
+    if (!headBlockerRemoved && !/^<html\b/i.test(buffer[index] ?? '')) headBlockerRemoved = true;
     output.truncate(index);
     return text;
   }
@@ -1795,6 +1868,7 @@ async function minifyHTML(value, options, partialMarkup) {
       index--;
     }
     const text = buffer[index] ?? '';
+    if (topLevelElements.has(optionalEndTag)) headBlockerRemoved = true;
     // Text that follows the end tag is kept as is, so drop the tag alone. Whitespace kept
     // verbatim—in `pre`, in `textarea`, or wherever `canTrimWhitespace` says so—counts as
     // kept text too, no matter how whitespace is collapsed elsewhere.
@@ -2331,6 +2405,10 @@ async function minifyHTML(value, options, partialMarkup) {
   // Comment finalization (sync): Optional tags, `htmlmin:ignore` whitespace, buffer push
   function commentFinalize(/** @type {string} */ comment) {
     const ignored = getIgnoredMarkup(comment);
+    if (ignored) {
+      holdsIgnored = true;
+      markOpenElementFilled();
+    }
 
     // The markers of an `htmlmin:ignore` block go, so a `<` kept as text would join what it holds
     if (output.openLtIndex !== -1 && ignored !== undefined && RE_JOINS_LT.test(ignored)) {
@@ -2470,7 +2548,7 @@ async function minifyHTML(value, options, partialMarkup) {
           }
         }
       }
-    } else if (optional && optionalStartTags.has(tag)) {
+    } else if (optional && optionalStartTags.has(tag) && !options.insideForeignContent) {
       // Start tag must never be omitted if it has any attributes
       optionalStartTag = tag;
     }
@@ -2536,6 +2614,7 @@ async function minifyHTML(value, options, partialMarkup) {
 
   const parser = new HTMLParser(value, {
     partialMarkup: partialMarkup ?? options.partialMarkup,
+    holdsFrameset: options.holdsFrameset,
     // The short doctype makes the output no-quirks, so the input is read as such,
     // and `srcdoc` always is
     noQuirksMode: options.useShortDoctype || options.insideSrcdoc,
@@ -2553,7 +2632,7 @@ async function minifyHTML(value, options, partialMarkup) {
     selfClosingSlash: options.keepClosingSlash,
     toSource,
 
-    start: function (/** @type {string} */ tag, /** @type {HTMLAttribute[]} */ attrs, /** @type {boolean} */ unary, /** @type {string} */ unarySlash, /** @type {boolean} */ autoGenerated, /** @type {string | undefined} */ written) {
+    start: function (/** @type {string} */ tag, /** @type {HTMLAttribute[]} */ attrs, /** @type {boolean} */ unary, /** @type {string} */ unarySlash, /** @type {boolean} */ autoGenerated, /** @type {string | undefined} */ written, /** @type {string} */ namespace = '') {
       // `lowerTag` stays '' when no foreign content is around—the SVG/MathML
       // checks below can then never match, and no per-tag lowercasing is needed
       let lowerTag = '';
@@ -2579,7 +2658,8 @@ async function minifyHTML(value, options, partialMarkup) {
           options.name = readBySVGO ? nameForeign : identity;
           options.keepClosingSlashHTML = keepClosingSlashHTML;
           options.insideForeignContent = true;
-          options.namespaceForeign = lowerTag;
+          options.namespaceForeign = /** @type {'svg' | 'math'} */ (namespace || lowerTag);
+          options.attrsContext = attrs;
           // Disable HTML-specific options that produce invalid XML:
           // SVG with `minifySVG` enabled is passed to SVGO, which requires valid XML input;
           // MathML is never processed by SVGO, so these restrictions never apply to it
@@ -2600,8 +2680,8 @@ async function minifyHTML(value, options, partialMarkup) {
         // `foreignObject` in SVG and `annotation-xml` in MathML contain HTML content
         // (the element itself is in SVG/MathML namespace, only its children are HTML);
         // a repeated attribute is dropped after the first, so the first `encoding` decides
-        if (options.insideForeignContent && (lowerTag === 'foreignobject' ||
-            (lowerTag === 'annotation-xml' && RE_HTML_ENCODING.test(findAttr(attrs, 'encoding')?.value ?? '')))) {
+        if ((namespace === 'svg' && lowerTag === 'foreignobject') ||
+            (namespace === 'math' && lowerTag === 'annotation-xml' && RE_HTML_ENCODING.test(findAttr(attrs, 'encoding')?.value ?? ''))) {
           const nameParent = options.name;
           options = { ...options, optionsParent: options };
           options.caseSensitive = false;
@@ -2610,6 +2690,7 @@ async function minifyHTML(value, options, partialMarkup) {
           options.nameParent = nameParent; // Preserve for the element tag itself
           options.name = lowercase;
           options.insideForeignContent = false;
+          options.attrsContext = attrs;
           // Note: `removeAttributeQuotes` and `removeTagWhitespace` stay disabled,
           // and values stay escaped for XML (inherited from SVG context), because
           // the entire SVG block must be valid XML for SVGO processing
@@ -2627,10 +2708,11 @@ async function minifyHTML(value, options, partialMarkup) {
       // HTML names are written as in the source under `caseSensitive`, foreign ones as named anyway
       const tagOut = namesAsWritten && nameTag === lowercase ? tagSource : tag;
       if (tag === 'meta' && options.removeRedundantAttributes) {
-        deduplicateAttributes(attrs, Boolean(options.caseSensitive));
+        if (!uidAttr || !attrs.some(attr => attr.name.includes(/** @type {string} */ (uidAttr)))) deduplicateAttributes(attrs);
         // As if not written
         if (isMetaWithoutEffect(attrs, markers)) {
           output.removed = true;
+          headBlockerRemoved = true;
           return undefined;
         }
         replaceContentTypePragma(attrs, markers);
@@ -2646,6 +2728,7 @@ async function minifyHTML(value, options, partialMarkup) {
         currentChars = inlineElementsToKeepWhitespace.has(lowerTag || tag) ? '|' : '';
       }
       hasChars = false;
+      holdsIgnored = false;
       currentAttrs = attrs;
 
       // What this start tag closed, which is left to the end tags if its element is removed
@@ -2773,6 +2856,8 @@ async function minifyHTML(value, options, partialMarkup) {
         }
       }
 
+      if (tag === 'head' && attrs.length) keepHeadIgnored();
+      if (tag === 'frameset') startOverForFrameset();
       output.push(openTag, true);
 
       if (options.removeEmptyElements) {
@@ -2804,24 +2889,52 @@ async function minifyHTML(value, options, partialMarkup) {
 
       // Duplicate attributes are invalid; per spec, the first one wins
       // https://html.spec.whatwg.org/multipage/parsing.html#attribute-name-state
-      deduplicateAttributes(attrs, Boolean(options.caseSensitive));
+      //
+      // To browsers, a tag may end at the first custom fragment between attributes, and templates
+      // may render only some of those behind it, which therefore stay where they are
+      const fragmentIndex = tagFragment ? 0 : uidAttr ? attrs.findIndex(attr => attr.name.includes(/** @type {string} */ (uidAttr))) : -1;
+      const attrsBehind = fragmentIndex === -1 ? null : attrs.slice(fragmentIndex);
+      if (attrsBehind) {
+        attrs = attrs.slice(0, fragmentIndex);
+        if (svgDepth > 0) svgKeepsWritten = true;
+      }
+      deduplicateAttributes(attrs);
 
       if (options.sortAttributes) {
         // By the time tags are processed, `createSortFns` has replaced any
         // truthy non-function value
         /** @type {(tag: string, attrs: HTMLAttribute[]) => void} */ (options.sortAttributes)(tagOut, attrs);
       }
+      let behindIndex = Infinity;
+      if (attrsBehind) {
+        behindIndex = attrs.length;
+        attrs = attrs.concat(attrsBehind);
+      }
       if (tagFragment) {
         attrs.unshift(tagFragment);
       }
+
+      // Without an attribute to be removed, a duplicate behind it would take effect
+      /** @type {Map<string, number> | undefined} */
+      let lastNames;
+      const keepFirst = (/** @type {HTMLAttribute} */ attr, /** @type {number} */ index) => {
+        lastNames ??= findLastNames(attrs);
+        return (lastNames.get(attr.name.toLowerCase()) ?? index) > index ? keepAttrWritten(attr) : undefined;
+      };
 
       const attrResults = new Array(attrs.length);
       let anyThenable = false;
       for (let i = 0; i < attrs.length; i++) {
         const attr = /** @type {HTMLAttribute} */ (attrs[i]);
-        const result = opaqueAttrs.has(attr)
+        let result = opaqueAttrs.has(attr)
           ? { name: attr.name, value: undefined, attr }
           : normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, toSource);
+        if (i >= behindIndex) {
+          result = isThenable(result) ? result.then((/** @type {unknown} */ resolved) => keepMarkupOut(resolved, attr)) : keepMarkupOut(result, attr);
+        }
+        if (attrsBehind) {
+          result = isThenable(result) ? result.then((/** @type {any} */ resolved) => resolved ?? keepFirst(attr, i)) : result ?? keepFirst(attr, i);
+        }
         if (!anyThenable && isThenable(result)) {
           anyThenable = true;
         }
@@ -2860,18 +2973,15 @@ async function minifyHTML(value, options, partialMarkup) {
         lowerTag = tag.toLowerCase();
         // An integration point is named in its parent’s context, which it opened one inside of
         selfCloses &&= Boolean(options.insideForeignContent) || ((lowerTag === 'foreignobject' || lowerTag === 'annotation-xml') &&
-          Boolean(options.optionsParent?.insideForeignContent));
+          options.attrsContext === attrs && Boolean(options.optionsParent?.insideForeignContent));
         if (foreignScopes.length && !leaveForeignScope(lowerTag)) {
           selfCloses = false;
         }
         // Restore parent context when exiting SVG/MathML or HTML-in-foreign-content elements
         // (a stray end tag, which partial markup keeps, has none to restore)
-        if (lowerTag === 'svg' || lowerTag === 'math') {
-          options = options.optionsParent ?? options;
-        } else if ((lowerTag === 'foreignobject' || lowerTag === 'annotation-xml') &&
-                   !options.insideForeignContent && options.optionsParent?.insideForeignContent) {
+        if (options.optionsParent && options.attrsContext === attrs) {
           options = options.optionsParent;
-          name = options.name;
+          if (lowerTag !== 'svg' && lowerTag !== 'math') name = options.name;
         }
       }
       const tagSource = tag;
@@ -2984,7 +3094,7 @@ async function minifyHTML(value, options, partialMarkup) {
 
       let isElementRemoved = false;
       // A formatting element closed by a block is reopened after it by browsers, so it has to stay
-      if (options.removeEmptyElements && (isElementEmpty || isElementEmptied) && !options.insideForeignContent && canRemoveElement(tag, attrs, options, tagOut) &&
+      if (options.removeEmptyElements && ((isElementEmpty && !holdsIgnored) || isElementEmptied) && !options.insideForeignContent && canRemoveElement(tag, attrs, options, tagOut) &&
           !(autoGenerated && formattingElements.has(tag)) && !openElement?.impliedEnds?.some(implied => !implied.text)) {
         let preserve = false;
         if (removeEmptyElementsExcept.length) {
@@ -2998,6 +3108,7 @@ async function minifyHTML(value, options, partialMarkup) {
             removeStartTag();
           }
           isElementRemoved = true;
+          headBlockerRemoved = true;
           optionalStartTag = '';
           optionalEndTag = '';
           optionalEndTagEmitted = false;
@@ -3054,7 +3165,10 @@ async function minifyHTML(value, options, partialMarkup) {
       } else {
         if (skipsEndTag) {
           optionalEndTagEmitted = false;
-        } else if (!selfCloses || !closeLastStartTag()) {
+        } else if (selfCloses && closeLastStartTag()) {
+          // With no end tag to omit
+          optionalEndTag = '';
+        } else {
           output.push(endTagText, true);
         }
         charsPrevTag = '/' + tag;
@@ -3223,7 +3337,8 @@ async function minifyHTML(value, options, partialMarkup) {
       const prefix = nonStandard ? '<!' : '<!--';
       const suffix = nonStandard ? '>' : '-->';
 
-      if (options.removeComments && !isIgnoredComment(text, options)) {
+      // Browsers end a conditional comment at the first `>`, and read the rest as text
+      if (options.removeComments && !isIgnoredComment(text, options) && !(nonStandard && text.includes('>'))) {
         text = '';
         output.removed = true;
       } else {
@@ -3236,11 +3351,16 @@ async function minifyHTML(value, options, partialMarkup) {
     processingInstruction: function (/** @type {string} */ text, /** @type {boolean | undefined} */ isRest) {
       hasChars = true;
       restKept = Boolean(isRest);
+      if (restKept) {
+        if (/<head[\s/]/i.test(text)) keepHeadIgnored();
+        if (RE_FRAMESET.test(text)) startOverForFrameset();
+      }
       markOpenElementFilled();
       commentFinalize(restKept ? trimWhitespaceEnd(text) + inputEnd : text);
     },
-    strayEnd: function () {
+    strayEnd: function (/** @type {string | undefined} */ tag) {
       output.removed = true;
+      if (tag === 'br' || (tag && topLevelElements.has(tag))) headBlockerRemoved = true;
     },
     doctype: function (/** @type {string} */ doctype, /** @type {boolean} */ noQuirksMode, /** @type {boolean} */ isIgnored) {
       tableClosesP = noQuirksMode;

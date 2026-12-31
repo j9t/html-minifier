@@ -560,7 +560,7 @@ const result = await minify(html, {
 **Important:**
 
 * SVG minification only applies within `<svg>` elements
-  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, template blocks with quotes in attribute values, escaped template delimiters, certain `style` and `script` types as described above, or HTML `style` and `script` elements in `desc`, `title`, or MathML); plugins you configured (e.g., `removeScripts`) then don’t run on them and can’t be relied on to sanitize all SVG
+  - HM keeps some `svg` elements from SVGO on its own (those holding `<!-- htmlmin:ignore -->` markup, template blocks between attributes or with quotes in attribute values, escaped template delimiters, certain `style` and `script` types as described above, or HTML `style` and `script` elements in `desc`, `title`, or MathML); plugins you configured (e.g., `removeScripts`) then don’t run on them and can’t be relied on to sanitize all SVG
 * Case sensitivity and self-closing slashes are automatically preserved in SVG (regardless of global settings); where SVGO reads, names are written the way HTML reads them (e.g., `viewbox` as `viewBox`), and attributes without a value get an empty one (e.g., Vue’s `data-v-…` markers), which `collapseEmptyAttributes` removes again after SVGO
 * SVG that uses `xlink:` attributes without declaring the XLink namespace, which HTML needs not, gets the declaration for SVGO, which reads XML, and loses it again after
 * For maximum compression, use `minifySVG` together with `collapseWhitespace` and other options
@@ -811,7 +811,9 @@ Whitespace next to template blocks is collapsed but kept, as it may matter once 
 
 Where pages are rendered ahead of serving, as with static exports or full-page caches, you can also minify the rendered HTML instead, which makes this a non-issue. Set `ignoreCustomFragments` to `[]` then (unless a template engine in the browser still processes the page), as there are no template blocks left to preserve, while text in the page may still hold their delimiters (see [“Untrusted Content”](#untrusted-content)).
 
-If a template block holds the same quotes as the attribute value it’s in (`<a href="<%= url("a") %>">`), or any quotes in an unquoted value (`<a href=<%= url("a") %>>`), the start tag is kept as written, while the element’s content is minified as usual. Use different quotes (`<a href="<%= url('a') %>">`) to have the start tag minified, too.
+If a template block holds the same quotes as the attribute value it’s in (`<a href="<%= url("a") %>">`), or any quotes or `>` in an unquoted value (`<a href=<%= url %>>`), the start tag is kept as written, while the element’s content is minified as usual. Use different quotes (`<a href="<%= url('a') %>">`) to have the start tag minified, too.
+
+Attributes behind a template block that stands between attributes (`<p <% if (a) { %> class="b" <% } %> id="c">`) are minified, but neither sorted nor deduplicated, as they may depend on the block.
 
 ### Regex Options and Flags
 
@@ -827,7 +829,7 @@ Patterns given as strings, in a configuration file or on the command line, may b
 
 HTML Minifier can’t tell template code from text that looks like it. If you minify rendered pages, which may contain text from other people, set `ignoreCustomFragments` to `[]`, so that `<%` and `%>` in such text have no meaning. If a template engine still processes the output, including one in the browser (e.g., Vue), only list that engine’s syntax instead.
 
-HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in attribute values, scripts, style sheets, and comments. Where a block starts in one of them and ends elsewhere, so that browsers read the markup differently, HM keeps everything from there on as written (and reports it through `log`). This doesn’t cover delimiters in regular text, which patterns of your own may match without a `<` (e.g., `{{ … }}`).
+HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in tags, attribute values, scripts, style sheets, and comments. Where a block starts in one of them and ends elsewhere, or stands between attributes with something like markup behind it, so that browsers read the markup differently, HM keeps everything from there on as written (and reports it through `log`). The same goes for blocks in regular text that hold markup like an opening `<svg>` or `<textarea>`, though not from the block on, but from where browsers may find other tags, attributes, or text than HM. Until there, HM minifies as if the block held no markup (which includes whitespace). This doesn’t cover delimiters in regular text otherwise, which patterns of your own may match without a `<` (e.g., `{{ … }}`).
 
 The safest option is to minify after all template engines have run, as nothing can then turn text into template code.
 

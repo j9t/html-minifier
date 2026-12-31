@@ -65,6 +65,8 @@ import { MESSAGE_KEPT, createDelimiters, formsTemplateCode, formsTemplateCodeJS,
  *   insideForeignContent?: boolean,
  *   insideSrcdoc?: boolean,
  *   namespaceForeign?: 'svg' | 'math' | undefined,
+ *   holdsFrameset?: boolean | undefined,
+ *   attrsContext?: HTMLAttribute[],
  *   optionsParent?: ProcessedOptions | undefined
  * }} ProcessedOptions
  */

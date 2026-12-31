@@ -4,6 +4,17 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.5] - 2026-12-31
+
+### Fixed
+
+* Fixed cross-site scripting through tag names that don’t start with an ASCII letter (e.g., `<_ …>` or `</é …>`), which browsers read as text or comments ([GHSA-w22p-m98m-ggq7](https://github.com/j9t/html-minifier/security/advisories/GHSA-w22p-m98m-ggq7)—thanks [@Farinassi](https://github.com/Farinassi)); these are now parse errors, unless `continueOnParseError` is set
+* Fixed cross-site scripting through SVG and MathML content that browsers read differently, and through `noscript`, `noembed`, and `noframes` with their end tag in an attribute, by default ([GHSA-6777-p9r5-x45j](https://github.com/j9t/html-minifier/security/advisories/GHSA-6777-p9r5-x45j)—thanks [@Farinassi](https://github.com/Farinassi))
+* Fixed cross-site scripting through template blocks (e.g., `<% … %>`) and `htmlmin:ignore` blocks between attributes, and in text where they open or close elements (e.g., `<% <svg> %>`), by default ([GHSA-7vf8-22h9-rwc8](https://github.com/j9t/html-minifier/security/advisories/GHSA-7vf8-22h9-rwc8)—thanks [@Farinassi](https://github.com/Farinassi))
+* Fixed cross-site scripting through stray `head`, `frameset`, `html`, and `body` tags that browsers ignored only for what was removed before them (e.g., `</head><head onfocus=…>`), by default ([GHSA-g47c-q5fg-549p](https://github.com/j9t/html-minifier/security/advisories/GHSA-g47c-q5fg-549p))
+* Fixed `removeEmptyElements` deleting elements that only hold an `htmlmin:ignore` block, with the block
+* Fixed `removeOptionalTags` with `selfCloseForeignElements` deleting markup before elements in SVG and MathML that share their names with HTML elements (e.g., `option`)
+
 ## [5.8.4] - 2026-12-31
 
 ### Fixed

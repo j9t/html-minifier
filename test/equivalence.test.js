@@ -108,8 +108,8 @@ describe('Equivalence', () => {
   });
 
   test('Finds new parse errors with scripting enabled and disabled', async () => {
-    const select = '<select><math></math></select>';
-    for (const html of [`<!doctype html><body>${select}`, `<!doctype html><body><noscript>${select}</noscript>`]) {
+    const frameset = '<frameset><math></math>';
+    for (const html of [`<!doctype html>${frameset}`, `<!doctype html><noscript>${frameset}</noscript>`]) {
       const { differences } = await check(html, { selfCloseForeignElements: true });
       assert.ok(differences.some(difference => difference.kind === 'parse'), html);
     }
