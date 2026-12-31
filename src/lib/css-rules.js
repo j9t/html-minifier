@@ -10,7 +10,7 @@ import { uniqueId } from './utils.js';
 /** @typedef {{start: number, end: number}} Rule */
 
 // Whitespace, comments, and CDO/CDC; strings; names; and any other character, one by one
-const RE_TOKEN = /(\s+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->)|"(?:[^"\\\n\r\f]|\\(?:\r\n|[\s\S]))*"?|'(?:[^'\\\n\r\f]|\\(?:\r\n|[\s\S]))*'?|[@#]?(?:[-\w\x80-\uFFFF]|\\(?:[\da-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\n\r\f\da-fA-F]))+|[\s\S]/y;
+const RE_TOKEN = /([ \t\n\r\f]+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->)|"(?:[^"\\\n\r\f]|\\(?:\r\n|[\s\S]))*"?|'(?:[^'\\\n\r\f]|\\(?:\r\n|[\s\S]))*'?|[@#]?(?:[-\w\x80-\uFFFF]|\\(?:[\da-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\n\r\f\da-fA-F]))+|[\s\S]/y;
 const RE_URL_UNQUOTED = /\((?![ \t\n\r\f]*["'])(?:[^)\\]|\\[\s\S])*\)?/y;
 const RE_LINE_BREAK = /\r\n|[\n\r\f]/g;
 // At-rules that hold rules, which can be kept one by one
@@ -18,7 +18,7 @@ const RE_AT_RULE_GROUP = /^@(?:container|layer|media|supports)$/i;
 // Lightning CSS moves layers across other rules, and imports may name layers
 const RE_AT_RULE_ORDERED = /^@(?:import|layer)$/i;
 /** @type {Record<string, string>} */
-const closersByOpener = { '(': ')', '[': ']', '{': '}' };
+const closersByOpener = Object.assign(Object.create(null), { '(': ')', '[': ']', '{': '}' });
 // Lightning CSS exhausts the stack at a few hundred levels where that is small (1 MB)
 const MAX_NESTING = 100;
 // Lightning CSS reads what’s in these functions several times, on each level

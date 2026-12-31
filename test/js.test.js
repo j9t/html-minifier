@@ -892,6 +892,12 @@ describe('JS', () => {
       }
     });
 
+    test('Minifies long event handlers as scripts with `module: true`', async () => {
+      const input = `<p onclick="/*${'a'.repeat(1000)}*/with (a) { b(); }">x</p>`;
+      const output = '<p onclick="with(a)b()">x</p>';
+      assert.strictEqual(await minify(input, { minifyJS: { engine: 'swc', module: true }, continueOnMinifyError: false }), output);
+    });
+
     test('Minifies long scripts nested within reason', async () => {
       const cases = [
         ['', nest('a( ', 'b', ' )', 200), nest('a(', 'b', ')', 200)],

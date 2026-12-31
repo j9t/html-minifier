@@ -1518,11 +1518,15 @@ describe('CSS', () => {
         'a{b:url(}"/*);',
         'a{b:url(\u00a0");',
         'a{b:\\75 rl("");',
-        'a{b:\0url('
+        'a{b:\0url(',
+        // No whitespace in CSS, but part of the name
+        'a{b:\u00a0url(x")")}',
+        'a{b:\ufeffurl(x")")}'
       ];
-      for (const prefix of prefixes) {
-        const input = `<style>${prefix}${rules}</style>`;
-        await assert.rejects(minify(input, { minifyCSS: true, continueOnMinifyError: false }), MESSAGE, prefix);
+      const inputs = prefixes.map(prefix => prefix + rules);
+      inputs.push(`a{b:\u00a0url(x")");width:${'calc('.repeat(40)}`);
+      for (const input of inputs) {
+        await assert.rejects(minify(`<style>${input}</style>`, { minifyCSS: true, continueOnMinifyError: false }), MESSAGE, input.slice(0, 40));
       }
     });
 
@@ -1533,6 +1537,7 @@ describe('CSS', () => {
         [`a { content: "${'('.repeat(200)}" } /* ${'{'.repeat(200)} */`, `a{content:"${'('.repeat(200)}"}`],
         [`a { background: url(${'%7B{'.repeat(200)}) }`, `a{background:url(${'%7B{'.repeat(200)})}`],
         // Many functions, but not within each other
+        [`a { --x: ${'constructor() '.repeat(200).trim()} }`, `a{--x:${'constructor() '.repeat(200).trim()}}`],
         [`a { margin: ${'calc(1px + 1em) '.repeat(4).trim()} } `.repeat(20), 'a{margin:calc(1px + 1em)}'],
         [`a { width: ${nest('calc(1em + ', '1px', ')', 5)} }`, 'a{width:calc(5em + 1px)}']
       ];

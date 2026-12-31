@@ -736,7 +736,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
               return guard(result.code.replace(RE_TRAILING_SEMICOLON, ''));
             } else {
               const swc = await getSwc();
-              await assertNestingJS(code, Boolean(inline), isModule || /** @type {any} */ (swcOptions).module === true);
+              await assertNestingJS(code, Boolean(inline), !inline && (isModule || /** @type {any} */ (swcOptions).module === true));
               if (inline) {
                 // `swc.minify()` rejects bare returns, which `transform()` can parse;
                 // no .swcrc may apply, and `esnext` keeps the syntax as written
