@@ -1421,7 +1421,20 @@ async function minifyHTML(value, options, partialMarkup) {
   }
 
   function recordContentOf(/** @type {MergeRecord} */ record) {
-    return buffer.slice(record.content, record.end).join('');
+    return restoreSVGRawText(buffer.slice(record.content, record.end).join(''));
+  }
+
+  // The placeholder that text passes SVGO as
+  function hideFromSVGO(/** @type {string} */ text) {
+    uidSVGRawText ||= uniqueId(value);
+    svgRawTexts.push(text);
+    return '/*!' + uidSVGRawText + (svgRawTexts.length - 1) + '*/';
+  }
+
+  function restoreSVGRawText(/** @type {string} */ text) {
+    return uidSVGRawText && text.includes(uidSVGRawText)
+      ? text.replace(new RegExp('/\\*!' + uidSVGRawText + '([0-9]+)\\*/', 'g'), (match, index) => svgRawTexts[+index] ?? match)
+      : text;
   }
 
   // Custom fragments as written, to compare attributes by
@@ -1522,6 +1535,7 @@ async function minifyHTML(value, options, partialMarkup) {
         continue;
       }
       const last = /** @type {MergeRecord} */ (merged[merged.length - 1]);
+      const hidesText = uidSVGRawText !== '' && merged.some(record => buffer[record.content]?.includes(uidSVGRawText));
       // The first whitespace between the elements stays, right after the first one
       let gapFrom = -1;
       let gapTo = -1;
@@ -1552,7 +1566,8 @@ async function minifyHTML(value, options, partialMarkup) {
         for (let i = 0; i < written.length; i++) output.set(first.start + i, withoutIDs[i] ?? '');
       }
       if (first.kind === 'script') {
-        output.set(first.content, joinScripts(parts, markers));
+        const script = joinScripts(parts, markers);
+        output.set(first.content, hidesText ? hideFromSVGO(script) : script);
         continue;
       }
       const css = joinStyleSheets(parts);
@@ -1743,7 +1758,7 @@ async function minifyHTML(value, options, partialMarkup) {
   // this, not the name alone: Only HTML elements do—an SVG or MathML `script` or `title`
   // holds markup like any foreign element
   function holdsRawText() {
-    return rawTextElements.has(currentTag) && !options.insideForeignContent;
+    return rawTextElements.has(currentTag) && (textRaw || !options.insideForeignContent);
   }
 
   // Whether whitespace-only text between tags survives minification
@@ -2014,6 +2029,8 @@ async function minifyHTML(value, options, partialMarkup) {
   // and so is to be escaped again
   let textForeign = false;
   let textForeignDecoded = false;
+  // Whether the parser read the text as raw text, as in HTML elements within SVG `desc` elements
+  let textRaw = false;
   // Whether decoding the text would write template syntax, so that it stays as written, or is
   // only decoded around that (and escaped)
   let textKeepsDelimiters = false;
@@ -2227,21 +2244,19 @@ async function minifyHTML(value, options, partialMarkup) {
     }
     if (textKeepsDelimiters && svgDepth > 0) svgKeepsDelimiters = true;
     if (text && !textKeepsDelimiters && options.insideSVG && options.minifySVG) {
-      // SVGO reads XML, so text is escaped for it, while raw text, which XML cannot read as
-      // HTML does (as in `foreignObject`), passes SVGO as a placeholder—as does HTML text
+      // SVGO reads XML, so text is escaped for it, while raw text, which SVGO would escape or put
+      // in a CDATA section (as in `foreignObject`), passes SVGO as a placeholder—as does HTML text
       // with whitespace at an end, which SVGO trims (`trim()`, so no-break spaces, too)
       // outside SVG text elements
       if (!rawText) {
         text = escapeXML(text);
         if (!options.insideForeignContent && /^\s|\s$/.test(text)) {
-          uidSVGRawText ||= uniqueId(value);
-          svgRawTexts.push(text);
-          text = '/*!' + uidSVGRawText + (svgRawTexts.length - 1) + '*/';
+          text = hideFromSVGO(text);
         }
-      } else if (text.indexOf('&') !== -1 || text.indexOf('<') !== -1 || text.indexOf(']]>') !== -1) {
-        uidSVGRawText ||= uniqueId(value);
-        svgRawTexts.push(text);
-        text = '/*!' + uidSVGRawText + (svgRawTexts.length - 1) + '*/';
+      } else {
+        // Outside of `foreignObject`, SVGO merges HTML style sheets with those of the SVG
+        if (options.insideForeignContent) svgKeepsTypes = true;
+        text = hideFromSVGO(text);
       }
     } else if (text && !textKeepsDelimiters && (textForeign ? textForeignDecoded : options.decodeEntities && !rawText)) {
       text = escapeText(text);
@@ -3115,8 +3130,10 @@ async function minifyHTML(value, options, partialMarkup) {
 
       // Whether this text node needs any async work. In foreign content, text reads references
       // and CDATA sections, and `script` and `style` hold markup, so their text is a source only
-      // where it is all they hold (and in SVG, where they run and apply)
-      const foreign = Boolean(options.insideForeignContent);
+      // where it is all they hold (and in SVG, where they run and apply).
+      // (The parser only names the tags around text that isn’t raw.)
+      textRaw = prevTag === undefined;
+      const foreign = Boolean(options.insideForeignContent) && !textRaw;
       textForeign = foreign;
       const holdsSource = !foreign || Boolean(source);
       const needsProcessScript = holdsSource && specialContentElements.has(currentTag) && (options.processScripts || (options.minifyJSON && currentTag === 'script' && hasJsonScriptType(currentAttrs)));
@@ -3287,7 +3304,7 @@ async function minifyHTML(value, options, partialMarkup) {
       }
       // @@ Keep configured SVGO plugins running (e.g., `removeScripts`)?
       if (keepsTypes && options.usesSVGO) {
-        options.log('Skipping SVGO for an `svg` element holding a `style` or `script` type that SVGO would change');
+        options.log('Skipping SVGO for an `svg` element holding a `style` or `script` element that SVGO would change');
         return null;
       }
       if (!keepsDelimiters) {
@@ -3308,12 +3325,10 @@ async function minifyHTML(value, options, partialMarkup) {
   }
   // Also where an SVG left open never reached SVGO
   if (svgRawTexts.length) {
-    const pattern = new RegExp('/\\*!' + uidSVGRawText + '([0-9]+)\\*/', 'g');
     for (let i = 0; i < buffer.length; i++) {
       const segment = /** @type {string} */ (buffer[i]);
-      if (segment.indexOf(uidSVGRawText) !== -1) {
-        output.set(i, segment.replace(pattern, (/** @type {string} */ match, /** @type {string} */ index) => svgRawTexts[+index] ?? match));
-      }
+      const restored = restoreSVGRawText(segment);
+      if (restored !== segment) output.set(i, restored);
     }
   }
 

@@ -6,7 +6,7 @@
  */
 
 import { findAttr, isThenable, isQuirksDoctype, embedSource, lowercase, matchCommentEnd } from './lib/utils.js';
-import { endlessRawTextElements, escapableRawTextElements, fallbackElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_WS_ONLY } from './lib/constants.js';
+import { endlessRawTextElements, escapableRawTextElements, fallbackElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_WS_ONLY, voidElements } from './lib/constants.js';
 import { isAsciiWhitespace } from './lib/whitespace.js';
 
 /** @import { HTMLAttribute } from './lib/attributes.js' */
@@ -139,9 +139,6 @@ function findTagTextEnd(html, pos) {
   }
   return -1;
 }
-
-// Empty elements
-const empty = new Set(['area', 'base', 'basefont', 'br', 'col', 'embed', 'frame', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 
 // Elements that you can, intentionally, leave open (and which close themselves)
 const closeSelf = new Set(['colgroup', 'dd', 'dt', 'li', 'option', 'p', 'td', 'tfoot', 'th', 'thead', 'tr', 'source']);
@@ -1520,7 +1517,7 @@ export class HTMLParser {
       // HTML ignores the slash on a start tag—only in SVG and MathML does it close the
       // element, which `selfClosingSlash` extends back to every element
       const selfClosed = !!unarySlash && (handler.selfClosingSlash || startsForeignContent(lowerTagName));
-      const unary = empty.has(lowerTagName) || (lowerTagName === 'html' && lastTagLower === 'head') || selfClosed;
+      const unary = voidElements.has(lowerTagName) || (lowerTagName === 'html' && lastTagLower === 'head') || selfClosed;
 
       if (!unary) {
         const namespace = pushOpenElement(tagName, lowerTagName, attrs);

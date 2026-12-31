@@ -108,9 +108,9 @@ describe('Equivalence', () => {
   });
 
   test('Finds new parse errors with scripting enabled and disabled', async () => {
-    const svg = '<svg><foreignObject><p></foreignObject><p></svg>';
-    for (const html of [`<!doctype html><body>${svg}`, `<!doctype html><body><noscript>${svg}</noscript>`]) {
-      const { differences } = await check(html, { minifySVG: true });
+    const select = '<select><math></math></select>';
+    for (const html of [`<!doctype html><body>${select}`, `<!doctype html><body><noscript>${select}</noscript>`]) {
+      const { differences } = await check(html, { selfCloseForeignElements: true });
       assert.ok(differences.some(difference => difference.kind === 'parse'), html);
     }
   });

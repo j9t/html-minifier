@@ -742,6 +742,81 @@ describe('SVG and MathML', () => {
     }
   });
 
+  test('Keeps HTML `style` and `script` content within SVG as HTML reads it', async () => {
+    const contexts = [
+      ['<desc>', '</desc>'],
+      ['<title>', '</title>'],
+      ['<foreignObject>', '</foreignObject>'],
+      ['<foreignObject><math><mi>', '</mi></math></foreignObject>']
+    ];
+    for (const [start, end] of contexts) {
+      for (const content of [
+        '<style>a{content:"x"}</style>',
+        '<style>b > i{color: red}</style>',
+        '<style>b>i{color:red}a{content:"\\3c /style\\3e "}</style>',
+        '<style>a{content:"&amp;"}</style>',
+        '<style media="print">a{color:red}</style><style media="print">b{color:red}</style>',
+        '<script>f("a", b > c && d)</script>'
+      ]) {
+        const input = `<svg>${start}${content}${end}</svg>`;
+        assert.strictEqual(await minify(input, { minifySVG: true }), input);
+      }
+      assert.strictEqual(
+        await minify(`<svg>${start}<style>b > i { color: red }</style><script>f("a", b > c)</script>${end}</svg>`, { minifySVG: true, minifyCSS: true, minifyJS: true }),
+        `<svg>${start}<style>b>i{color:red}</style><script>f("a",b>c)</script>${end}</svg>`
+      );
+    }
+  });
+
+  test('Keeps end tags of empty HTML elements within SVG', async () => {
+    // HTML ignores the slash in `<textarea/>`, so that the element would hold what follows,
+    // up to an end tag in an attribute value
+    for (const tag of ['div', 'iframe', 'script', 'style', 'textarea', 'title', 'xmp']) {
+      for (const [start, end] of [
+        ['<foreignObject>', '</foreignObject>'],
+        ['<foreignObject><section>', '</section></foreignObject>'],
+        ['<foreignObject><math><mi>', '</mi></math></foreignObject>']
+      ]) {
+        const input = `<svg>${start}<${tag}></${tag}>${end}</svg><p title="</${tag}><img src=x onerror=alert(1)>">a</p>`;
+        assert.strictEqual(await minify(input, { minifySVG: true }), input);
+      }
+    }
+    for (const tag of ['desc', 'title']) {
+      const input = `<svg><${tag}><script src="a.js"></script></${tag}></svg>`;
+      assert.strictEqual(await minify(input, { minifySVG: true }), input);
+    }
+    // Not where the slash counts, or where there is no end tag
+    assert.strictEqual(
+      await minify('<svg><foreignObject><br><svg><rect class="a"></rect></svg></foreignObject><rect class="b"></rect></svg>', { minifySVG: true }),
+      '<svg><foreignObject><br/><svg><rect class="a"/></svg></foreignObject><rect class="b"/></svg>'
+    );
+  });
+
+  test('Merges HTML scripts within SVG as it does elsewhere', async () => {
+    const options = { mergeScripts: true, minifySVG: true };
+    for (const [start, end] of [['<foreignObject>', '</foreignObject>'], ['<desc>', '</desc>']]) {
+      for (const scripts of [
+        '<script>a() // A</script><script>b()</script>',
+        '<script>a(1 && 2) // A</script><script>b()</script>',
+        '<script>"use strict"; a()</script><script>b = 1</script>',
+        '<script>"use strict"; a(1 && 2)</script><script>b = 1</script>',
+        '<script>a();</script><script>b("c")</script>',
+        '<script></script><script>b("c")</script>'
+      ]) {
+        assert.strictEqual(
+          await minify(`<svg>${start}${scripts}${end}</svg>`, options),
+          `<svg>${start}${await minify(scripts, options)}${end}</svg>`
+        );
+      }
+    }
+  });
+
+  test('Keeps HTML style sheets within SVG apart from those of the SVG', async () => {
+    // SVG `style` elements hold markup, so that the string would become an element there
+    const input = '<svg><style>b{color:red}</style><desc><style>i{content:"<img src=x onerror=alert(1)>"}</style></desc></svg>';
+    assert.strictEqual(await minify(input, { minifySVG: true }), input);
+  });
+
   test('Keeps escaped `<` and `]]>` in SVG `style` content from reading as markup', async () => {
     // HTML-escaped and CSS-escaped alike
     for (const css of ['a::before{content:"]]&gt;&lt;img>"}', 'a::before{content:"\\5d\\5d\\3e \\3c img>"}']) {

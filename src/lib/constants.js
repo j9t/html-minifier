@@ -184,6 +184,9 @@ const tagDefaults = {
   track: { kind: 'subtitles' }
 };
 
+// Elements without content and end tag
+const voidElements = new Set(['area', 'base', 'basefont', 'br', 'col', 'embed', 'frame', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+
 // SVG and MathML elements whose children HTML reads as HTML, but for MathML `mglyph` and
 // `malignmark` (`foreignObject` and `annotation-xml` get a context of their own)
 // https://html.spec.whatwg.org/multipage/parsing.html#mathml-text-integration-point
@@ -578,5 +581,6 @@ export {
   genericRawTextElements,
   endlessRawTextElements,
   escapableRawTextElements,
-  rawTextElements
+  rawTextElements,
+  voidElements
 };
