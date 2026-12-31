@@ -1467,6 +1467,81 @@ describe('CSS', () => {
     });
   });
 
+  // Lightning CSS crashes the process on these, which fails this whole file
+  describe('Deeply nested CSS', () => {
+    const nest = (opener, content, closer, depth) => opener.repeat(depth) + content + closer.repeat(depth);
+    const MESSAGE = /CSS is nested too deeply/;
+
+    test('Leaves CSS as written that would exhaust the stack', async () => {
+      const depth = 20000;
+      const inputs = [
+        `<style>${nest('a{', 'color:red', '}', depth)}</style>`,
+        `<style>${'a{'.repeat(depth)}</style>`,
+        `<style>${nest('@media print{', 'a{color:red}', '}', depth)}</style>`,
+        `<style>${nest(':not(', 'a', ')', depth)}{color:red}</style>`,
+        `<style>@supports ${nest('(', 'color:red', ')', depth)}{a{color:red}}</style>`,
+        `<style>a{color:${nest('color-mix(in srgb,red,', 'blue', ')', depth)}}</style>`,
+        `<p style="width:${nest('calc(', '1px + 1em', ')', depth)}">x</p>`,
+        `<style media="${nest('(', 'width>1px', ')', depth)}">a{color:red}</style>`
+      ];
+      for (const input of inputs) {
+        const logs = [];
+        assert.strictEqual(await minify(input, { minifyCSS: true, log: message => logs.push(String(message)) }), input);
+        assert.ok(logs.some(message => MESSAGE.test(message)), input.slice(0, 40));
+        await assert.rejects(minify(input, { minifyCSS: true, continueOnMinifyError: false }), MESSAGE);
+      }
+    });
+
+    test('Leaves CSS as written that would take exponential time', async () => {
+      const depth = 40;
+      const values = [
+        nest('calc(', 'x', ')', depth),
+        'calc('.repeat(depth),
+        nest('calc(1px + ', 'var(--a)', ')', depth),
+        nest('min(1px,max(1px,', 'x', '))', depth),
+        nest('CA\\4c c((', 'x', '))', depth),
+        nest('light-dark(', 'red', ')', depth)
+      ];
+      for (const value of values) {
+        const input = `<style>a{width:${value}}</style>`;
+        assert.strictEqual(await minify(input, { minifyCSS: true }), input);
+      }
+    });
+
+    test('Finds nesting behind brackets that don’t count', async () => {
+      const rules = 'a{'.repeat(20000);
+      const prefixes = [
+        'a{/*}*/',
+        'a{b:"}";',
+        'a{b:"\\"}";',
+        'a{b:(}',
+        'a{b:url(}"/*);',
+        'a{b:url(\u00a0");',
+        'a{b:\\75 rl("");',
+        'a{b:\0url('
+      ];
+      for (const prefix of prefixes) {
+        const input = `<style>${prefix}${rules}</style>`;
+        await assert.rejects(minify(input, { minifyCSS: true, continueOnMinifyError: false }), MESSAGE, prefix);
+      }
+    });
+
+    test('Minifies CSS nested within reason', async () => {
+      const cases = [
+        [nest('a { ', 'color: red', ' }', 50), `a{${nest('& a{', 'color:red', '}', 49)}}`],
+        // Brackets in strings, comments, and URLs open nothing
+        [`a { content: "${'('.repeat(200)}" } /* ${'{'.repeat(200)} */`, `a{content:"${'('.repeat(200)}"}`],
+        [`a { background: url(${'%7B{'.repeat(200)}) }`, `a{background:url(${'%7B{'.repeat(200)})}`],
+        // Many functions, but not within each other
+        [`a { margin: ${'calc(1px + 1em) '.repeat(4).trim()} } `.repeat(20), 'a{margin:calc(1px + 1em)}'],
+        [`a { width: ${nest('calc(1em + ', '1px', ')', 5)} }`, 'a{width:calc(5em + 1px)}']
+      ];
+      for (const [css, output] of cases) {
+        assert.strictEqual(await minify(`<style>${css}</style>`, { minifyCSS: true, continueOnMinifyError: false }), `<style>${output}</style>`);
+      }
+    });
+  });
+
   test('Keeps characters escaped that HTML doesn’t allow', async () => {
     const input = '<style>a::before { content: "\\80 b\\fffe" } .\\9f c { color: red }</style>';
     assert.strictEqual(await minify(input, { minifyCSS: true }), '<style>a:before{content:"\\80 b\\fffe "}.\\9f c{color:red}</style>');

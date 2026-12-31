@@ -14,6 +14,11 @@ import { LRU, identity, isThenable } from './utils.js';
 
 const RE_WHITESPACE = /\s/;
 const RE_CSS_NAME_CHAR = /[\w-]/;
+const RE_EXTENDS = /\bextends\b/g;
+// SWC exhausts the stack from about 2,000 levels on
+const MAX_NESTING_JS = 1000;
+// SWC reads classes that others extend several times, on each level
+const MAX_NESTING_CLASSES = 8;
 const RE_URL_OPEN = /url\(\s*/iy;
 // An escape right before a fragment, which the fragment’s output could extend
 // (`\0` before a digit)
@@ -762,6 +767,55 @@ function parseJS(acorn, source, inline, isModule) {
 }
 
 /**
+ * Throw where JavaScript is nested so deeply that SWC could crash the process or take exponential
+ * time, or where a script that’s long enough for that can’t be parsed to tell
+ * @param {string} source
+ * @param {boolean} inline
+ * @param {boolean} isModule
+ */
+async function assertNestingJS(source, inline, isModule) {
+  // Each level takes a character at least, so that most scripts need no parsing
+  if (source.length <= MAX_NESTING_JS && (source.match(RE_EXTENDS)?.length ?? 0) <= MAX_NESTING_CLASSES) return;
+
+  const message = 'JavaScript is nested too deeply to be minified safely';
+  const acorn = await (acornPromise ??= import('acorn'));
+  /** @type {any} */
+  let program;
+  try {
+    program = acorn.parse(source, { ...getAcornOptions(inline, isModule, []), preserveParens: true });
+  } catch (err) {
+    // Acorn exhausts the stack at fewer levels for some syntax, and reports that as a syntax error
+    throw err instanceof RangeError || String(err).includes('stack space') ? new Error(message) : err;
+  }
+
+  // Level by level, with the number of classes that each node is extended by
+  let nodes = [program];
+  let counts = [0];
+  for (let depth = 1; nodes.length; depth++) {
+    if (depth > MAX_NESTING_JS) throw new Error(message);
+    /** @type {any[]} */
+    const nodesNext = [];
+    /** @type {number[]} */
+    const countsNext = [];
+    nodes.forEach((node, i) => {
+      for (const key in node) {
+        const value = node[key];
+        if (value === null || typeof value !== 'object') continue;
+        const count = (counts[i] ?? 0) + (key === 'superClass' ? 1 : 0);
+        if (count > MAX_NESTING_CLASSES) throw new Error(message);
+        for (const child of Array.isArray(value) ? value : [value]) {
+          if (typeof child?.type !== 'string') continue;
+          nodesNext.push(child);
+          countsNext.push(count);
+        }
+      }
+    });
+    nodes = nodesNext;
+    counts = countsNext;
+  }
+}
+
+/**
  * Tokenize JavaScript for its comments, strings, template literals, and regular expressions,
  * which is all minified code needs and takes less than parsing it. Tokens read without
  * parsing may come out wrong around regular expressions, which can only make a fragment
@@ -881,6 +935,7 @@ async function findLiteralsJS(source, inline, isModule) {
 }
 
 export {
+  assertNestingJS,
   findLiteralsCSS,
   findLiteralsJS,
   guardPlaceholders,
