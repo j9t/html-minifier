@@ -1370,10 +1370,25 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // must not write what they would read as markup, so that such an attribute stays as written
   function keepMarkupOut(/** @type {any} */ result, /** @type {HTMLAttribute} */ attr) {
     if (!result || result.value === attr.value || !RE_MARKUP_WITHIN.test(result.value ?? '')) return result;
+    return keepAttrWritten(attr);
+  }
+
+  function keepAttrWritten(/** @type {HTMLAttribute} */ attr) {
     /** @type {HTMLAttribute} */
     const raw = { name: rawAttr(attr), customAssign: '', customOpen: '', customClose: '', quote: '' };
     opaqueAttrs.add(raw);
     return { name: raw.name, value: undefined, attr: raw };
+  }
+
+  // The last index of each attribute name browsers may read, also in and next to custom fragments
+  function findLastNames(/** @type {HTMLAttribute[]} */ attrs) {
+    /** @type {Map<string, number>} */
+    const lastNames = new Map();
+    attrs.forEach((attr, i) => {
+      const source = toSource?.(attr.name) ?? attr.name;
+      for (const name of source.toLowerCase().split(/[\s"'/=>]+/)) lastNames.set(name, i);
+    });
+    return lastNames;
   }
 
   /**
@@ -2899,6 +2914,14 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         attrs.unshift(tagFragment);
       }
 
+      // Without an attribute to be removed, a duplicate behind it would take effect
+      /** @type {Map<string, number> | undefined} */
+      let lastNames;
+      const keepFirst = (/** @type {HTMLAttribute} */ attr, /** @type {number} */ index) => {
+        lastNames ??= findLastNames(attrs);
+        return (lastNames.get(attr.name.toLowerCase()) ?? index) > index ? keepAttrWritten(attr) : undefined;
+      };
+
       const attrResults = new Array(attrs.length);
       let anyThenable = false;
       for (let i = 0; i < attrs.length; i++) {
@@ -2908,6 +2931,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
           : normalizeAttr(attr, attrs, tag, tagOut, options, minifyHTML, markers, toSource);
         if (i >= behindIndex) {
           result = isThenable(result) ? result.then((/** @type {unknown} */ resolved) => keepMarkupOut(resolved, attr)) : keepMarkupOut(result, attr);
+        }
+        if (attrsBehind) {
+          result = isThenable(result) ? result.then((/** @type {any} */ resolved) => resolved ?? keepFirst(attr, i)) : result ?? keepFirst(attr, i);
         }
         if (!anyThenable && isThenable(result)) {
           anyThenable = true;

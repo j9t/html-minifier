@@ -10637,6 +10637,27 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps removable attributes that have a duplicate behind them in tags with custom fragments', async () => {
+    for (const [input, options] of /** @type {[string, object][]} */ ([
+      ['<input <% /* x */ %> onfocus="" onfocus=alert(1) autofocus>', { removeEmptyAttributes: true }],
+      ['<input <% x %> onfocus="" ONFOCUS=alert(1) autofocus>', { removeEmptyAttributes: true, caseSensitive: true }],
+      ['<input onfocus="" <% x %> onfocus=alert(1) autofocus>', { removeEmptyAttributes: true }],
+      ['<input onfocus="" <% x %>onfocus=alert(1) autofocus>', { removeEmptyAttributes: true }],
+      ['<input onfocus="" <% onfocus=alert(1) autofocus %>>', { removeEmptyAttributes: true }],
+      ['<input<% x %> onfocus="" onfocus=alert(1) autofocus>', { removeEmptyAttributes: true }],
+      // Minified asynchronously
+      ['<input <% x %> onfocus=";" onfocus=alert(1) autofocus>', { removeEmptyAttributes: true, minifyJS: async (/** @type {string} */ code) => code === ';' ? '' : code }],
+      ['<input <% x %> type="text" type="password">', { removeRedundantAttributes: true }],
+      ['<input type="text" <% x %> type="password">', { removeRedundantAttributes: true }],
+      ['<script <% x %> type="text/javascript" type="module">a</script>', { removeDefaultTypeAttributes: true }]
+    ])) {
+      assert.strictEqual(await minify(input, options), input);
+    }
+    // Without anything behind them, or without a fragment, they aren’t needed
+    assert.strictEqual(await minify('<input onfocus="" <% x %> type="text" autofocus>', { removeEmptyAttributes: true, removeRedundantAttributes: true }), '<input <% x %> autofocus>');
+    assert.strictEqual(await minify('<input onfocus="" onfocus=alert(1) autofocus>', { removeEmptyAttributes: true }), '<input autofocus>');
+  });
+
   test('Handles any number of attributes behind a custom fragment', async () => {
     const input = `<div <% a %>${' x'.repeat(130000)}></div>`;
     assert.strictEqual(await minify(input), input);
