@@ -57,6 +57,8 @@ const RE_STYLE_END = /<(?=\/(?:style|noscript|noframes|noembed)[\s/>])/gi;
 // Encodings that make an `annotation-xml` element hold HTML rather than MathML
 // https://html.spec.whatwg.org/multipage/parsing.html#html-integration-point
 const RE_HTML_ENCODING = /^(text\/html|application\/xhtml\+xml)$/i;
+// What browsers read as markup anywhere in text
+const RE_MARKUP_WITHIN = /<(?:\/|!|[a-z])/i;
 // A doctype’s name, public identifier, and system identifier (quoted),
 // and what follows them, as the tokenizer reads them; unless a system
 // identifier precedes it, anything but `>` sets quirks mode
@@ -494,6 +496,7 @@ export {
   RE_XML_ESCAPE_TEXT,
   RE_XML_ESCAPE_ATTR,
   RE_HTML_ENCODING,
+  RE_MARKUP_WITHIN,
   RE_DOCTYPE,
   RE_DOCTYPE_SEGMENT,
   RE_ATTR_WS_CHECK,

@@ -171,11 +171,11 @@ function canRemoveAttributeQuotes(value) {
  * Remove duplicate attributes from an attribute list.
  * Per HTML spec, when an attribute appears multiple times, the first occurrence wins.
  * Duplicate attributes result in invalid HTML, so only the first is kept.
+ * Names are compared as browsers do, regardless of case, in SVG and MathML, too.
  * @param {HTMLAttribute[]} attrs - Array of attribute objects with `name` property
- * @param {boolean} caseSensitive - Whether to compare names case-sensitively (for XML/SVG)
  * @returns {HTMLAttribute[]} Deduplicated attribute array (modifies in place and returns)
  */
-function deduplicateAttributes(attrs, caseSensitive) {
+function deduplicateAttributes(attrs) {
   if (attrs.length < 2) {
     return attrs;
   }
@@ -188,7 +188,7 @@ function deduplicateAttributes(attrs, caseSensitive) {
       const name = /** @type {HTMLAttribute} */ (attrs[i]).name;
       for (let j = 0; j < i; j++) {
         const other = /** @type {HTMLAttribute} */ (attrs[j]).name;
-        if (name === other || (!caseSensitive && name.length === other.length && lowercase(name) === lowercase(other))) {
+        if (name === other || (name.length === other.length && lowercase(name) === lowercase(other))) {
           hasDuplicates = true;
           break;
         }
@@ -197,7 +197,7 @@ function deduplicateAttributes(attrs, caseSensitive) {
   } else {
     const seen = new Set();
     for (const attr of attrs) {
-      const key = caseSensitive ? attr.name : lowercase(attr.name);
+      const key = lowercase(attr.name);
       if (seen.has(key)) {
         hasDuplicates = true;
         break;
@@ -214,7 +214,7 @@ function deduplicateAttributes(attrs, caseSensitive) {
 
   for (let i = 0; i < attrs.length; i++) {
     const attr = /** @type {HTMLAttribute} */ (attrs[i]);
-    const key = caseSensitive ? attr.name : lowercase(attr.name);
+    const key = lowercase(attr.name);
 
     if (!seen.has(key)) {
       seen.add(key);

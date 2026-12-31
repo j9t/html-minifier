@@ -73,7 +73,7 @@ describe('SVG and MathML', () => {
     assert.strictEqual(await minify('<html xmlns="http://www.w3.org/1999/xhtml"><svg><foreignObject><div xmlns="http://www.w3.org/1999/xhtml">a</div></foreignObject></svg></html>', options), '<html><svg><foreignObject><div>a</div></foreignObject></svg></html>');
 
     // Only the namespace the element is in, and only that way spelled, goes
-    let input = `<svg xmlns="${svgNS}/"><math xmlns="${svgNS}"></math></svg><p xmlns="${svgNS}" xmlns:xlink="${xlinkNS}">a</p><svg xmlns:xlink="${svgNS}" xmlns:svg="${svgNS}"></svg>`;
+    let input = `<svg xmlns="${svgNS}/"><desc><math xmlns="${svgNS}"></math></desc></svg><p xmlns="${svgNS}" xmlns:xlink="${xlinkNS}">a</p><svg xmlns:xlink="${svgNS}" xmlns:svg="${svgNS}"></svg>`;
     assert.strictEqual(await minify(input, options), input);
     input = `<svg xmlns="${svgNS}" xmlns:xlink="${xlinkNS}"></svg>`;
     assert.strictEqual(await minify(input), input);
@@ -431,7 +431,7 @@ describe('SVG and MathML', () => {
 
     // An end tag HTML lets the source leave out is written back wherever SVGO reads it
     assert.strictEqual(
-      await minify('<svg><rect width="10.0" height="10"/><foreignObject><p>a<p>b</foreignObject></svg>', { minifySVG: true }),
+      await minify('<svg><rect width="10.0" height="10"/><foreignObject><p>a<p>b</p></foreignObject></svg>', { minifySVG: true }),
       '<svg><rect width="10" height="10"/><foreignObject><p>a</p><p>b</p></foreignObject></svg>'
     );
     assert.strictEqual(
@@ -2072,5 +2072,54 @@ describe('SVG and MathML', () => {
       }
       assert.strictEqual(await minify(`<svg VIEWBOX="0 0 1 1">${path}`, { minifySVG }), `<svg viewBox="0 0 1 1">${path}`);
     }
+  });
+
+  test('Reads content in the namespace browsers read it in', async () => {
+    const image = '<img src=x onerror=alert(1)>';
+    const style = `<style>${image}</style>`;
+    const quoted = `<style><a title="</style></x y='"><i title='>">${image}'></i>`;
+    // Where browsers drop a tag or read it as another one, everything from there on stays
+    for (const input of [
+      `<svg><foreignObject><p>a</foreignObject>${style}</svg>`,
+      `<math><mi><b>a</mi>${style}</math>`,
+      `<body><svg></body>${quoted}`,
+      `<svg><desc><td>${quoted}`,
+      `<svg><desc><image><svg>${quoted}`,
+      `<math><annotation-xml encoding="text&#47;html">${style}</annotation-xml></math>`
+    ]) {
+      assert.strictEqual(await minify(input), input);
+    }
+    // Elsewhere, the `</style>` in the value ends nothing, so that what follows is a value, too
+    for (const input of [
+      `<svg><annotation-xml encoding="text/html"><title/>${quoted}`,
+      `<svg><math><annotation-xml encoding="text/html"><title/>${quoted}`,
+      `<math><foreignObject><mi/>${quoted}`,
+      `<math><mi><mglyph>${quoted}`,
+      `<table><tr><td><svg><tr>${quoted}`,
+      `<svg><input><title></input>${quoted}`
+    ]) {
+      const output = await minify(input);
+      assert.ok(output.includes(`<a title="</style></x y='"></a>`) && output.endsWith(`<i title='>">${image}'></i>`), output);
+    }
+  });
+
+  test('Compares attribute names regardless of case', async () => {
+    const input = '<svg><a onfocus="" ONFOCUS=alert(1) tabindex=0>x</a></svg>';
+    assert.strictEqual(await minify(input), '<svg><a onfocus="" tabindex=0>x</a></svg>');
+    assert.strictEqual(await minify(input, { removeEmptyAttributes: true }), '<svg><a tabindex=0>x</a></svg>');
+    assert.strictEqual(await minify('<p onfocus="" ONFOCUS=alert(1)>x</p>', { caseSensitive: true, removeEmptyAttributes: true }), '<p>x</p>');
+  });
+
+  test('Minifies well-formed HTML in SVG and MathML', async () => {
+    const options = { collapseWhitespace: true };
+    assert.strictEqual(await minify('<svg><foreignObject> <table> <tr> <td> a </td> </tr> </table> </foreignObject></svg> <p> b </p>', options),
+      '<svg><foreignObject><table><tr><td>a</td></tr></table></foreignObject></svg><p>b</p>'
+    );
+    assert.strictEqual(await minify('<p> <svg><path d="M0 0"></p> <p> b </p>', options), '<p><svg><path d="M0 0"></path></svg></p><p>b</p>');
+  });
+
+  test('Omits no end tag of an element a slash closes', async () => {
+    const options = { removeOptionalTags: true, selfCloseForeignElements: true };
+    assert.strictEqual(await minify('<div>a<svg><g><option></option></g></svg></div>', options), '<div>a<svg><g><option/></g></svg></div>');
   });
 });

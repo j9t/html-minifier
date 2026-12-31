@@ -70,9 +70,6 @@ describe('HTML', () => {
     input = '<hællæ></hællæ>';
     assert.strictEqual(await minify(input), input);
 
-    input = '<ællæ></ællæ>';
-    assert.strictEqual(await minify(input), input);
-
     input = '<hællæ.b-1></hællæ.b-1>';
     assert.strictEqual(await minify(input), input);
 
@@ -7408,7 +7405,9 @@ describe('HTML', () => {
     input = '<span nav_sv_fo_v_column <#=(j === 0) ? \'nav_sv_fo_v_first\' : \'\' #> foo_bar></span>';
     assert.strictEqual(await minify(input, { ignoreCustomFragments: [/<#[\s\S]*?#>/] }), input);
     assert.strictEqual(await minify(input, { ignoreCustomFragments: [/<#[\s\S]*?#>/], sortAttributes: false }), input);
-    output = '<span foo_bar nav_sv_fo_v_column <#=(j === 0) ? \'nav_sv_fo_v_first\' : \'\' #> ></span>';
+    // What stands behind a fragment stays there
+    output = '<span bar nav_sv_fo_v_column <#=(j === 0) ? \'nav_sv_fo_v_first\' : \'\' #> foo_bar></span>';
+    input = '<span nav_sv_fo_v_column bar <#=(j === 0) ? \'nav_sv_fo_v_first\' : \'\' #> foo_bar></span>';
     assert.strictEqual(await minify(input, { ignoreCustomFragments: [/<#[\s\S]*?#>/], sortAttributes: true }), output);
 
     input = '<a 0 1 2 3 4 5 6 7 8 9 a b c d e f g h i j k l m n o p q r s t u v w x y z></a>';
@@ -8340,7 +8339,8 @@ describe('HTML', () => {
       [`<p>a</p>${marker}<b>  c</b>${marker}<i>d</i>`, '<p>a</p><b>  c</b><i>d</i>'],
       [`<a title="b ${marker}c  d${marker}">e</a>`, '<a title="b c  d">e</a>'],
       [`${marker}<a title="b  c${marker} d">e</a>`, '<a title="b  c d">e</a>'],
-      [`<div ${marker}class="a  b"${marker} id="c">d</div>`, '<div class="a  b" id="c">d</div>']
+      // Within a tag, browsers end that at the first comment
+      [`<div ${marker}class="a  b"${marker} id="c">d</div>`, `<div ${marker}class="a  b"${marker} id="c">d</div>`]
     ]) {
       assert.strictEqual(await minify(/** @type {string} */ (input), { collapseWhitespace: true, continueOnParseError: true }), output);
     }
@@ -9655,7 +9655,7 @@ describe('HTML', () => {
 
     // A tag named after an inherited property picks no raw-text rule, so its `<` is escaped
     // like that of any other element—leaving it would turn escaped markup into real markup
-    for (const tag of ['constructor', '__proto__', 'div']) {
+    for (const tag of ['constructor', 'valueof', 'div']) {
       assert.strictEqual(
         await minify(`<${tag}>&lt;b&gt;x&lt;/b&gt;</${tag}>`, { decodeEntities: true }),
         `<${tag}>&lt;b>x&lt;/b></${tag}>`,
@@ -10513,5 +10513,82 @@ describe('HTML', () => {
     assert.strictEqual(await minify('<!doctype html><body><center></center><script src=a></script>', options), '<!doctype html><body><script src=a></script>');
     assert.strictEqual(await minify('<!doctype html><body><center></center><p>a', options), '<!doctype html><p>a');
     assert.strictEqual(await minify('<title>a</title><body><p></p></body>', options), '<title>a</title>');
+  });
+
+  test('Reads a `<` that no ASCII letter follows as browsers do', async () => {
+    const image = '<img src=x onerror=alert(1)>';
+    for (const name of ['_', 'é', '__proto__', 'ællæ']) {
+      const start = `<${name} a="x" a="<!--">${image}-->`;
+      const end = `</${name} a='><!--'>${image}-->`;
+      await assert.rejects(minify(start), /Parse error at line 1, column 1:/);
+      await assert.rejects(minify(end), /Parse error at line 1, column 1:/);
+      // As text, and as a comment that ends at the first `>`
+      assert.strictEqual(await minify(start, { continueOnParseError: true }), start);
+      assert.strictEqual(await minify(end, { continueOnParseError: true }), `<!--${name} a='--><!--'>${image}-->`);
+    }
+  });
+
+  test('Keeps what follows a custom fragment within a tag from turning into markup', async () => {
+    const image = '<img src=x onerror=alert(1)>';
+    const marker = '<!-- htmlmin:ignore -->';
+    // Browsers end these tags at the first `>` of the fragment, so all stays as written
+    for (const block of ['<%%>', '<? ?>', '<%= a %>']) {
+      for (const [input, options] of /** @type {Array<[string, Record<string, unknown>]>} */ ([
+        [`</p ${block} a="<!--">${image}`, {}],
+        [`<p>a</p ${block} a="<!--">${image}`, {}],
+        [`<p a=1 ${block} a="<!--">${image}`, {}],
+        [`<input ${block} disabled="<!--">${image}`, { collapseBooleanAttributes: true }],
+        [`<p ${block} onfocus=alert(1) autofocus tabindex=0>x</p>`, { sortAttributes: true }],
+        [`<p title=${block} onfocus=alert(1) autofocus tabindex=0>x</p>`, { sortAttributes: true }],
+        [`<p ${block} title="&lt;img src=x onerror=alert(1)&gt;">x</p>`, { decodeEntities: true }],
+        [`<svg><title ${block}/><style>${image}</style></svg>`, {}],
+        [`<svg${block}><style>${image}</style>`, {}],
+        [`<math><mi${block}><title>${image}</title>`, {}],
+        [`<svg><li${block}><style>${image}</style>`, {}],
+        [`<!doctype html ${block} a="b"><p>c</p>`, { useShortDoctype: true }]
+      ])) {
+        for (const continueOnParseError of [false, true]) {
+          assert.strictEqual(await minify(input, { ...options, continueOnParseError }), input, input);
+        }
+      }
+    }
+    // A quote in the fragment opens a value for browsers
+    assert.strictEqual(await minify(`<p <% a=' %> onfocus=alert(1) '>x</p>`, { sortAttributes: true }), `<p <% a=' %> onfocus=alert(1) '>x</p>`);
+    assert.strictEqual(await minify('</i <% a=" %> a="x">y'), '</i <% a=" %> a="x">y');
+    // So do `htmlmin:ignore` blocks, even without custom fragments
+    for (const input of [
+      `<p a=1 ${marker}${marker} a="<!--">${image}`,
+      `<p ${marker}${marker} onfocus=alert(1) autofocus tabindex=0>x</p>`,
+      `<svg><title ${marker}${marker}/><style>${image}</style></svg>`,
+      `</_ ${marker}${marker} a="<!--">${image}`
+    ]) {
+      assert.strictEqual(await minify(input, { ignoreCustomFragments: [], sortAttributes: true, continueOnParseError: true }), input);
+    }
+  });
+
+  test('Keeps attributes that a template renders conditionally', async () => {
+    const input = '<p <% if (a) { %> class="x" <% } else { %> class="y" <% } %>>z</p>';
+    assert.strictEqual(await minify(input), input);
+    assert.strictEqual(await minify(input, { sortAttributes: true }), input);
+    // Those before the first fragment aren’t conditional
+    assert.strictEqual(await minify('<p id="b" class="a" id="c" <% if (a) { %> title="d" <% } %>>z</p>', { sortAttributes: true }),
+      '<p id="b" class="a" <% if (a) { %> title="d" <% } %>>z</p>'
+    );
+  });
+
+  test('Keeps markup in `select`, `template`, and `noscript` as written where browsers would read it differently', async () => {
+    const image = '<img src=x onerror=alert(1)>';
+    for (const input of [
+      `<select><svg><textarea>${image}</textarea>`,
+      `<select><title>a</title><p title="</title>${image}">`,
+      `<template><col><style><p title="</style></b c='"><i title='>">${image}'></i>`,
+      `<noscript><svg><noscript>${image}</noscript>`,
+      `<p><noembed></p><style><p title="</style></b c='"><i title='>">${image}'></i>`
+    ]) {
+      assert.strictEqual(await minify(input), input);
+    }
+    assert.strictEqual(await minify('<template><p>a</p><p><b>b</b><div>c</div></p></template> <p>d</p>', { collapseWhitespace: true }),
+      '<template><p>a</p><p><b>b</b><div>c</div></p></template><p>d</p>'
+    );
   });
 });
