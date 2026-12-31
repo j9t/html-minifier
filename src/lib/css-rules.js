@@ -1,5 +1,7 @@
 /**
- * Keeping single CSS rules as written while the style sheet around them is minified
+ * Reading CSS as browsers and Lightning CSS do, to keep single rules as written
+ * while the style sheet around them is minified, and to refuse CSS that
+ * Lightning CSS can’t handle safely
  */
 
 import { unescapeIdentifier } from './unused-css.js';
@@ -8,15 +10,67 @@ import { uniqueId } from './utils.js';
 /** @typedef {{start: number, end: number}} Rule */
 
 // Whitespace, comments, and CDO/CDC; strings; names; and any other character, one by one
-const RE_TOKEN = /(\s+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->)|"(?:[^"\\\n\r\f]|\\(?:\r\n|[\s\S]))*"?|'(?:[^'\\\n\r\f]|\\(?:\r\n|[\s\S]))*'?|[@#]?(?:[-\w\x80-\uFFFF]|\\(?:[\da-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\n\r\f\da-fA-F]))+|[\s\S]/y;
-const RE_URL_UNQUOTED = /\((?!\s*["'])(?:[^)\\]|\\[\s\S])*\)?/y;
+const RE_TOKEN = /([ \t\n\r\f]+|\/\*[\s\S]*?(?:\*\/|$)|<!--|-->)|"(?:[^"\\\n\r\f]|\\(?:\r\n|[\s\S]))*"?|'(?:[^'\\\n\r\f]|\\(?:\r\n|[\s\S]))*'?|[@#]?(?:[-\w\x80-\uFFFF]|\\(?:[\da-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\n\r\f\da-fA-F]))+|[\s\S]/y;
+const RE_URL_UNQUOTED = /\((?![ \t\n\r\f]*["'])(?:[^)\\]|\\[\s\S])*\)?/y;
 const RE_LINE_BREAK = /\r\n|[\n\r\f]/g;
 // At-rules that hold rules, which can be kept one by one
 const RE_AT_RULE_GROUP = /^@(?:container|layer|media|supports)$/i;
 // Lightning CSS moves layers across other rules, and imports may name layers
 const RE_AT_RULE_ORDERED = /^@(?:import|layer)$/i;
 /** @type {Record<string, string>} */
-const closersByOpener = { '(': ')', '[': ']', '{': '}' };
+const closersByOpener = Object.assign(Object.create(null), { '(': ')', '[': ']', '{': '}' });
+// Lightning CSS exhausts the stack at a few hundred levels where that is small (1 MB)
+const MAX_NESTING = 100;
+// Lightning CSS reads what’s in these functions several times, on each level
+const MAX_NESTING_REREAD = 8;
+const functionsReread = new Set(['abs', 'acos', 'asin', 'atan', 'atan2', 'calc', 'clamp', 'cos', 'exp', 'hypot', 'light-dark', 'log', 'max', 'min', 'mod', 'pow', 'rem', 'round', 'sign', 'sin', 'sqrt', 'tan']);
+
+/**
+ * Throw where CSS is nested so deeply that Lightning CSS could crash the process
+ * or take exponential time
+ * @param {string} css
+ */
+function assertNestingCSS(css) {
+  // As in CSS, null characters are part of names
+  const text = css.replaceAll('\0', '\uFFFD');
+  /** @type {string[]} */
+  const closers = [];
+  /** @type {number[]} */
+  const levelsReread = []; // Levels of `closers` that such functions opened
+  let isReread = false;
+  let end = 0;
+  while (end < text.length) {
+    const start = end;
+    // Unlike `exec()`, this creates nothing for each token
+    RE_TOKEN.lastIndex = start;
+    RE_TOKEN.test(text);
+    end = RE_TOKEN.lastIndex;
+    if (end - start > 1 && text[end] !== '(') continue;
+
+    const token = text.slice(start, end);
+    const closer = closersByOpener[token];
+    if (closer) {
+      closers.push(closer);
+      if (isReread) levelsReread.push(closers.length);
+      if (closers.length > MAX_NESTING || levelsReread.length > MAX_NESTING_REREAD) {
+        throw new Error('CSS is nested too deeply to be minified safely');
+      }
+    } else if (closers.length && token === closers[closers.length - 1]) {
+      if (levelsReread[levelsReread.length - 1] === closers.length) levelsReread.pop();
+      closers.pop();
+    }
+
+    isReread = false;
+    if (text[end] === '(' && token.length > 1) {
+      const name = unescapeIdentifier(token).toLowerCase();
+      isReread = functionsReread.has(name);
+      if (name === 'url') {
+        RE_URL_UNQUOTED.lastIndex = end;
+        if (RE_URL_UNQUOTED.test(text)) end = RE_URL_UNQUOTED.lastIndex;
+      }
+    }
+  }
+}
 
 /**
  * Find the rules that hold the given positions, the innermost ones within at-rules that group rules
@@ -135,4 +189,4 @@ function setRulesAside(css, locations) {
   };
 }
 
-export { setRulesAside };
+export { assertNestingCSS, setRulesAside };

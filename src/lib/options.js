@@ -7,10 +7,11 @@ import { LRU, MAX_CACHE_ENTRY_SIZE, stableStringify, hashContent, identity, isTh
 import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, integrationPointsForeign, svgoPluginsInline, voidElements, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
 import { canCollapseWhitespace, canTrimWhitespace } from './whitespace.js';
 import { escapeInvalidCharacters, wrapCSS, unwrapCSS } from './content.js';
-import { setRulesAside } from './css-rules.js';
+import { assertNestingCSS, setRulesAside } from './css-rules.js';
 import { collectNamesCSS, createSelectorPruner, findUnusedSymbols, isSafelisted, normalizeUnusedCSSOptions } from './unused-css.js';
 import { getPreset, getPresetNames } from '../presets.js';
 import { optionDefinitions, optionDefaults } from './option-definitions.js';
+import { assertNestingJS } from './fragments.js';
 import { MESSAGE_KEPT, createDelimiters, formsTemplateCode, formsTemplateCodeJS, guardCodeMinifier } from './delimiters.js';
 
 /** @import { MinifierOptions, HTMLAttribute } from '../htmlminifier.js' */
@@ -592,6 +593,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
 
         try {
           const resolved = await cachedMinify(cssMinifyCache, cssKey, async () => {
+            assertNestingCSS(inputCSS);
             const transformCSS = await getLightningCSS();
             // `Buffer.from()` is required—the Lightning CSS API expects a `Uint8Array`
             const transform = (/** @type {string} */ code) => transformCSS({
@@ -734,6 +736,7 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
               return guard(result.code.replace(RE_TRAILING_SEMICOLON, ''));
             } else {
               const swc = await getSwc();
+              await assertNestingJS(code, Boolean(inline), !inline && (isModule || /** @type {any} */ (swcOptions).module === true));
               if (inline) {
                 // `swc.minify()` rejects bare returns, which `transform()` can parse;
                 // no .swcrc may apply, and `esnext` keeps the syntax as written

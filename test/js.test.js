@@ -851,6 +851,65 @@ describe('JS', () => {
     assert.strictEqual(await minify(source, { minifyJS: code => code.toUpperCase() }), source.replaceAll(ignore, ''));
   });
 
+  // SWC crashes the process on these, or never returns, which fails this whole file
+  describe('Deeply nested JavaScript with SWC', () => {
+    const nest = (opener, content, closer, depth) => opener.repeat(depth) + content + closer.repeat(depth);
+    const options = { minifyJS: { engine: 'swc' } };
+    const MESSAGE = /JavaScript is nested too deeply/;
+
+    test('Leaves scripts as written that would exhaust the stack', async () => {
+      const depth = 20000;
+      const scripts = [
+        nest('(', 'a', ')', depth),
+        nest('[', 'a', ']', depth),
+        nest('{', 'a()', '}', depth),
+        nest('function f(){', 'a()', '}', depth),
+        nest('if(a)b();else ', 'c()', '', depth),
+        nest('a=>', 'a', '', depth),
+        nest('!', 'a', '', depth),
+        nest('a+', 'a', '', depth),
+        nest('', 'a', '.b', depth),
+        nest('', 'a', '()', 1500)
+      ];
+      for (const script of scripts) {
+        for (const input of [`<script>${script}</script>`, `<p onclick="${script}">x</p>`]) {
+          const logs = [];
+          assert.strictEqual(await minify(input, { ...options, log: message => logs.push(String(message)) }), input);
+          assert.ok(logs.some(message => MESSAGE.test(message)), input.slice(0, 40));
+        }
+        await assert.rejects(minify(`<script>${script}</script>`, { ...options, continueOnMinifyError: false }), MESSAGE);
+      }
+      // Crashes before SWC finds that it’s invalid
+      const input = `<script>${'['.repeat(depth)}</script>`;
+      assert.strictEqual(await minify(input, options), input);
+    });
+
+    test('Leaves scripts as written that would take exponential time', async () => {
+      for (const script of [`a=${nest('(class extends ', 'b', '{})', 40)}`, nest('class a extends ', 'b', '{}', 40)]) {
+        const input = `<script>${script}</script>`;
+        assert.strictEqual(await minify(input, options), input);
+        await assert.rejects(minify(input, { ...options, continueOnMinifyError: false }), MESSAGE);
+      }
+    });
+
+    test('Minifies long event handlers as scripts with `module: true`', async () => {
+      const input = `<p onclick="/*${'a'.repeat(1000)}*/with (a) { b(); }">x</p>`;
+      const output = '<p onclick="with(a)b()">x</p>';
+      assert.strictEqual(await minify(input, { minifyJS: { engine: 'swc', module: true }, continueOnMinifyError: false }), output);
+    });
+
+    test('Minifies long scripts nested within reason', async () => {
+      const cases = [
+        ['', nest('a( ', 'b', ' )', 200), nest('a(', 'b', ')', 200)],
+        ['', 'a( b );\n'.repeat(1000), 'a(b),'.repeat(1000).slice(0, -1)],
+        [' type="module"', `import{a}from"a";${'a( b );\n'.repeat(1000)}`, `import{a as m}from"a";${'m(b),'.repeat(1000).slice(0, -1)}`]
+      ];
+      for (const [attributes, script, output] of cases) {
+        assert.strictEqual(await minify(`<script${attributes}>${script}</script>`, { ...options, continueOnMinifyError: false }), `<script${attributes}>${output}</script>`);
+      }
+    });
+  });
+
   test('Keeps characters escaped that HTML doesn’t allow', async () => {
     const input = '<script>f("a\\u0004b", `\\x7f${c}\\ufffe`, /\\x80/, "\\u00e9")</script>';
     assert.strictEqual(await minify(input, { minifyJS: true }), '<script>f("a\\x04b",`\\x7f${c}\\ufffe`,/\\x80/,"é")</script>');

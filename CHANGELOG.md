@@ -4,6 +4,16 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.6] - 2026-12-31
+
+### Fixed
+
+* Fixed denial of service through deeply nested CSS with `minifyCSS`, which crashed the process (e.g., thousands of nested rules, selector functions, or media conditions) or took exponential time (e.g., 30 nested `calc()` functions) in Lightning CSS ([GHSA-xpgw-c937-v494](https://github.com/j9t/html-minifier/security/advisories/GHSA-xpgw-c937-v494)—thanks [@Tenguu0](https://github.com/Tenguu0))
+  - Style sheets and `style` and `media` attributes with more than 100 levels of nesting, or more than 8 levels of math functions or `light-dark()`, are now left as written, or throw an error when `continueOnMinifyError` is `false`
+* Fixed denial of service through deeply nested JavaScript with `minifyJS` and `engine: 'swc'`, which crashed the process (thousands of levels) or took exponential time (e.g., 30 classes extending each other inline) in SWC ([GHSA-mm86-qmwr-2xc8](https://github.com/j9t/html-minifier/security/advisories/GHSA-mm86-qmwr-2xc8))
+  - Scripts and event handlers with more than 1,000 levels of nesting (fewer for some syntax, like brackets), or more than 8 levels of classes in `extends` clauses, are now left as written, or throw an error when `continueOnMinifyError` is `false`
+  - With SWC, scripts longer than 1,000 characters are now parsed to check this, which takes some extra time; those that can’t be parsed (e.g., as they use syntax that isn’t standard yet) are left as written, too
+
 ## [5.8.5] - 2026-12-31
 
 ### Fixed
