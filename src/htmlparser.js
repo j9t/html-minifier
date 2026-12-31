@@ -6,7 +6,7 @@
  */
 
 import { findAttr, isThenable, isQuirksDoctype, embedSource, lowercase, matchCommentEnd } from './lib/utils.js';
-import { endlessRawTextElements, escapableRawTextElements, fallbackElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_MARKUP_WITHIN, RE_WS_ONLY, voidElements } from './lib/constants.js';
+import { endlessRawTextElements, escapableRawTextElements, fallbackElements, formattingElements, genericRawTextElements, processingInstructionTag, RE_HTML_ENCODING, RE_MARKUP_WITHIN, RE_WS_ONLY, topLevelElements, voidElements } from './lib/constants.js';
 import { isAsciiWhitespace } from './lib/whitespace.js';
 
 /** @import { HTMLAttribute } from './lib/attributes.js' */
@@ -485,6 +485,7 @@ export class HTMLParser {
     let isNamespaceUnknown = false;
     let hasUnknownElements = false;
     let hasBlockTable = false;
+    let hasFrameset = false;
     // What only `selfClosingSlash` closes, and browsers leave open, with the index of the
     // namespace switch it’s first in
     /** @type {Map<string, number>} */
@@ -633,6 +634,7 @@ export class HTMLParser {
       if (isCut || (text.includes('&') && handler.holdsOpenTag?.(text))) return keepsApart();
       if (tags.some(({ tag, isEnd }) => tag === 'head' && !isEnd)) handler.headWithin?.();
       if (tags.length) hasUnknownElements = true;
+      hasFrameset ||= tags.some(({ tag, isEnd }) => tag === 'frameset' && !isEnd);
       hasBlockTable ||= tags.some(({ tag, isEnd }) => tag === 'table' && !isEnd);
       const inForeign = Boolean(stack[stack.length - 1]?.context?.inForeign);
       /** @type {string[]} */
@@ -861,6 +863,13 @@ export class HTMLParser {
       return true;
     };
 
+    // Browsers ignore these in and behind a `frameset`, reading what they hold as markup
+    const keepsFramesetStart = (/** @type {string} */ lowerTagName) => {
+      if (lowerTagName === 'frameset') hasFrameset = true;
+      return hasFrameset && lowerTagName !== 'noframes' &&
+        (lowerTagName === 'svg' || lowerTagName === 'math' || isRawTextName(lowerTagName)) && keepsRestMisnested(lowerTagName);
+    };
+
     // For the start tag at `pos`
     const keepsRestStart = (/** @type {StartTagMatch} */ match) => {
       const parent = stack[stack.length - 1];
@@ -871,8 +880,7 @@ export class HTMLParser {
         if (RE_MARKUP_WITHIN.test(sourceOf(rest) ?? rest)) return keepsRestMisnested(match.lowerTagName);
       }
       const { lowerTagName } = match;
-      // Browsers ignore these in a `frameset`, and read what they hold as markup
-      if (handler.holdsFrameset && lowerTagName !== 'noframes' && isRawTextName(lowerTagName) && findTag('frameset') !== -1) return keepsRestMisnested(lowerTagName);
+      if (handler.holdsFrameset && keepsFramesetStart(lowerTagName)) return true;
       if (!parent || (!parent.context && pos > fallbackEnd)) return false;
       const { inForeign, run, selectIndex } = parent.context ?? contextPlain;
       let { pScope } = parent;
@@ -886,6 +894,8 @@ export class HTMLParser {
       if (selectIndex !== -1 && (lowerTagName === 'svg' || lowerTagName === 'math' || (lowerTagName !== 'script' && isRawTextName(lowerTagName)) ||
         (closesP.has(lowerTagName) && pScope !== -1 && pScope < selectIndex) ||
         (isTablePart(lowerTagName) && findTag('table') < selectIndex))) return keepsRestMisnested(lowerTagName);
+      // They ignore these in a `template`, but read the rest as if they didn’t
+      if (parent.lowerTag === 'template' && topLevelElements.has(lowerTagName)) return keepsRestMisnested(lowerTagName);
       // They drop most of what follows a `col` that a `template` holds
       if (lowerTagName === 'col' && lastTagLower === 'template') return keepsRestMisnested(lowerTagName);
       // Only its own end tag ends a fallback element, and one written in it could be that
@@ -910,10 +920,15 @@ export class HTMLParser {
       return target === -1 && Boolean(countBlockElements(lowerTagName) || (hasBlockTable && lowerTagName === 'table') || stack[stack.length - 1]?.context);
     };
 
+    // Without these end tags, browsers would put what follows in what a slash didn’t close
+    const keepsSlashedEnd = (/** @type {string} */ lowerTagName) => (lowerTagName === 'table' || lowerTagName === 'frameset') &&
+      slashedElements.has(lowerTagName) && findEndTagTarget(lowerTagName) === -1 && keepsRestMisnested('/' + lowerTagName);
+
     // For the end tag at `pos`
     const keepsRestEnd = (/** @type {string} */ name) => {
       if ((hasUnknownElements || handler.holdsFrameset) && isEndUnclear(lowercase(name))) return keepsApart();
       if (countBlockElements('template') && /^(?:br|p)$/i.test(name)) return keepsApart();
+      if (slashedElements.size && keepsSlashedEnd(lowercase(name))) return true;
       const top = stack[stack.length - 1];
       const inFallback = pos <= fallbackEnd;
       if (!top || (!top.context && !inFallback)) return false;
@@ -2175,4 +2190,4 @@ export class HTMLParser {
   }
 }
 
-export { readTags };
+export { metadataElements, readTags };

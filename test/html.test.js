@@ -8214,8 +8214,16 @@ describe('HTML', () => {
       [`<body>${frameset}`, `<body>${frameset}`, { removeOptionalTags: true }],
       [`<!-- htmlmin:ignore --><frameset><!-- htmlmin:ignore --></frameset>${frameset}`, `<frameset></frameset>${frameset}`, {}],
       ['<frameset><title>&lt;frame src=a></title>', '<frameset><title>&lt;frame src=a></title>', { decodeEntities: true }],
+      ['<frameset><svg><noframes><li><html onload=alert(1)></noframes>', '<frameset><svg><noframes><li><html onload=alert(1)></noframes>', {}],
+      ['<frameset></frameset><title>&lt;html onload=alert(1)></title>', '<frameset></frameset><title>&lt;html onload=alert(1)></title>', { decodeEntities: true }],
+      // They leave elements with a slash open
+      ['<table/></table><td onfocus=alert(1)>', '<table/></table><td onfocus=alert(1)>', { keepClosingSlash: true }],
+      ['<frameset/></frameset><frame src=a>', '<frameset/></frameset><frame src=a>', { keepClosingSlash: true }],
       // The first element in a `template` decides what they read in there
+      ['<template><html><td onfocus=alert(1)></template>', '<template><html><td onfocus=alert(1)></template>', { removeOptionalTags: true }],
       ['<template><i></i><td onfocus=alert(1)></template>', '<template><i></i><td onfocus=alert(1)></template>', { removeEmptyElements: true }],
+      ['<template><i></i><b></b><p>a</p><i></i></template>', '<template><i></i><p>a</p></template>', { removeEmptyElements: true }],
+      ['<template><style></style><i></i><td onfocus=alert(1)></template>', '<template><i></i><td onfocus=alert(1)></template>', { removeEmptyElements: true }],
       ['<% echo("<template>") %></br><col><i onfocus=alert(1)>', '<% echo("<template>") %></br><col><i onfocus=alert(1)>', {}],
       [`<!--a--><![CDATA[b>c]]>${frameset}`, `<![CDATA[b>c]]>${frameset}`, { removeComments: true }],
       // And only add attributes to `html` and `body` that these lack

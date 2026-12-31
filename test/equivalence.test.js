@@ -108,9 +108,9 @@ describe('Equivalence', () => {
   });
 
   test('Finds new parse errors with scripting enabled and disabled', async () => {
-    const frameset = '<frameset><math></math>';
-    for (const html of [`<!doctype html>${frameset}`, `<!doctype html><noscript>${frameset}</noscript>`]) {
-      const { differences } = await check(html, { selfCloseForeignElements: true });
+    const link = '<a style="color: red">a</a>';
+    for (const html of [`<!doctype html>${link}`, `<!doctype html><noscript>${link}</noscript>`]) {
+      const { differences } = await check(html, { minifyCSS: () => '\u0001' });
       assert.ok(differences.some(difference => difference.kind === 'parse'), html);
     }
   });
