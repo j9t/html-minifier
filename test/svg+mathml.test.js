@@ -2118,6 +2118,17 @@ describe('SVG and MathML', () => {
     assert.strictEqual(await minify('<p> <svg><path d="M0 0"></p> <p> b </p>', options), '<p><svg><path d="M0 0"></path></svg></p><p>b</p>');
   });
 
+  test('Closes only elements in SVG and MathML with a slash, not HTML ones that share their names', async () => {
+    const options = { selfCloseForeignElements: true };
+    assert.strictEqual(await minify('<svg><foreignObject></foreignObject><g></g></svg>', options), '<svg><foreignObject/><g/></svg>');
+    for (const [input, output] of [
+      ['<svg><foreignObject><foreignObject></foreignObject><p>x</p></foreignObject></svg>', '<svg><foreignObject><foreignobject></foreignobject><p>x</p></foreignObject></svg>'],
+      ['<math><annotation-xml encoding="text/html"><annotation-xml></annotation-xml><p>x</p></annotation-xml></math>']
+    ]) {
+      assert.strictEqual(await minify(/** @type {string} */ (input), options), output ?? input);
+    }
+  });
+
   test('Omits no end tag of an element a slash closes', async () => {
     const options = { removeOptionalTags: true, selfCloseForeignElements: true };
     assert.strictEqual(await minify('<div>a<svg><g><option></option></g></svg></div>', options), '<div>a<svg><g><option/></g></svg></div>');

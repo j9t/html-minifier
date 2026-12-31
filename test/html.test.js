@@ -6854,11 +6854,11 @@ describe('HTML', () => {
 
     // Whitespace elsewhere stays: Across a tag, which the block’s whitespace doesn’t lie beyond …
     assert.strictEqual(await minify(`<p>a <span>${ignore} x ${ignore}</span> b</p>`, collapse), '<p>a <span> x </span> b</p>');
-    // … where it doesn’t collapse …
+    // …where it doesn’t collapse …
     assert.strictEqual(await minify(`<pre>a ${ignore} x ${ignore} b</pre>`, collapse), '<pre>a  x  b</pre>');
     assert.strictEqual(await minify(`<textarea>a ${ignore} x ${ignore} b</textarea>`, collapse), '<textarea>a  x  b</textarea>');
     assert.strictEqual(await minify(`<div title="a ${ignore} x ${ignore} b">c</div>`, collapse), '<div title="a  x  b">c</div>');
-    // … and without `collapseWhitespace`
+    // …and without `collapseWhitespace`
     assert.strictEqual(await minify(`a ${ignore} x ${ignore} b`), `a  x  b`);
   });
 
@@ -8169,7 +8169,13 @@ describe('HTML', () => {
       [`<body>${head}`, `<head>${head}`, { removeOptionalTags: true }],
       [`<li></li>${head}`, `<head>${head}`, { removeEmptyElements: true }],
       [`<p>a</p><li></li>${head}`, `<p>a</p>${head}`, { removeEmptyElements: true }],
-      // … and a `frameset` depending on what stands there
+      // …including what they read as comments, or strip
+      [`<![if a]></head>${head}`, `<![if a]><head>${head}`, {}],
+      [`<!a></head>${head}`, `<!a><head>${head}`, { continueOnParseError: true }],
+      [`</#a></head>${head}`, `</#a><head>${head}`, { ignoreCustomFragments: [/<\/#[^>]*>/] }],
+      [`<!--#a--></head>${head}`, `<!--#a--><head>${head}`, { ignoreCustomFragments: [/<!--#[\s\S]*?-->/] }],
+      [`\uFEFF</head>${head}`, `\uFEFF<head>${head}`, {}],
+      // …and a `frameset` depending on what stands there
       [`<li></li>${frameset}`, `<li></li>${frameset}`, { removeEmptyElements: true }],
       [`<body>${frameset}`, `<body>${frameset}`, { removeOptionalTags: true }],
       [`<!--a--><![CDATA[b>c]]>${frameset}`, `<![CDATA[b>c]]>${frameset}`, { removeComments: true }],
@@ -10629,6 +10635,11 @@ describe('HTML', () => {
     ]) {
       assert.strictEqual(await minify(input, { ignoreCustomFragments: [], sortAttributes: true, continueOnParseError: true }), input);
     }
+  });
+
+  test('Handles any number of attributes behind a custom fragment', async () => {
+    const input = `<div <% a %>${' x'.repeat(130000)}></div>`;
+    assert.strictEqual(await minify(input), input);
   });
 
   test('Keeps attributes that a template renders conditionally', async () => {

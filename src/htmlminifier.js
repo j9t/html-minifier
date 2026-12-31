@@ -1005,7 +1005,7 @@ const RE_FRAMESET = /<frameset[\s/>]/i;
 const framesetFound = new Error('Found `frameset`');
 
 // Output that browsers still read a `head` behind (they ignore most end tags there)
-const RE_HEAD_AHEAD = /^(?:[ \t\n\f\r]|<!--(?:(?!-->)[^])*-->|<\?[^>]*>|<!doctype[^>]*>|<(?:html|\/(?!(?:head|body|html|br)[\s/>])[a-z][^\s/>]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>)*$/i;
+const RE_HEAD_AHEAD = /^\uFEFF?(?:[ \t\n\f\r]|<!--(?:(?!-->)[^])*-->|<(?:!(?!--)|\?|\/(?![a-z]))[^>]*>|<(?:html|\/(?!(?:head|body|html|br)[\s/>])[a-z][^\s/>]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>)*$/i;
 
 /**
  * @param {string} text
@@ -1740,7 +1740,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // so where that has been removed, another one takes its place
   function keepHeadIgnored() {
     if (!headBlockerRemoved || !headAhead) return;
-    if (RE_HEAD_AHEAD.test(buffer.join(''))) output.push('<head>', true);
+    const written = buffer.join('');
+    // Browsers may read a custom fragment as a comment
+    if (RE_HEAD_AHEAD.test(toSource?.(written) ?? written)) output.push('<head>', true);
     // Something is there now that keeps any other `head` from being read
     headAhead = false;
   }
@@ -2891,7 +2893,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       let behindIndex = Infinity;
       if (attrsBehind) {
         behindIndex = attrs.length;
-        attrs.push(...attrsBehind);
+        attrs = attrs.concat(attrsBehind);
       }
       if (tagFragment) {
         attrs.unshift(tagFragment);
@@ -2945,7 +2947,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         lowerTag = tag.toLowerCase();
         // An integration point is named in its parent’s context, which it opened one inside of
         selfCloses &&= Boolean(options.insideForeignContent) || ((lowerTag === 'foreignobject' || lowerTag === 'annotation-xml') &&
-          Boolean(options.optionsParent?.insideForeignContent));
+          options.attrsContext === attrs && Boolean(options.optionsParent?.insideForeignContent));
         if (foreignScopes.length && !leaveForeignScope(lowerTag)) {
           selfCloses = false;
         }
