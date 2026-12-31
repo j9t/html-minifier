@@ -34,6 +34,8 @@ import { isAsciiWhitespace } from './lib/whitespace.js';
  *   noQuirksMode?: boolean | undefined,
  *   wantsNextTag?: boolean | undefined,
  *   toSource?: ((text: string) => string) | undefined,
+ *   holdsOpenTag?: ((text: string) => boolean) | undefined,
+ *   headWithin?: Function | undefined,
  *   selfClosingSlash?: boolean | undefined,
  *   customAttrSurround?: RegExp[][] | undefined,
  *   customAttrAssign?: RegExp[] | undefined
@@ -97,9 +99,11 @@ const RE_ATTR_NAME_END = /[ \t\n\f\r/>=]/;
  * https://html.spec.whatwg.org/multipage/parsing.html#before-attribute-name-state
  * @param {string} html
  * @param {number} pos - Position of the `<`
- * @returns {number} -1 if nothing ends it
+ * @returns {{end: number, endsInValue: boolean}} -1 if nothing ends it, and whether an unquoted
+ *   value reaches up to it
  */
-function findTagTextEnd(html, pos) {
+function readTagText(html, pos) {
+  let endsInValue = false;
   const { length } = html;
   const skip = (/** @type {RegExp} */ pattern, /** @type {boolean} */ matching) => {
     while (pos < length && pattern.test(html[pos] ?? '') === matching) pos++;
@@ -108,7 +112,8 @@ function findTagTextEnd(html, pos) {
   skip(/[ \t\n\f\r/>]/, false);
   while (pos < length) {
     skip(/[ \t\n\f\r/]/, true);
-    if (html[pos] === '>') return pos;
+    if (html[pos] === '>') return { end: pos, endsInValue };
+    endsInValue = false;
     // A name may start with a `=`
     pos++;
     skip(RE_ATTR_NAME_END, false);
@@ -119,14 +124,17 @@ function findTagTextEnd(html, pos) {
     const quote = html[pos];
     if (quote === '"' || quote === "'") {
       const end = html.indexOf(quote, pos + 1);
-      if (end === -1) return -1;
+      if (end === -1) break;
       pos = end + 1;
     } else {
       skip(/[ \t\n\f\r>]/, false);
+      endsInValue = html[pos] === '>';
     }
   }
-  return -1;
+  return { end: -1, endsInValue: false };
 }
+
+const findTagTextEnd = (/** @type {string} */ html, /** @type {number} */ pos) => readTagText(html, pos).end;
 
 // Elements that you can, intentionally, leave open (and which close themselves)
 const closeSelf = new Set(['colgroup', 'dd', 'dt', 'li', 'option', 'p', 'td', 'tfoot', 'th', 'thead', 'tr', 'source']);
@@ -193,7 +201,7 @@ const metadataElements = new Set(['base', 'basefont', 'bgsound', 'link', 'meta',
 // whether that is in SVG or MathML, where on the stack the last run of HTML or foreign
 // elements starts, where the `select` around it is, and whether it holds an element
 const contextElements = new Set(['math', 'select', 'svg', 'template']);
-const contextPlain = { inForeign: false, run: 0, selectIndex: -1, holdsElement: false };
+const contextPlain = { inForeign: false, run: 0, selectIndex: -1, switchIndex: -1, holdsElement: false };
 
 const isTablePart = (/** @type {string} */ lowerTag) => tablePartElements.has(lowerTag) || tableOnlyElements.has(lowerTag);
 
@@ -245,7 +253,7 @@ function findRawTextEnd(text, tag) {
 }
 
 // End tags that browsers don’t ignore without an element to close
-const RE_IMPLYING_END_TAG = /^(?:body|br|head|html)$/;
+const RE_IMPLYING_END_TAG = /^(?:body|br|frameset|head|html)$/;
 
 const isRawTextName = (/** @type {string} */ lowerTag) =>
   special.has(lowerTag) || genericRawTextElements.has(lowerTag) || escapableRawTextElements.has(lowerTag) || fallbackElements.has(lowerTag) || endlessRawTextElements.has(lowerTag);
@@ -272,7 +280,9 @@ function readTags(text) {
     if (close === -1) return { isCut: true, tags };
     const isEnd = text[start + 1] === '/';
     const tag = lowercase(/^[^ \t\n\f\r/>]+/.exec(text.slice(start + (isEnd ? 2 : 1), close))?.[0] ?? '');
-    tags.push({ tag, isEnd, isClosed: text[close - 1] === '/' });
+    // A slash that an unquoted value ends in is part of it
+    const isClosed = text[close - 1] === '/' && !readTagText(text, start).endsInValue;
+    tags.push({ tag, isEnd, isClosed });
     start = close + 1;
     if (!isEnd && isRawTextName(tag)) {
       const length = findRawTextEnd(text.slice(start), tag)?.length ?? -1;
@@ -415,7 +425,7 @@ export class HTMLParser {
     // An entry `closed` below others stays in place, so that no index changes, until those are
     // closed; the last entry is always open.
     // A `table` entry’s `impliedRow` and `impliedSection` say what is open without a start tag.
-    /** @type {Array<{tag: string, lowerTag: string, attrs: HTMLAttribute[], namespace: string, pScope: number, index: number, context: {inForeign: boolean, run: number, selectIndex: number, holdsElement: boolean} | null, joined?: boolean, indexed?: boolean, closed?: boolean, impliedRow?: boolean, impliedSection?: boolean}>} */
+    /** @type {Array<{tag: string, lowerTag: string, attrs: HTMLAttribute[], namespace: string, pScope: number, index: number, context: {inForeign: boolean, run: number, selectIndex: number, switchIndex: number, holdsElement: boolean} | null, joined?: boolean, indexed?: boolean, closed?: boolean, impliedRow?: boolean, impliedSection?: boolean}>} */
     const stack = [];
     // The entries by tag name and by kind (see `indexEntry`), for `findOpen`
     /** @type {Map<string, typeof stack>} */
@@ -474,6 +484,11 @@ export class HTMLParser {
     const blockCounts = new Map();
     let isNamespaceUnknown = false;
     let hasUnknownElements = false;
+    let hasBlockTable = false;
+    // What only `selfClosingSlash` closes, and browsers leave open, with the index of the
+    // namespace switch it’s first in
+    /** @type {Map<string, number>} */
+    const slashedElements = new Map();
 
     const hasPlaceholders = Boolean(handler.toSource);
 
@@ -614,8 +629,11 @@ export class HTMLParser {
       const source = sourceOf(text)?.replaceAll('<!-- htmlmin:ignore -->', '');
       if (!source || !RE_MARKUP_WITHIN.test(source)) return false;
       const { isCut, tags } = readTags(source);
-      if (isCut) return keepsApart();
+      // Text may end a tag that a custom fragment in it opens, with what is a value to browsers
+      if (isCut || (text.includes('&') && handler.holdsOpenTag?.(text))) return keepsApart();
+      if (tags.some(({ tag, isEnd }) => tag === 'head' && !isEnd)) handler.headWithin?.();
       if (tags.length) hasUnknownElements = true;
+      hasBlockTable ||= tags.some(({ tag, isEnd }) => tag === 'table' && !isEnd);
       const inForeign = Boolean(stack[stack.length - 1]?.context?.inForeign);
       /** @type {string[]} */
       const open = [];
@@ -659,8 +677,8 @@ export class HTMLParser {
       if (!source) return false;
       const close = findEndTagClose(source, 0);
       if (close === -1 || RE_MARKUP_WITHIN.test(source.slice(close + 1))) return keepsApart();
-      // Browsers read a slash behind the end of the tag as text
-      if (close < source.length - 1 && match.unarySlash && isNamespaceSwitch(match.lowerTagName)) return keepsApart();
+      // Browsers read a slash behind the end of the tag as text, and one in a value as part of it
+      if (match.unarySlash && isNamespaceSwitch(match.lowerTagName) && (close < source.length - 1 || readTagText(source, 0).endsInValue)) return keepsApart();
       if (match.attrs.some(holdsOwnQuote) || opensQuote(match)) {
         match.written = fullHtml.slice(pos + 1 + match.tagName.length, end - 1);
       }
@@ -846,8 +864,16 @@ export class HTMLParser {
     // For the start tag at `pos`
     const keepsRestStart = (/** @type {StartTagMatch} */ match) => {
       const parent = stack[stack.length - 1];
-      if (!parent || (!parent.context && pos > fallbackEnd)) return false;
+      // With `selfClosingSlash`, these end here, while browsers put what follows in them
+      if (handler.selfClosingSlash && match.unarySlash && (match.lowerTagName === 'select' || match.lowerTagName === 'template' || isRawTextName(match.lowerTagName)) &&
+        !(parent?.context && namespaceOf(parent, match.lowerTagName))) {
+        const rest = fullHtml.slice(pos + match.advance);
+        if (RE_MARKUP_WITHIN.test(sourceOf(rest) ?? rest)) return keepsRestMisnested(match.lowerTagName);
+      }
       const { lowerTagName } = match;
+      // Browsers ignore these in a `frameset`, and read what they hold as markup
+      if (handler.holdsFrameset && lowerTagName !== 'noframes' && isRawTextName(lowerTagName) && findTag('frameset') !== -1) return keepsRestMisnested(lowerTagName);
+      if (!parent || (!parent.context && pos > fallbackEnd)) return false;
       const { inForeign, run, selectIndex } = parent.context ?? contextPlain;
       let { pScope } = parent;
       if (inForeign && breaksOutOfForeignContent.has(lowerTagName)) {
@@ -881,12 +907,13 @@ export class HTMLParser {
       if (handler.holdsFrameset && target === -1 && RE_IMPLYING_END_TAG.test(lowerTagName)) return true;
       if (!hasUnknownElements) return false;
       if (isNestingUnclear()) return target === -1 || target !== stack.length - 1;
-      return target === -1 && Boolean(countBlockElements(lowerTagName) || stack[stack.length - 1]?.context);
+      return target === -1 && Boolean(countBlockElements(lowerTagName) || (hasBlockTable && lowerTagName === 'table') || stack[stack.length - 1]?.context);
     };
 
     // For the end tag at `pos`
     const keepsRestEnd = (/** @type {string} */ name) => {
       if ((hasUnknownElements || handler.holdsFrameset) && isEndUnclear(lowercase(name))) return keepsApart();
+      if (countBlockElements('template') && /^(?:br|p)$/i.test(name)) return keepsApart();
       const top = stack[stack.length - 1];
       const inFallback = pos <= fallbackEnd;
       if (!top || (!top.context && !inFallback)) return false;
@@ -902,6 +929,7 @@ export class HTMLParser {
       if (target === -1 && findTag(lowerTagName) !== -1 && findTag('html') > findTag(lowerTagName)) return keepsRestMisnested('/' + lowerTagName);
       let { run } = top.context ?? contextPlain;
       if (target === -1) {
+        if (slashedElements.has(lowerTagName) && slashedElements.get(lowerTagName) !== (top.context ?? contextPlain).switchIndex) return keepsRestMisnested('/' + lowerTagName);
         // Without a `table`, browsers ignore table parts, which closed nothing for them then, while
         // a `template` may hold these, which the end tags of others close
         return ((isImpliedTablePart(lowerTagName) && findTag('table') < run) ||
@@ -1542,7 +1570,8 @@ export class HTMLParser {
     // `needle` must already be lowercase
     function findTagInCurrentTable(/** @type {string} */ needle) {
       const stackIndex = findTag(needle);
-      return stackIndex >= findTag('table') ? stackIndex : -1;
+      // A `template` holds table parts of its own
+      return stackIndex >= Math.max(findTag('table'), findTag('template')) ? stackIndex : -1;
     }
 
     function parseEndTagAt(/** @type {number} */ stackIndex, autoGenerated = true) {
@@ -1700,6 +1729,9 @@ export class HTMLParser {
       // HTML ignores the slash on a start tag—only in SVG and MathML does it close the
       // element, which `selfClosingSlash` extends back to every element
       const selfClosed = !!unarySlash && (handler.selfClosingSlash || Boolean(namespace) || lowerTagName === 'svg' || lowerTagName === 'math');
+      if (selfClosed && !namespace && !voidElements.has(lowerTagName) && lowerTagName !== 'svg' && lowerTagName !== 'math' && !slashedElements.has(lowerTagName)) {
+        slashedElements.set(lowerTagName, (parent?.context ?? contextPlain).switchIndex);
+      }
       const unary = selfClosed || (!namespace && (voidElements.has(lowerTagName) || (lowerTagName === 'html' && lastTagLower === 'head')));
 
       if (!unary) {
@@ -1818,6 +1850,7 @@ export class HTMLParser {
         context = {
           inForeign: isForeign || Boolean(contextParent?.inForeign),
           run: isForeign === isParentForeign ? contextParent?.run ?? 0 : index,
+          switchIndex: isNamespaceSwitch(lowerTag) ? index : contextParent?.switchIndex ?? -1,
           selectIndex: lowerTag === 'select' && !namespace ? index : lowerTag === 'template' ? -1 : contextParent?.selectIndex ?? -1,
           holdsElement: false
         };
@@ -2141,3 +2174,5 @@ export class HTMLParser {
     }
   }
 }
+
+export { readTags };

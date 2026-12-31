@@ -42,7 +42,7 @@ function generate(/** @type {() => number} */ random) {
 
   const payload = () => pick(HIDING_PLACES).replace('@', () => pick(PAYLOADS));
   const attribute = (/** @type {boolean} */ nested) => {
-    if (random() < shareBlocks) return pick(['', ' ']) + pick(nested ? FRAGMENTS : [...FRAGMENTS, IGNORE, IGNORE + pick(ATTRIBUTES) + pick(VALUES) + IGNORE]);
+    if (!nested && random() < shareBlocks) return pick(['', ' ']) + pick([...FRAGMENTS, IGNORE, IGNORE + pick(ATTRIBUTES) + pick(VALUES) + IGNORE]);
     return random() < 0.1 ? pick(ODD_ATTRIBUTES) : ' ' + pick(ATTRIBUTES) + pick(VALUES);
   };
   // Neither `htmlmin:ignore` blocks nor custom fragments can hold others
@@ -68,19 +68,21 @@ function generate(/** @type {() => number} */ random) {
 function read(/** @type {string} */ html) {
   /** @type {Set<string>} */
   const active = new Set();
-  /** @type {Map<string, Map<string, string>>} */
+  /** @type {Map<string, {tagName: string, attrs: Map<string, string>}>} */
   const elements = new Map();
-  /** @type {any[]} */
-  const nodes = [parse(html)];
-  for (const node of nodes) {
-    if (node.tagName === 'script') active.add('script');
+  /** @type {Array<[any, boolean]>} */
+  const nodes = [[parse(html), false]];
+  for (const [node, isInert] of nodes) {
+    if (node.tagName === 'script' && !isInert) active.add('script');
     const attrs = new Map((node.attrs ?? []).map((/** @type {any} */ attr) => [attr.name, attr.value.trim()]));
     for (const [name, value] of attrs) {
-      if (value && (name === 'src' || name.startsWith('on'))) active.add(name);
+      if (value && !isInert && (name === 'src' || name.startsWith('on'))) active.add(name);
     }
     const id = attrs.get('id');
-    if (id && !elements.has(id)) elements.set(id, attrs);
-    nodes.push(...(node.childNodes ?? []), ...(node.content ? [node.content] : []));
+    if (id && !elements.has(id)) elements.set(id, { tagName: node.tagName, attrs });
+    for (const child of node.childNodes ?? []) nodes.push([child, isInert]);
+    // What a `template` holds
+    if (node.content) nodes.push([node.content, true]);
   }
   return { active, elements };
 }
@@ -88,10 +90,12 @@ function read(/** @type {string} */ html) {
 // Regardless of whitespace and order, as in class names, which options may change
 const normalize = (/** @type {string} */ value) => [...value.replace(/\s/g, '')].sort().join('');
 
-function isSameValue(/** @type {string} */ name, /** @type {string} */ value, /** @type {string | undefined} */ valueBefore, /** @type {Record<string, unknown>} */ options) {
+function isSameValue(/** @type {string} */ tagName, /** @type {string} */ name, /** @type {string} */ value, /** @type {string | undefined} */ valueBefore, /** @type {Record<string, unknown>} */ options) {
   if (valueBefore === undefined) return false;
   // Minified code is for other tests to check
   if (name.startsWith('on') && options.minifyJS || name === 'style' && (options.minifyCSS || options.minifySVG)) return true;
+  // Later `html` and `body` tags add attributes that `removeEmptyAttributes` took from the first
+  if (options.removeEmptyAttributes && /^(?:html|body)$/.test(tagName) && !valueBefore && !name.startsWith('on')) return true;
   // After a custom fragment, `/>` closes the tag, while browsers read `/` as part of a value
   return [normalize(valueBefore), normalize(valueBefore.replace(/\/$/, ''))].includes(normalize(value));
 }
@@ -100,14 +104,14 @@ function compare(/** @type {string} */ input, /** @type {string} */ output, /** 
   const before = read(input);
   const after = read(output);
   const problems = [...after.active].filter(name => !before.active.has(name)).map(name => `New \`${name}\``);
-  for (const [id, attrs] of after.elements) {
-    const attrsBefore = before.elements.get(id);
-    if (!attrsBefore) {
+  for (const [id, { tagName, attrs }] of after.elements) {
+    const elementBefore = before.elements.get(id);
+    if (!elementBefore) {
       problems.push(`New element \`${id}\``);
       continue;
     }
     for (const [name, value] of attrs) {
-      if (!isSameValue(name, value, attrsBefore.get(name), options)) problems.push(`\`${name}\` of \`${id}\`: ${JSON.stringify(attrsBefore.get(name))} became ${JSON.stringify(value)}`);
+      if (!isSameValue(tagName, name, value, elementBefore.attrs.get(name), options)) problems.push(`\`${name}\` of \`${id}\`: ${JSON.stringify(elementBefore.attrs.get(name))} became ${JSON.stringify(value)}`);
     }
   }
   return problems;

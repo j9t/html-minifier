@@ -2133,4 +2133,15 @@ describe('SVG and MathML', () => {
     const options = { removeOptionalTags: true, selfCloseForeignElements: true };
     assert.strictEqual(await minify('<div>a<svg><g><option></option></g></svg></div>', options), '<div>a<svg><g><option/></g></svg></div>');
   });
+
+  test('Writes custom fragments between attributes without a value with `minifySVG`', async () => {
+    for (const input of [
+      '<svg <%= a %>><path d="M0 0"/></svg>',
+      '<svg class="a" <?= $a ?> id="b"><path d="M0 0"/></svg>',
+      '<svg class=a<%= b %>><path <%= c %>/></svg>'
+    ]) {
+      assert.strictEqual(await minify(input, { minifySVG: true }), input);
+    }
+    assert.strictEqual(await minify('<svg data-v-1 <%= a %>></svg>', { minifySVG: true }), '<svg data-v-1="" <%= a %>></svg>');
+  });
 });

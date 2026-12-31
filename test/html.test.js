@@ -2948,9 +2948,26 @@ describe('HTML', () => {
 
   test('Reads a slash on a start tag as closing the element with `keepClosingSlash`', async () => {
     assert.strictEqual(await minify('<div/>x</div>y', { keepClosingSlash: true }), '<div/>xy');
-    assert.strictEqual(await minify('<title/>a</title>b', { keepClosingSlash: true }), '<title/>ab');
+    assert.strictEqual(await minify('<title/>ab', { keepClosingSlash: true }), '<title/>ab');
     // Templates that write their components as self-closing keep both slash and nesting
     assert.strictEqual(await minify('<Foo/><Bar/>', { keepClosingSlash: true, caseSensitive: true }), '<Foo/><Bar/>');
+  });
+
+  test('Keeps markup as written behind a slash that browsers ignore on elements read differently', async () => {
+    const payload = '<img src=x onerror=alert(1)>';
+    for (const input of [
+      `<select/><style><a title="</style></x y='"><i title='>">${payload}'></i>`,
+      `<select/>a</select><b  title="</select>${payload}">`,
+      `<title/>a</title><a  title="</title>${payload}">`,
+      `<noframes/><math><noframes>${payload}</noframes>`,
+      `<script/><!----!><script></script>${payload}`,
+      `<svg><foreignObject><textarea/>a</textarea><a  title="</textarea>${payload}"></foreignObject></svg>`,
+      `<b/><svg></b><xmp>${payload}</xmp>`
+    ]) {
+      assert.strictEqual(await minify(input, { keepClosingSlash: true }), input);
+    }
+    // In SVG, the slash closes them
+    assert.strictEqual(await minify('<svg><title/><path  d="M0 0"/></svg>', { keepClosingSlash: true }), '<svg><title/><path d="M0 0"/></svg>');
   });
 
   test('Treats a unary element as holding no text for the options that read element content', async () => {
@@ -8160,6 +8177,14 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps a `template` with table parts in a table cell', async () => {
+    for (const part of ['<td>a</td>', '<tr><td>a</td></tr>', '<tbody><tr><td>a</td></tr></tbody>', '<caption>a</caption>', '<col>']) {
+      const input = `<table><tr><td><template>${part}</template>b</td></tr></table>`;
+      assert.strictEqual(await minify(input), input);
+      assert.strictEqual(await minify(input, { removeEmptyElements: true }), input);
+    }
+  });
+
   test('Keeps browsers ignoring what they ignore in the source', async () => {
     const head = '<head onfocus=alert(1)>';
     const frameset = '<frameset onload=alert(1)>';
@@ -8175,9 +8200,23 @@ describe('HTML', () => {
       [`</#a></head>${head}`, `</#a><head>${head}`, { ignoreCustomFragments: [/<\/#[^>]*>/] }],
       [`<!--#a--></head>${head}`, `<!--#a--><head>${head}`, { ignoreCustomFragments: [/<!--#[\s\S]*?-->/] }],
       [`\uFEFF</head>${head}`, `\uFEFF<head>${head}`, {}],
+      // …or custom fragments, which may render to nothing
+      [`<% a %></body>${head}`, `<% a %><head>${head}`, {}],
+      [`</head><% a("<link>") %>${head}`, `<% a("<link>") %><head>${head}`, {}],
+      [`<%= a %><li></li>${head}`, `<%= a %><head>${head}`, { removeEmptyElements: true }],
+      // …also where one holds the `head`
+      [`</head><html '>${head}`, `<html '><head>${head}`, { continueOnParseError: true }],
+      [`</body><!-- htmlmin:ignore -->${head}<!-- htmlmin:ignore -->`, `<head>${head}`, {}],
+      [`</head><!-- htmlmin:ignore -->${head}<!-- htmlmin:ignore -->`, `<head>${head}`, { partialMarkup: true, removeOptionalTags: true }],
+      [`</body><? <a>${head} ?>`, `<head><? <a>${head} ?>`, {}],
       // …and a `frameset` depending on what stands there
       [`<li></li>${frameset}`, `<li></li>${frameset}`, { removeEmptyElements: true }],
       [`<body>${frameset}`, `<body>${frameset}`, { removeOptionalTags: true }],
+      [`<!-- htmlmin:ignore --><frameset><!-- htmlmin:ignore --></frameset>${frameset}`, `<frameset></frameset>${frameset}`, {}],
+      ['<frameset><title>&lt;frame src=a></title>', '<frameset><title>&lt;frame src=a></title>', { decodeEntities: true }],
+      // The first element in a `template` decides what they read in there
+      ['<template><i></i><td onfocus=alert(1)></template>', '<template><i></i><td onfocus=alert(1)></template>', { removeEmptyElements: true }],
+      ['<% echo("<template>") %></br><col><i onfocus=alert(1)>', '<% echo("<template>") %></br><col><i onfocus=alert(1)>', {}],
       [`<!--a--><![CDATA[b>c]]>${frameset}`, `<![CDATA[b>c]]>${frameset}`, { removeComments: true }],
       // And only add attributes to `html` and `body` that these lack
       ['<body onfocus=""><p>a</p><body onfocus=alert(1)>', '<body onfocus=""><p>a</p><body onfocus=alert(1)>', { removeEmptyAttributes: true }]
@@ -8191,7 +8230,7 @@ describe('HTML', () => {
 
   test('Reads what custom fragments and `htmlmin:ignore` blocks in text hold as browsers do', async () => {
     const ignore = '<!-- htmlmin:ignore -->';
-    const options = { minifyCSS: true, removeComments: true, removeEmptyElements: true };
+    const options = { decodeEntities: true, minifyCSS: true, removeComments: true, removeEmptyElements: true };
     const payload = '<style><a title="</style><img src=x onerror=alert(1)>"></a></style>';
 
     // Where they put what follows in another place, everything stays as written
@@ -8199,11 +8238,16 @@ describe('HTML', () => {
       `<% <svg> %>${payload}`,
       `<svg><% </svg> %><style><!-- <img src=x onerror=alert(1)> --></style></svg>`,
       `<% <textarea> %><!-- </textarea> --><i></i>`,
+      `<% <i a=' %>&#39 onfocus=alert(1) '>`,
+      `<math <%="%>="a=b;"/>${payload}`,
+      '<% echo("<table>") %></table><caption onfocus=alert(1)>',
       `<% <svg> %><i></i>${payload}`
     ]) {
       assert.strictEqual(await minify(input, options), input);
     }
     assert.strictEqual(await minify(`${ignore}<svg>${ignore}${payload}`, options), `<svg>${payload}`);
+    // An unquoted value takes in the slash
+    assert.strictEqual(await minify(`${ignore}<svg a=/>${ignore}${payload}`, options), `<svg a=/>${payload}`);
     // The comments stay where they end a tag for browsers
     const inputCut = `${ignore}<link a=">"${ignore}<xmp><img src=x onerror=alert(1)></xmp>`;
     assert.strictEqual(await minify(inputCut), inputCut);

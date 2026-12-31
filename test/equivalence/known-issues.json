@@ -228,7 +228,6 @@
   "sSf7vS4aHFoVhz9-": {"signature":"thrown:Parse error at line 1, column 1:","input":"<!"},
   "sXw70TlYS7lfuq6A": {"signature":"tree:end / meta@","input":"<head></html><meta>"},
   "shGVMSrassUhvL6H": {"signature":"tree:option#text / option#text","input":"<select><datalist><option>n</option></datalist>>","options":{"removeOptionalTags":true}},
-  "shvGCbtZfb4QnyUk": {"signature":"tree:tr@ / td@","input":"<template><tr></tr><template></template><td>","options":{"removeEmptyElements":true}},
   "t7hnrma46HADt_za": {"signature":"thrown:Parse error at line 7, column 47:","input":"<!doctype html><r \">"},
   "tLKHPQVOEcc8XpX9": {"signature":"thrown:Parse error at line 6, column 12:","input":"<!DOCTYPE html><d '>"},
   "tNv7jhFGnKbSL8Jk": {"signature":"thrown:Parse error at line 1, column 1:","input":"<#"},

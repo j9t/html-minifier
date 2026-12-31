@@ -4,6 +4,21 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.7] - 2027-01-01
+
+### Fixed
+
+* Fixed cross-site scripting through template blocks (e.g., `<% … %>`) and `htmlmin:ignore` blocks that hold tags, or stand before a `head` or `frameset`, by default—cases that 5.8.5 missed
+  - The same goes for a `head` behind an `html` tag with a stray quote (with `continueOnParseError`), and for escaped markup in elements like `title` in a `frameset` (with `decodeEntities`)
+* Fixed cross-site scripting through `removeEmptyElements` removing `template` elements that hold table parts, or the first element in a `template`
+* Fixed cross-site scripting through `keepClosingSlash` reading elements like `<textarea/>` as closed, which browsers leave open; where that makes a difference, the rest of the markup is now left as written
+* Fixed `template` elements that hold table parts (e.g., `<template><tr>…</tr></template>`) losing their end tag in table cells, by default, which hid the content after the table
+* Fixed `minifySVG` adding `=""` to template blocks between attributes (e.g., `<svg <%= attrs %>>` became `<svg <%= attrs %>="">`)
+
+### Added
+
+* Added a development-only check that minifies random markup, `npm run test:random`
+
 ## [5.8.6] - 2026-12-31
 
 ### Fixed
