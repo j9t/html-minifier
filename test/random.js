@@ -64,20 +64,24 @@ function generate(/** @type {() => number} */ random) {
   return { input: repeat(8, node) + payload() + (random() < 0.3 ? node() : ''), options };
 }
 
-// What runs or loads, and the attributes of elements by ID
+// How often something runs or loads, and the attributes of elements by ID
 function read(/** @type {string} */ html) {
-  /** @type {Set<string>} */
-  const active = new Set();
+  /** @type {Map<string, number>} */
+  const active = new Map();
+  const count = (/** @type {string} */ name) => active.set(name, (active.get(name) ?? 0) + 1);
+  // Formatting elements that are reopened share their attributes, and count once
+  const attrsCounted = new Set();
   /** @type {Map<string, {tagName: string, attrs: Map<string, string>}>} */
   const elements = new Map();
   /** @type {Array<[any, boolean]>} */
   const nodes = [[parse(html), false]];
   for (const [node, isInert] of nodes) {
-    if (node.tagName === 'script' && !isInert) active.add('script');
+    if (node.tagName === 'script' && !isInert) count('script');
     const attrs = new Map((node.attrs ?? []).map((/** @type {any} */ attr) => [attr.name, attr.value.trim()]));
     for (const [name, value] of attrs) {
-      if (value && !isInert && (name === 'src' || name.startsWith('on'))) active.add(name);
+      if (value && !isInert && !attrsCounted.has(node.attrs) && (name === 'src' || name.startsWith('on'))) count(name);
     }
+    attrsCounted.add(node.attrs);
     const id = attrs.get('id');
     if (id && !elements.has(id)) elements.set(id, { tagName: node.tagName, attrs });
     for (const child of node.childNodes ?? []) nodes.push([child, isInert]);
@@ -87,8 +91,8 @@ function read(/** @type {string} */ html) {
   return { active, elements };
 }
 
-// Regardless of whitespace and order, as in class names, which options may change
-const normalize = (/** @type {string} */ value) => [...value.replace(/\s/g, '')].sort().join('');
+// Regardless of whitespace, and of the order of class names, which options may change
+const normalize = (/** @type {string} */ name, /** @type {string} */ value) => name === 'class' ? value.split(/\s+/).sort().join(' ') : value.replace(/\s/g, '');
 
 function isSameValue(/** @type {string} */ tagName, /** @type {string} */ name, /** @type {string} */ value, /** @type {string | undefined} */ valueBefore, /** @type {Record<string, unknown>} */ options) {
   if (valueBefore === undefined) return false;
@@ -97,13 +101,13 @@ function isSameValue(/** @type {string} */ tagName, /** @type {string} */ name, 
   // Later `html` and `body` tags add attributes that `removeEmptyAttributes` took from the first
   if (options.removeEmptyAttributes && /^(?:html|body)$/.test(tagName) && !valueBefore && !name.startsWith('on')) return true;
   // After a custom fragment, `/>` closes the tag, while browsers read `/` as part of a value
-  return [normalize(valueBefore), normalize(valueBefore.replace(/\/$/, ''))].includes(normalize(value));
+  return [valueBefore, valueBefore.replace(/\/$/, '')].some(expected => normalize(name, expected) === normalize(name, value));
 }
 
 function compare(/** @type {string} */ input, /** @type {string} */ output, /** @type {Record<string, unknown>} */ options) {
   const before = read(input);
   const after = read(output);
-  const problems = [...after.active].filter(name => !before.active.has(name)).map(name => `New \`${name}\``);
+  const problems = [...after.active].filter(([name, count]) => count > (before.active.get(name) ?? 0)).map(([name]) => `New \`${name}\``);
   for (const [id, { tagName, attrs }] of after.elements) {
     const elementBefore = before.elements.get(id);
     if (!elementBefore) {

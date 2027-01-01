@@ -87,6 +87,8 @@ const RE_UNQUOTED_VALUE_REST = new RegExp(/** @type {string} */ (singleAttrValue
 const RE_UNQUOTED_VALUE_REST_LENIENT = /[^ \t\n\f\r>]*/y;
 // A `<` browsers read as the start of a start or end tag
 const RE_TAG_START = /^<\/?[a-z]/i;
+// Any of these but `</html>`
+const RE_TAG_BEHIND_BODY = /<(?!\/html[\s>])\/?[a-z]/i;
 // …or of a tag, comment, or doctype
 const RE_MARKUP_START = /^<(?:\/?[a-z]|!)/i;
 // The rest of an attribute name the attribute window cut short
@@ -2153,7 +2155,10 @@ export class HTMLParser {
       const rest = tag.length > tagName.length + 3 ? tag.slice(tagName.length + 2, -1) : '';
 
       const closesTop = stackIndex === stack.length - 1;
-      if (tag && !closesTop && stackIndex >= 0 && (lowerTagName === 'body' || lowerTagName === 'html')) hasOpenBehindBody = true;
+      const closesBody = tag && !closesTop && stackIndex >= 0 && (lowerTagName === 'body' || lowerTagName === 'html');
+      if (closesBody) hasOpenBehindBody = true;
+      // What these leave open matters to the tags behind them
+      const leavesOpen = closesBody && (RE_TAG_BEHIND_BODY.test(fullHtml.slice(pos)) || RE_TAG_BEHIND_BODY.test(sourceOf(fullHtml.slice(pos)) ?? ''));
       if (tag && !closesTop && stackIndex >= 0 && formattingElements.has(lowerTagName) && !stack[stackIndex]?.namespace && closeFormattingElement(stackIndex, rest)) {
         return lowerTagName;
       }
@@ -2171,7 +2176,7 @@ export class HTMLParser {
         for (let i = stack.length - 1; i >= stackIndex; i--) {
           const entry = stack[i];
           if (handler.end && !entry?.closed) {
-            handler.end(entry?.tag, entry?.attrs, i > stackIndex || !tag, i === stackIndex ? rest : '', entry && needsOwnEnd(entry, tagName !== '' && (i > stackIndex || !tag)));
+            handler.end(entry?.tag, entry?.attrs, i > stackIndex || !tag, i === stackIndex ? rest : '', entry && ((leavesOpen && i > stackIndex) || needsOwnEnd(entry, tagName !== '' && (i > stackIndex || !tag))));
           }
         }
 
