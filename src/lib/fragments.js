@@ -14,10 +14,11 @@ import { LRU, identity, isThenable } from './utils.js';
 
 const RE_WHITESPACE = /\s/;
 const RE_CSS_NAME_CHAR = /[\w-]/;
-const RE_EXTENDS = /\bextends\b/g;
+// The keyword, or what may be one (e.g., in a comment), but not `"class"`
+const RE_CLASS = /\bclass(?=[\s{/])/g;
 // SWC exhausts the stack from about 2,000 levels on
 const MAX_NESTING_JS = 1000;
-// SWC reads classes that others extend several times, on each level
+// Engines read classes several times where others evaluate them, on each level
 const MAX_NESTING_CLASSES = 8;
 const RE_URL_OPEN = /url\(\s*/iy;
 // An escape right before a fragment, which the fragment’s output could extend
@@ -767,15 +768,38 @@ function parseJS(acorn, source, inline, isModule) {
 }
 
 /**
- * Throw where JavaScript is nested so deeply that SWC could crash the process or take exponential
- * time, or where a script that’s long enough for that can’t be parsed to tell
+ * Whether a class evaluates what this property of a node holds along with itself, where SWC
+ * (`extends` clauses) or Terser (all of these) take twice as long with each level
+ * @param {any} node
+ * @param {string} key
+ */
+function isEvaluatedByClass(node, key) {
+  switch (node.type) {
+    case 'ClassDeclaration':
+    case 'ClassExpression':
+      return key === 'superClass';
+    case 'MethodDefinition':
+      return key === 'key' && node.computed;
+    case 'PropertyDefinition':
+      return key === 'key' ? node.computed : key === 'value' && node.static;
+    case 'StaticBlock':
+      return key === 'body';
+    default:
+      return false;
+  }
+}
+
+/**
+ * Throw where JavaScript is nested so deeply that an engine could take exponential time or (SWC)
+ * crash the process, or where a script that could be can’t be parsed to tell
  * @param {string} source
  * @param {boolean} inline
  * @param {boolean} isModule
+ * @param {boolean} [limitsDepth] - Whether to limit nesting other than of classes, too
  */
-async function assertNestingJS(source, inline, isModule) {
+async function assertNestingJS(source, inline, isModule, limitsDepth = false) {
   // Each level takes a character at least, so that most scripts need no parsing
-  if (source.length <= MAX_NESTING_JS && (source.match(RE_EXTENDS)?.length ?? 0) <= MAX_NESTING_CLASSES) return;
+  if (!(limitsDepth && source.length > MAX_NESTING_JS) && (source.match(RE_CLASS)?.length ?? 0) <= MAX_NESTING_CLASSES) return;
 
   const message = 'JavaScript is nested too deeply to be minified safely';
   const acorn = await (acornPromise ??= import('acorn'));
@@ -788,11 +812,11 @@ async function assertNestingJS(source, inline, isModule) {
     throw err instanceof RangeError || String(err).includes('stack space') ? new Error(message) : err;
   }
 
-  // Level by level, with the number of classes that each node is extended by
+  // Level by level, with the number of classes that evaluate each node
   let nodes = [program];
   let counts = [0];
   for (let depth = 1; nodes.length; depth++) {
-    if (depth > MAX_NESTING_JS) throw new Error(message);
+    if (limitsDepth && depth > MAX_NESTING_JS) throw new Error(message);
     /** @type {any[]} */
     const nodesNext = [];
     /** @type {number[]} */
@@ -801,7 +825,7 @@ async function assertNestingJS(source, inline, isModule) {
       for (const key in node) {
         const value = node[key];
         if (value === null || typeof value !== 'object') continue;
-        const count = (counts[i] ?? 0) + (key === 'superClass' ? 1 : 0);
+        const count = (counts[i] ?? 0) + (isEvaluatedByClass(node, key) ? 1 : 0);
         if (count > MAX_NESTING_CLASSES) throw new Error(message);
         for (const child of Array.isArray(value) ? value : [value]) {
           if (typeof child?.type !== 'string') continue;

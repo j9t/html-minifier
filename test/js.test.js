@@ -910,6 +910,48 @@ describe('JS', () => {
     });
   });
 
+  // Terser blocks the process on these, which keeps this whole file from finishing
+  describe('Deeply nested classes with Terser', () => {
+    const nest = (opener, content, closer, depth) => opener.repeat(depth) + content + closer.repeat(depth);
+    const MESSAGE = /JavaScript is nested too deeply/;
+    const scripts = depth => [
+      nest('class a extends ', 'b', '{}', depth),
+      `a=${nest('class extends(()=>', 'b', ')(){}', depth)}`,
+      `a=${nest('class{[', 'b', '](){}}', depth)}`,
+      `a=${nest('class{[', 'b', ']=1}', depth)}`,
+      `a=${nest('class{static b=', 'c', '}', depth)}`,
+      `a=${nest('class{static{b=', 'c', '}}', depth)}`,
+      `a=${nest('class{static{b=class extends ', 'c', '{}}}', depth / 2)}`
+    ];
+
+    test('Leaves scripts as written that would take exponential time', async () => {
+      for (const script of scripts(40)) {
+        for (const input of [`<script>${script}</script>`, `<script type="module">${script}</script>`, `<p onclick="${script}">x</p>`]) {
+          assert.strictEqual(await minify(input, { minifyJS: true }), input);
+          await assert.rejects(minify(input, { minifyJS: true, continueOnMinifyError: false }), MESSAGE);
+        }
+      }
+      // Code that only Terser can parse
+      const input = `<script>let a;let a;${scripts(40)[0]}</script>`;
+      assert.strictEqual(await minify(input, { minifyJS: true }), input);
+    });
+
+    test('Minifies scripts nested within reason', async () => {
+      const cases = [
+        ...scripts(8),
+        // Many classes, but not in each other
+        Array.from({ length: 50 }, (_, i) => `class a${i} extends b { static c = d }`).join('\n'),
+        // Many levels, but not of classes
+        `a = ${'class extends b {}, '.repeat(10)}${'b + '.repeat(1500)}c`,
+        nest('class a { b() { ', 'c()', ' } }', 20)
+      ];
+      for (const script of cases) {
+        const input = `<script> ${script} </script>`;
+        assert.notStrictEqual(await minify(input, { minifyJS: true, continueOnMinifyError: false }), input, script.slice(0, 40));
+      }
+    });
+  });
+
   test('Keeps characters escaped that HTML doesn’t allow', async () => {
     const input = '<script>f("a\\u0004b", `\\x7f${c}\\ufffe`, /\\x80/, "\\u00e9")</script>';
     assert.strictEqual(await minify(input, { minifyJS: true }), '<script>f("a\\x04b",`\\x7f${c}\\ufffe`,/\\x80/,"é")</script>');

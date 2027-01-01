@@ -741,11 +741,15 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
                 ...(isModule ? { module: true } : {}) // Overrides user options: module detection takes precedence for `<script type=module>`
               };
               const terser = await getTerser();
+              // @@ Remove check once Terser handles nested classes in linear time (5.51.4 doesn’t)
+              if (terserOptions.compress !== false) {
+                await assertNestingJS(code, Boolean(inline), !inline && (isModule || /** @type {any} */ (terserOptions).module === true));
+              }
               const result = await terser(code, terserCallOptions);
               return guard(result.code.replace(RE_TRAILING_SEMICOLON, ''));
             } else {
               const swc = await getSwc();
-              await assertNestingJS(code, Boolean(inline), !inline && (isModule || /** @type {any} */ (swcOptions).module === true));
+              await assertNestingJS(code, Boolean(inline), !inline && (isModule || /** @type {any} */ (swcOptions).module === true), true);
               if (inline) {
                 // `swc.minify()` rejects bare returns, which `transform()` can parse;
                 // no .swcrc may apply, and `esnext` keeps the syntax as written

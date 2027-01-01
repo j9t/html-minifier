@@ -4,6 +4,14 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.10] - 2027-01-02
+
+### Fixed
+
+* Fixed denial of service through deeply nested classes with `minifyJS` (part of the comprehensive preset) and Terser, its default engine, which took exponential time (e.g., 5 seconds for 21 classes extending each other inline, in less than 400 bytes, and twice that with each further one) ([GHSA-4qm4-2jrc-xm5x](https://github.com/j9t/html-minifier/security/advisories/GHSA-4qm4-2jrc-xm5x)); [GHSA-mm86-qmwr-2xc8](https://github.com/j9t/html-minifier/security/advisories/GHSA-mm86-qmwr-2xc8) had only considered SWC
+  - Scripts and event handlers with more than 8 levels of classes in `extends` clauses, computed keys, static fields, or static blocks are now left as written, or throw an error when `continueOnMinifyError` is `false`; with SWC, this now includes the latter three, too
+  - Scripts that contain more than 8 classes are now parsed to check this; those that can’t be parsed (e.g., as they use syntax that isn’t standard yet) are left as written, too
+
 ## [5.8.9] - 2027-01-01
 
 ### Fixed
