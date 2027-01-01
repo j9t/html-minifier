@@ -8230,6 +8230,24 @@ describe('HTML', () => {
       }
     }
     assert.strictEqual(await minify(`<svg><script><![CDATA[a(1)]]></script>${plain}</svg>`, { mergeScripts: true, minifyJS: true }), '<svg><script>a(1);c=1</script></svg>');
+    // Decoding leaves sections with references to delimiters as they are
+    const input = '<svg><script><![CDATA["use strict";a("&#123;")]]></script><script>with({}){b()}</script></svg>';
+    assert.strictEqual(await minify(input, { mergeScripts: true, decodeEntities: true }), input);
+  });
+
+  test('Keeps SVG scripts apart under `mergeScripts` where references hide what their code does', async () => {
+    for (const [first, second] of /** @type {Array<[string, string]>} */ ([
+      ['&#34;use strict&#34;;a("&#123;")', 'with({}){b()}'],
+      ['with({}){b()}', '&quot;use strict&quot;;a("&#123;")'],
+      ['a(1)\n&lt;!-- c', 'b()'],
+      ['a(1)&#47;/ &#123;', 'b()'],
+      ['a(1)', '--&gt; c\nb()']
+    ])) {
+      const input = `<svg><script>${first}</script><script>${second}</script></svg>`;
+      assert.strictEqual(await minify(input, { mergeScripts: true }), input);
+    }
+    assert.strictEqual(await minify('<svg><script>a&lt;b&amp;&amp;c()</script><script>d()</script></svg>', { mergeScripts: true }), '<svg><script>a&lt;b&amp;&amp;c();d()</script></svg>');
+    assert.strictEqual(await minify('<svg><script>a&&b()</script><script>d()</script></svg>', { mergeScripts: true, minifyJS: true }), '<svg><script>a&&b();d()</script></svg>');
   });
 
   test('Keeps CDATA sections that hold custom fragments or `htmlmin:ignore` blocks', async () => {

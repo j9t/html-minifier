@@ -720,6 +720,10 @@ let svgMinifyCache = null;
  */
 const cacheStatsOrEmpty = (cache) => cache ? cache.stats() : { gets: 0, hits: 0, size: 0, limit: 0 };
 
+// Foreign text that reads differently as code than it’s written, when escaped here
+// (where `&&` may stay) and when kept as is (where anything that may be a reference counts)
+const RE_ESCAPED_CODE_UNCLEAR = /&lt;!--|--&gt;|&#/;
+const RE_WRITTEN_CODE_UNCLEAR = /<!\[CDATA\[|&lt;!--|--&gt;|&(?!(?:amp|lt|gt);)[#a-z]/i;
 // Patterns for buffer scanning
 const RE_UNQUOTED_VALUE_END = /=[^ \t\n\f\r"'=<>`]+$/; // `\s` covers more than HTML whitespace
 // Text that would become markup right after a `<`
@@ -2368,6 +2372,10 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       const before = output.getTextBefore(options.delimiters.reach + 1);
       if (before) text = escapeJunction(before, text, options.delimiters);
     }
+    // What merging checks for (like strict mode) is read from the text as written
+    if (output.mergeRecord && textForeign && (textForeignDecoded && !textKeepsDelimiters ? RE_ESCAPED_CODE_UNCLEAR : RE_WRITTEN_CODE_UNCLEAR).test(text)) {
+      output.mergeRecord.key = null;
+    }
     if (uidPattern && options.collapseWhitespace && stackNoTrimWhitespace.length) {
       text = text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ match, /** @type {string} */ _prefix, /** @type {string} */ index) {
         return ignoredCustomMarkupChunks[+index]?.[0] ?? match;
@@ -3295,8 +3303,6 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       const needsMinifyCSS = holdsSource && options.minifyCSS !== identity && isStyleElement(currentTag, currentAttrs) &&
         !isAngularServerStyle(currentAttrs);
       textForeignDecoded = foreign && !keepsCDATA && Boolean(options.decodeEntities || needsProcessScript || needsMinifyJS || needsMinifyCSS);
-      // What merging checks for (like strict mode) can’t be read through a CDATA section
-      if (output.mergeRecord && foreign && !textForeignDecoded && text.includes('<![CDATA[')) output.mergeRecord.key = null;
       const needsDecode = Boolean(text) && (foreign
         ? textForeignDecoded && (text.indexOf('&') !== -1 || text.indexOf('<![CDATA[') !== -1)
         : options.decodeEntities && text.indexOf('&') !== -1 && !holdsRawText());

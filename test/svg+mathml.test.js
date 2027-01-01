@@ -1187,6 +1187,27 @@ describe('SVG and MathML', () => {
     assert.strictEqual(result.match(/class="icon"/g)?.length, 2, result);
   });
 
+  test('Keeps `style` elements in an SVG apart', async () => {
+    // Merged, the import would be dropped, and the CSS apply to all media or pass a CSP
+    const rule = '<style>.a{fill:red}</style>';
+    for (const styles of [
+      rule + '<style>@import url(x.css);</style>',
+      '<style media="print">.a{fill:red}</style>',
+      rule + '<style media="print">.b{top:0}</style>',
+      '<style nonce="q">.b{top:0}</style>' + rule
+    ]) {
+      for (const options of [{}, { minifyCSS: true }]) {
+        const result = await minify(`<svg>${styles}<path d="M0 0h5v5z"/></svg>`, { minifySVG: true, ...options });
+        assert.deepStrictEqual(result.match(/<style[^>]*>/g), styles.match(/<style[^>]*>/g), result);
+        assert.strictEqual(result.includes('@import'), styles.includes('@import'), result);
+      }
+    }
+    assert.strictEqual(
+      await minify('<svg><style>.a{fill:red</style><style>.b{top:0}</style></svg>', { minifySVG: true }),
+      '<svg><style>.a{fill:red}</style><style>.b{top:0}</style></svg>'
+    );
+  });
+
   test('Keeps the plugins safe for inline SVG with SVGO options without `plugins`', async () => {
     const result = await minify('<svg><defs><linearGradient id="red"><stop stop-color="red"/></linearGradient></defs><path fill="url(#red)" d="M0.123 0.123h10v10z"/></svg>', { minifySVG: { floatPrecision: 1 } });
     assert.ok(result.includes('id="red"'), result);
