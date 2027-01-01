@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed denial of service through deeply nested classes with `minifyJS` (part of the comprehensive preset) and Terser, its default engine, which took exponential time (e.g., 5 seconds for 21 classes extending each other inline, in less than 400 bytes, and twice that with each further one) ([GHSA-4qm4-2jrc-xm5x](https://github.com/j9t/html-minifier/security/advisories/GHSA-4qm4-2jrc-xm5x)); [GHSA-mm86-qmwr-2xc8](https://github.com/j9t/html-minifier/security/advisories/GHSA-mm86-qmwr-2xc8) had only considered SWC
   - Scripts and event handlers with more than 8 levels of classes in `extends` clauses, computed keys, static fields, or static blocks are now left as written, or throw an error when `continueOnMinifyError` is `false`; with SWC, this now includes the latter three, too
   - Scripts that contain more than 8 classes are now parsed to check this; those that can’t be parsed (e.g., as they use syntax that isn’t standard yet) are left as written, too
+* Fixed escaped or separated text turning into template code where it follows a template block that `ignoreCustomFragments` covers, and extends it (e.g., with the documented patterns, `@&#40;a)` became `@(a)` for Razor, and `$a&#46;b` became `$a.b` for Velocity) ([GHSA-6j7p-9mq6-973x](https://github.com/j9t/html-minifier/security/advisories/GHSA-6j7p-9mq6-973x)—thanks [@QaisCyber](https://github.com/QaisCyber))
+  - In text and attribute values, such text now stays escaped; scripts and style sheets are left as written
 
 ## [5.8.9] - 2027-01-01
 
