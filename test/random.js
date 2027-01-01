@@ -24,6 +24,8 @@ const HIDING_PLACES = ['<style>@</style>', '<title>@</title>', '<textarea>@</tex
 const ODD_MARKUP = ['x', ' ', '\n', '<!doctype html>', '<!x>', '<!>', '<?x>', '<![if x]>', '<![>', '<![a>', '<![CDATA[>', ']>', ']]>', '</ x>', '</>', '<!-->', '<!--x--!>', '<!--x-->', '</br>', '</p>', '<_ a="', '<1 a="', '</é a="', '<head onfocus=a()>', '<frameset onload=a()>', '<frame src=x>', '<html a=">">'];
 const FRAGMENTS = ['<%%>', '<? ?>', '<%= a %>', '<% if (a) { %>', "<% a=' %>", '<% a=" %>', '<% class=c %>', '<%= a ? "b" : "c" %>'];
 const IGNORE = '<!-- htmlmin:ignore -->';
+// Where browsers read the comments as text
+const IGNORE_WITHIN = [`java${IGNORE}${IGNORE}script:alert(1)`, `${IGNORE}javascript:alert(1)${IGNORE}`, `text/java${IGNORE}${IGNORE}script`, `${IGNORE}a${IGNORE}`];
 // Few names, so that there are duplicates
 const ATTRIBUTES = ['onfocus', 'ONFOCUS', 'type', 'TYPE', 'class', 'style', 'method', 'title', 'encoding'];
 const VALUES = ['', '="]]>"', '="]]></b x="', '=""', '=" "', '=a', '="a"', '=text', '="get"', "='submit'", '=module', '="text/javascript"', '="text/html"', '="text&#47;html"', '="<!--"', "='><!--'", '="&lt;img src=x onerror=alert(1)&gt;"', '="&#39; onfocus=alert(1) x=&#39;"'];
@@ -42,6 +44,7 @@ function generate(/** @type {() => number} */ random) {
 
   const payload = () => pick(HIDING_PLACES).replace('@', () => pick(PAYLOADS));
   const attribute = (/** @type {boolean} */ nested) => {
+    if (!nested && random() < shareBlocks / 2) return pick([...IGNORE_WITHIN.map(value => ` ${pick(['href', 'title', 'type'])}="${value}"`), ` title='${IGNORE}'${IGNORE}'`]);
     if (!nested && random() < shareBlocks) return pick(['', ' ']) + pick([...FRAGMENTS, IGNORE, IGNORE + pick(ATTRIBUTES) + pick(VALUES) + IGNORE]);
     return random() < 0.1 ? pick(ODD_ATTRIBUTES) : ' ' + pick(ATTRIBUTES) + pick(VALUES);
   };
@@ -55,6 +58,7 @@ function generate(/** @type {() => number} */ random) {
   const node = () => {
     if (random() < shareOdd) return pick(ODD_MARKUP);
     if (random() < 0.1) return payload();
+    if (random() < shareBlocks / 4) return pick([`<svg><![CDATA[a]${IGNORE}${IGNORE}]>${pick(PAYLOADS)}]]></svg>`, `<% <i title=''${IGNORE}${IGNORE} onfocus=a()> %>`]);
     if (random() < shareBlocks) return pick([pick(FRAGMENTS), `<% ${repeat(3, () => tag(true))} %>`, IGNORE + repeat(3, () => tag(true)) + IGNORE]);
     return tag();
   };
@@ -80,6 +84,7 @@ function read(/** @type {string} */ html) {
     const attrs = new Map((node.attrs ?? []).map((/** @type {any} */ attr) => [attr.name, attr.value.trim()]));
     for (const [name, value] of attrs) {
       if (value && !isInert && !attrsCounted.has(node.attrs) && (name === 'src' || name.startsWith('on'))) count(name);
+      if (name !== 'type' && /^javascript:/i.test(value)) count('javascript:');
     }
     attrsCounted.add(node.attrs);
     const id = attrs.get('id');
@@ -101,7 +106,8 @@ function isSameValue(/** @type {string} */ tagName, /** @type {string} */ name, 
   // Later `html` and `body` tags add attributes that `removeEmptyAttributes` took from the first
   if (options.removeEmptyAttributes && /^(?:html|body)$/.test(tagName) && !valueBefore && !name.startsWith('on')) return true;
   // After a custom fragment, `/>` closes the tag, while browsers read `/` as part of a value
-  return [valueBefore, valueBefore.replace(/\/$/, '')].some(expected => normalize(name, expected) === normalize(name, value));
+  const valueKept = name === 'type' && !/^(?:button|input)$/.test(tagName) ? valueBefore : valueBefore.replaceAll(IGNORE, '');
+  return [valueBefore, valueKept, valueKept.replace(/\/$/, '')].some(expected => normalize(name, expected) === normalize(name, value));
 }
 
 function compare(/** @type {string} */ input, /** @type {string} */ output, /** @type {Record<string, unknown>} */ options) {

@@ -235,6 +235,31 @@ describe('HTML performance', () => {
     }
   });
 
+  test('Collapses whitespace in text that comes in many parts in linear time', async () => {
+    for (const [unit, options] of /** @type {Array<[string, object]>} */ ([
+      ['\u00A0<!-->', { removeComments: true }],
+      ['\u2003<!-->', { removeComments: true }],
+      ['\u00A0<!-->', {}],
+      [' <!-->', { removeComments: true }],
+      ['<% %><', { continueOnParseError: true }],
+      ['<', { continueOnParseError: true, decodeEntities: true }]
+    ])) {
+      await assertLinearGrowth(count => minify(unit.repeat(count), { collapseWhitespace: true, ...options }), 8000, `Processing ${JSON.stringify(unit)}`);
+    }
+    for (const runs of [2, 4]) {
+      await assertLinearGrowth(count => minify(`a${' <!-->'.repeat(count)}`.repeat(runs), { collapseWhitespace: true, removeComments: true }), 8000, `Processing ${runs} runs of comments`);
+    }
+    // No-break spaces stay, and so does whitespace that browsers render around them
+    assert.strictEqual(await minify('<p>a\u00A0<!-- -->\u00A0 <!-- --> b <!-- --> c</p>', { collapseWhitespace: true, removeComments: true }), '<p>a\u00A0\u00A0 b c</p>');
+  });
+
+  test('Checks around `htmlmin:ignore` blocks in linear time', async () => {
+    const marker = '<!-- htmlmin:ignore -->';
+    for (const unit of [`{${marker}${marker}`, `<a title="${marker}a${marker}">`, `<% ${marker}a${marker} %>`]) {
+      await assertLinearGrowth(count => minify(unit.repeat(count), { ignoreCustomFragments: [/\{\{[\s\S]*?\}\}/, /@\w+/, /<%[\s\S]*?%>/] }), 4000, `Processing \`${unit}\``);
+    }
+  });
+
   test('Trims trailing whitespace in linear time on deeply nested markup', async () => {
     // Each end tag walked back over all those before it
     await assertLinearGrowth(depth => minify('<div> a '.repeat(depth) + 'x' + ' </div>'.repeat(depth), { collapseWhitespace: true }), 2000, 'Minifying');

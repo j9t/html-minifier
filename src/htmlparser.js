@@ -35,6 +35,7 @@ import { isAsciiWhitespace } from './lib/whitespace.js';
  *   wantsNextTag?: boolean | undefined,
  *   toSource?: ((text: string) => string) | undefined,
  *   holdsOpenTag?: ((text: string) => boolean) | undefined,
+ *   holdsFragment?: ((text: string) => boolean) | undefined,
  *   headWithin?: Function | undefined,
  *   selfClosingSlash?: boolean | undefined,
  *   customAttrSurround?: RegExp[][] | undefined,
@@ -260,6 +261,8 @@ const RE_IMPLYING_END_TAG = /^(?:body|br|frameset|head|html)$/;
 const isRawTextName = (/** @type {string} */ lowerTag) =>
   special.has(lowerTag) || genericRawTextElements.has(lowerTag) || escapableRawTextElements.has(lowerTag) || fallbackElements.has(lowerTag) || endlessRawTextElements.has(lowerTag);
 
+const withoutIgnoreComments = (/** @type {string} */ text) => text.replaceAll('<!-- htmlmin:ignore -->', '');
+
 /**
  * @param {string} text - What a custom fragment or `htmlmin:ignore` block holds
  * @returns {{isCut: boolean, tags: Array<{tag: string, isEnd: boolean, isClosed: boolean}>}}
@@ -481,6 +484,9 @@ export class HTMLParser {
     // whether what they closed isn’t among them; and whether they held tags at all
     /** @type {string[]} */
     const blockElements = [];
+    // Whether each of them is in a custom fragment, which may render to nothing
+    /** @type {boolean[]} */
+    const blockElementsInFragment = [];
     /** @type {Map<string, number>} */
     const blockCounts = new Map();
     let isNamespaceUnknown = false;
@@ -651,7 +657,7 @@ export class HTMLParser {
     // otherwise notes where the block may leave them in another namespace than the parser
     const keepsApartContent = (/** @type {string} */ text) => {
       // Without the comments around ignored markup, which don’t get written
-      const source = sourceOf(text)?.replaceAll('<!-- htmlmin:ignore -->', '');
+      const source = withoutIgnoreComments(sourceOf(text) ?? '');
       if (!source || !RE_MARKUP_WITHIN.test(source)) return false;
       const { isCut, tags } = readTags(source);
       // Text may end a tag that a custom fragment in it opens, with what is a value to browsers
@@ -663,18 +669,22 @@ export class HTMLParser {
       const inForeign = Boolean(stack[stack.length - 1]?.context?.inForeign);
       /** @type {string[]} */
       const open = [];
+      /** @type {boolean | undefined} */
+      let inFragment;
       for (const { tag, isEnd, isClosed } of tags) {
         const isContainer = tag === 'select' || tag === 'template';
         if (isNamespaceSwitch(tag) || isContainer) {
+          inFragment ??= Boolean(handler.holdsFragment?.(text));
           if (!isEnd) {
             if (isClosed && !isContainer) continue;
             blockElements.push(tag);
+            blockElementsInFragment.push(inFragment);
             blockCounts.set(tag, countBlockElements(tag) + 1);
           } else {
             const last = blockElements.pop();
             if (last) blockCounts.set(last, countBlockElements(last) - 1);
             // In SVG and MathML, it also closes what the parser has open there
-            if (last !== tag || inForeign) isNamespaceUnknown = true;
+            if (blockElementsInFragment.pop() !== inFragment || last !== tag || inForeign) isNamespaceUnknown = true;
           }
         } else if (inForeign || isNestingUnclear()) {
           const index = isEnd ? open.lastIndexOf(tag) : -1;
@@ -705,11 +715,14 @@ export class HTMLParser {
       const source = sourceOf(fullHtml.slice(pos, end));
       if (!source) return false;
       const close = findEndTagClose(source, 0);
+      // Outside of a value, the `>` of an `htmlmin:ignore` comment ends the tag
+      const written = withoutIgnoreComments(source);
+      if (written !== source && (match.attrs.some(holdsOwnQuoteIgnored) || written.slice(0, findEndTagClose(written, 0) + 1) !== withoutIgnoreComments(source.slice(0, close + 1)))) return keepsApart();
       // What `annotation-xml` holds depends on its attributes, which a block may change or cut off
       if (close === -1 || RE_MARKUP_WITHIN.test(source.slice(close + 1)) || match.lowerTagName === 'annotation-xml') return keepsApart();
       // Browsers read a slash behind the end of the tag as text, and one in a value as part of it
       if (match.unarySlash && isNamespaceSwitch(match.lowerTagName) && (close < source.length - 1 || readTagText(source, 0).endsInValue)) return keepsApart();
-      if (match.attrs.some(holdsOwnQuote) || opensQuote(match)) {
+      if (match.attrs.some(attr => holdsOwnQuote(attr)) || opensQuote(match)) {
         match.written = fullHtml.slice(pos + 1 + match.tagName.length, end - 1);
       }
       // To browsers, a block next to the name is part of it, so that this is another element
@@ -783,17 +796,21 @@ export class HTMLParser {
     // Whether a placeholder in a value stands for text with the quote that ends the value, or, as
     // quoting the value could then end it early, with any quote where the value is unquoted (or a
     // `>`, which ends the tag there)
-    const holdsOwnQuote = (/** @type {Array<string | undefined>} */ attr) => {
+    const holdsOwnQuote = (/** @type {Array<string | undefined>} */ attr, isIgnored = false) => {
       for (let i = 1; i < attr.length; i++) {
         const value = attr[i];
         const source = value ? sourceOf(value) : null;
-        if (!source) continue;
+        if (!source || (isIgnored && withoutIgnoreComments(source) === source)) continue;
         const before = (attr[0] ?? '').slice(0, attr[0]?.lastIndexOf(/** @type {string} */ (value))).trimEnd();
         const quote = before[before.length - 1];
         if (quote === '"' || quote === "'" ? source.includes(quote) : quote === '=' && /["'>]/.test(source)) return true;
       }
       return false;
     };
+
+    // The same for an `htmlmin:ignore` block, which has one of its comments
+    // stand outside the value
+    const holdsOwnQuoteIgnored = (/** @type {Array<string | undefined>} */ attr) => holdsOwnQuote(attr, true);
 
     // An end tag that is dropped leaves no tag for the whitespace around it to go by
     let endTagDropped = false;
@@ -1164,7 +1181,7 @@ export class HTMLParser {
           } else if (nextCode === 63) { // `?`
             const processingInstructionEnd = matchProcessingInstruction(pos);
             if (processingInstructionEnd !== -1) {
-              if (keepsRest(processingInstructionEnd)) continue;
+              if (keepsRest(processingInstructionEnd) || keepsApartMarkup(processingInstructionEnd - 1)) continue;
               docHasInstruction = true;
               if (handler.processingInstruction) {
                 handler.processingInstruction(fullHtml.substring(pos, processingInstructionEnd));

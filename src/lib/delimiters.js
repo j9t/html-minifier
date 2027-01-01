@@ -13,10 +13,11 @@ import { identity, isThenable } from './utils.js';
 /** @import { ProcessedOptions } from './options.js' */
 
 /**
- * @typedef {{pairs: [string, string][], opener: RegExp, reach: number, patterns: ReturnType<typeof toFragment>[], key: string}} Delimiters
- *  Opening and closing delimiters; `opener` finds an opening one, `reach` is how much of the text
- *  before other text may form one with it, and `patterns` holds custom fragments without literal
- *  delimiters; `key` tells sets of them apart
+ * @typedef {{pairs: [string, string][], named: string[], opener: RegExp, reach: number, patterns: ReturnType<typeof toFragment>[], endsInSpace: boolean, key: string}} Delimiters
+ * Opening and closing delimiters; `named` holds the opening ones of custom fragments,
+ * `opener` finds an opening one, `reach` is how much of the text before other text may form
+ * one with it, and `patterns` holds custom fragments without literal delimiters;
+ * `endsInSpace` is whether any may end in whitespace, and `key` tells sets of them apart
  */
 
 // What some template engines and server-side includes use, whether or not `ignoreCustomFragments`
@@ -85,17 +86,17 @@ const REACH_PATTERNS = 200;
 const RE_UNESCAPABLE = /^(?:&#?\w+;?|[\x80-\x9f]|\s*u[\da-f]{32}\d+u[\da-f]{32}\t?|\/\*!u[\da-f]{32}\d+\*\/)+/;
 
 /**
- * Whether a custom fragment ends where a default pair does, so that it matches nothing beyond it
+ * Find the default pair a custom fragment ends with, so that it matches nothing beyond it
  * @param {string} source
  */
-function isCovered(source) {
+function findCovering(source) {
   const [match, excluded = '', lazy, rawClose = ''] = RE_PATTERN_COVERED.exec(source) ?? [];
-  if (match === undefined || hasTopLevelAlternation(source)) return false;
+  if (match === undefined || hasTopLevelAlternation(source)) return undefined;
   const text = source.replace(RE_ESCAPE_PATTERN, '');
   const closePattern = rawClose.replace(RE_ESCAPE_PATTERN, '');
-  return pairsDefault.some(([open, close]) => close === closePattern && text.startsWith(open)) &&
-    // Other bodies run up to the last closing delimiter
-    (lazy === '?' || [...closePattern].some(char => excluded.includes(char)));
+  // Other bodies run up to the last closing delimiter
+  if (lazy !== '?' && ![...closePattern].some(char => excluded.includes(char))) return undefined;
+  return pairsDefault.find(([open, close]) => close === closePattern && text.startsWith(open));
 }
 
 /**
@@ -104,20 +105,25 @@ function isCovered(source) {
  */
 function createDelimiters(patterns = []) {
   const pairs = pairsDefault.slice();
+  const named = [];
   const others = [];
   for (const pattern of patterns) {
     const fragment = toFragment(pattern);
+    const covering = 'open' in fragment ? undefined : findCovering(pattern.source);
     if ('open' in fragment) {
+      named.push(fragment.open);
       if (!pairs.some(([open, close]) => open === fragment.open && close === fragment.close)) {
         pairs.push([fragment.open, fragment.close]);
       }
-    } else if (!isCovered(pattern.source)) {
+    } else if (covering) {
+      named.push(covering[0]);
+    } else {
       others.push(fragment);
     }
   }
   const source = pairs.map(([open]) => open.replace(RE_REGEXP_SPECIAL, '\\$&')).join('|');
   const reach = Math.max(others.length ? REACH_PATTERNS : 0, ...pairs.map(([open]) => open.length - 1));
-  return { pairs, opener: new RegExp(source), reach, patterns: others, key: patterns.map(String).join() };
+  return { pairs, named, opener: new RegExp(source), reach, patterns: others, endsInSpace: others.length > 0 || pairs.some(([open]) => /\s$/.test(open)), key: patterns.map(String).join() };
 }
 
 /**
@@ -322,6 +328,28 @@ function escapeJunction(before, text, delimiters) {
 }
 
 /**
+ * Whether removing what separates two texts has them form an opening delimiter of a custom
+ * fragment, or the end of a CDATA section
+ * @param {string} before - As much of it as `reach` tells
+ * @param {string} after
+ * @param {Delimiters} delimiters
+ */
+function formsAcross(before, after, delimiters) {
+  const { named, patterns } = delimiters;
+  if (!before || !after) return false;
+  const isSplit = (/** @type {string} */ part) => {
+    for (let i = 1; i < part.length; i++) {
+      if (before.endsWith(part.slice(0, i)) && after.startsWith(part.slice(i))) return true;
+    }
+    return false;
+  };
+  // One that the text after starts with is there already, as in `{` before `{{ a }}`
+  if (isSplit(']]>') || named.some(open => !after.startsWith(open) && isSplit(open))) return true;
+  if (!patterns.length) return false;
+  return holdsMore(matchPatterns(after, delimiters, identity, matchPatterns(before, delimiters)), matchPatterns(before + after, delimiters));
+}
+
+/**
  * Write the end of a tag, which must not complete `%>` in a template
  * @param {string} text - The tag up to its `>`
  * @param {boolean | undefined} holdsTemplateCode
@@ -516,6 +544,7 @@ export {
   escapeDelimiters,
   escapeJunction,
   escapeSpecial,
+  formsAcross,
   formsDelimiters,
   formsDelimitersEscaped,
   formsTemplateCode,

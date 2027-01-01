@@ -52,7 +52,7 @@ import { escapeXML, findAttr, identity, isThenable, lowercase, uniqueId } from '
 // Lazy-load entities (used for `decodeEntities`, event-handler attribute decoding
 // before `minifyJS`, `srcdoc` decoding, and values SVGO reads)
 
-/** @type {Promise<Function> | undefined} */
+/** @type {Promise<(text: string) => string> | undefined} */
 let decodeHTMLAttributePromise;
 /** @type {((text: string) => string) | undefined} The resolved `decodeHTMLAttribute`, once the lazy import above has settled */
 let decodeHTMLAttributeFn;
@@ -495,6 +495,31 @@ function isExecutableScript(tag, attrs) {
   return type ? isScriptTypeAttribute(type.value) : hasExecutableScriptLanguage(attrs);
 }
 
+// Attributes that decide whether something runs or applies (or, for `srcdoc`, hold markup)
+const attributesDeciding = new Set(['attributename', 'http-equiv', 'language', 'rel', 'sandbox', 'shadowrootmode', 'srcdoc', 'type']);
+// Within lists, too, as in `values`; browsers drop line breaks and tabs
+const RE_SCRIPT_URL = /(?:^|[;=])[\0-\x20]*javascript:/i;
+const RE_DATA_URL = /^[\0-\x20]*data:/i;
+
+/**
+ * Whether removing `htmlmin:ignore` comments from a value, where they’re text to browsers, may
+ * have something run that doesn’t with them
+ * @param {string} tag
+ * @param {string} name
+ * @param {string} value - With the comments
+ * @param {string} valueOut - Without them
+ * @param {(text: string) => string} decode - `decodeHTMLAttribute`
+ */
+function runsWithoutIgnoreComments(tag, name, value, valueOut, decode) {
+  const nameLower = name.toLowerCase();
+  if (attributesDeciding.has(nameLower)) return nameLower !== 'type' || !/^(?:button|input)$/i.test(tag);
+  const isScriptURL = (/** @type {string} */ text) => {
+    const url = decode(text).replace(/[\t\n\r]+/g, '');
+    return RE_SCRIPT_URL.test(url) || (tag.toLowerCase() === 'script' && RE_DATA_URL.test(url));
+  };
+  return isScriptURL(valueOut) && !isScriptURL(value);
+}
+
 // A `style` type is matched as written, a `link` type trimmed
 function isStyleLinkTypeAttribute(attrValue = '', tag = 'style') {
   if (tag === 'link') {
@@ -855,6 +880,14 @@ function holdsUnclearStrings(value) {
  */
 function isStyleWhitespaceUnclear(value) {
   return /[\\&]/.test(value) || holdsUnclearStrings(value);
+}
+
+/**
+ * Whether SVGO, which collapses whitespace in attributes, could change how browsers read the CSS
+ * @param {string} value
+ */
+function isStyleChangedBySVGO(value) {
+  return /\s{2}|[\n\r\t\f]|&/.test(value) && (value.includes('\\') || holdsUnclearStrings(value));
 }
 
 /**
@@ -1518,6 +1551,7 @@ export {
   isClassicScriptType,
   isScriptLanguageAttribute,
   isScriptTypeChangedBySVGO,
+  isStyleChangedBySVGO,
   isStyleElement,
   isStyleLinkTypeAttribute,
   isMetaWithoutEffect,
@@ -1529,5 +1563,7 @@ export {
   normalizeAttr,
   buildAttr,
   deduplicateAttributes,
-  replaceContentTypePragma
+  getDecodeHTMLAttribute,
+  replaceContentTypePragma,
+  runsWithoutIgnoreComments
 };

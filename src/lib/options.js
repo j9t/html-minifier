@@ -7,7 +7,7 @@ import { LRU, MAX_CACHE_ENTRY_SIZE, stableStringify, identity, isThenable, lower
 import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, integrationPointsForeign, svgoPluginsInline, voidElements, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
 import { canCollapseWhitespace, canTrimWhitespace } from './whitespace.js';
 import { escapeInvalidCharacters, wrapCSS, unwrapCSS } from './content.js';
-import { assertNestingCSS, setRulesAside } from './css-rules.js';
+import { assertNestingCSS, endsBeforeBrace, setRulesAside } from './css-rules.js';
 import { collectNamesCSS, createSelectorPruner, findUnusedSymbols, isSafelisted, normalizeUnusedCSSOptions } from './unused-css.js';
 import { getPreset, getPresetNames } from '../presets.js';
 import { optionDefinitions, optionDefaults } from './option-definitions.js';
@@ -508,6 +508,12 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
         }
 
         if (declinesMinify(options, 'canMinifyCSS', text, type)) {
+          return text;
+        }
+
+        // What gets wrapped must not end its wrapper, or take in the end of it
+        if (type !== undefined && !endsBeforeBrace(text)) {
+          options.log(`Keeping a \`${type === 'media' ? 'media' : 'style'}\` attribute as written, as it holds braces, or a string, URL, or escape without an end`);
           return text;
         }
 

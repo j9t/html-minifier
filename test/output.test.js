@@ -25,7 +25,7 @@ describe('Output buffer', () => {
       else if (action < 9) output.remove(pick(length));
       else output.truncate(length - pick(3));
 
-      const run = output.runs[pick(3)] ?? output.runEmpty;
+      const run = [output.runEmpty, output.runQuiet, output.runStartless][pick(3)] ?? output.runEmpty;
       const start = pick(output.entries.length);
       let index = start;
       while (index > 0 && run.skips(output.entries[index] ?? '')) index--;

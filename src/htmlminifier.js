@@ -2,7 +2,7 @@ import { HTMLParser, metadataElements, readTags } from './htmlparser.js';
 import TokenChain from './tokenchain.js';
 import { presets, getPreset, getPresetNames } from './presets.js';
 
-import { LRU, OpenElementStack, decodeForeignText, describeDependencyFailure, escapeXML, findAttr, findDocumentMode, identity, isThenable, lowercase, replaceNUL, uniqueId } from './lib/utils.js';
+import { LRU, OpenElementStack, decodeForeignText, describeDependencyFailure, escapeXML, findAttr, findDocumentMode, identity, isThenable, isWhitespaceCode, lowercase, replaceNUL, uniqueId } from './lib/utils.js';
 import { collectUsage } from './lib/unused-css.js';
 
 import {
@@ -70,6 +70,7 @@ import {
   isAngularServerStyle,
   isIgnoredComment,
   isExecutableScript,
+  isStyleChangedBySVGO,
   isStyleElement,
   isStyleLinkTypeAttribute,
   isScriptTypeChangedBySVGO,
@@ -78,7 +79,9 @@ import {
   normalizeAttr,
   buildAttr,
   deduplicateAttributes,
-  replaceContentTypePragma
+  getDecodeHTMLAttribute,
+  replaceContentTypePragma,
+  runsWithoutIgnoreComments
 } from './lib/attributes.js';
 
 import {
@@ -96,7 +99,7 @@ import {
   processScript
 } from './lib/content.js';
 
-import { closeTag, decodeAroundSpecial, escapeDelimiters, escapeJunction, escapeSpecial, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG, holdsSpecialReference } from './lib/delimiters.js';
+import { closeTag, decodeAroundSpecial, escapeDelimiters, escapeJunction, escapeSpecial, formsAcross, formsDelimiters, formsDelimitersEscaped, formsTemplateCodeSVG, holdsSpecialReference } from './lib/delimiters.js';
 import { declinesMinify, processOptions } from './lib/options.js';
 import { OutputBuffer } from './lib/output.js';
 import { canScriptFollow, canStyleSheetsJoin, getMergeKey, holdsHashbang, isStrictScript, joinScripts, joinStyleSheets } from './lib/merging.js';
@@ -1003,6 +1006,13 @@ function keepsEdgeWhitespace(options) {
   return Boolean(options.collapseWhitespace && options.partialMarkup && !options.conservativeCollapse);
 }
 
+// Only how text ends matters, with and without whitespace there, so that there’s no need
+// to read all of it again with each text that follows
+/** @param {string} chars */
+function shortenChars(chars) {
+  return chars.length < 3 ? chars : (isAllWhitespace(chars) ? '' : '|') + chars.charAt(chars.length - 1);
+}
+
 const RE_FRAMESET = /<frameset[\s/>]/i;
 // Thrown to start over without removing anything
 const framesetFound = new Error('Found `frameset`');
@@ -1095,6 +1105,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // which browsers reopen at the next text—even if only whitespace, which then has to stay
   /** @type {Map<string, number>} */
   const formattingPending = new Map();
+  // The text since the last element that separates it, as far as `shortenChars` keeps it
   let currentChars = '';
   /** @type {boolean} */
   let hasChars = false;
@@ -1210,6 +1221,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     const endsInTag = (/** @type {string} */ text) => RE_TAG_OPEN.test(text.slice(text.lastIndexOf('>') + 1));
     let ignoreResult = '';
     let ignorePos = 0;
+    // The end of the text before a block, without the comments of blocks before it
+    const reachBefore = Math.max(options.delimiters.reach, 2);
+    let before = '';
     while (ignorePos < value.length) {
       const ignoreStart = value.indexOf(ignoreMarker, ignorePos);
       if (ignoreStart === -1) { ignoreResult += value.slice(ignorePos); break; }
@@ -1217,10 +1231,16 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       const ignoreEnd = value.indexOf(ignoreMarker, ignoreStart + ignoreMarkerLen);
       if (ignoreEnd === -1) { ignoreResult += value.slice(ignoreStart); break; }
       const group1 = value.slice(ignoreStart + ignoreMarkerLen, ignoreEnd);
+      const textAfter = value.slice(ignoreEnd + ignoreMarkerLen, ignoreEnd + ignoreMarkerLen + reachBefore);
+      before = (before + value.slice(Math.max(ignorePos, ignoreStart - reachBefore), ignoreStart)).slice(-reachBefore);
+      const beforeEnd = (before + group1.slice(-reachBefore)).slice(-reachBefore);
       // Without a comment that splits a tag, what stands around it would become one
       // (custom fragments may hold a `>`, and render to nothing)
       if (splitsTag(value, ignoreStart) || splitsTag(value, ignoreEnd) || endsInTag(group1) ||
-          (customFragments.length && endsInTag(replaceCustomFragments(group1, customFragments, () => ' ')))) {
+          (customFragments.length && endsInTag(replaceCustomFragments(group1, customFragments, () => ' '))) ||
+          // Nor may it become template code, or end a CDATA section
+          formsAcross(before, group1 + textAfter, options.delimiters) || formsAcross(beforeEnd, textAfter, options.delimiters)) {
+        before = '';
         ignoreResult += value.slice(ignoreStart, ignoreEnd + ignoreMarkerLen);
         ignorePos = ignoreEnd + ignoreMarkerLen;
         continue;
@@ -1238,11 +1258,21 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       }
       const token = '<!--' + uidIgnore + ignoredMarkupChunks.length + '-->';
       ignoredMarkupChunks.push(group1);
+      before = beforeEnd;
       ignoreResult += token;
       ignorePos = ignoreEnd + ignoreMarkerLen;
     }
     value = ignoreResult;
   }
+
+  const patternIgnored = uidIgnore ? new RegExp('<!--' + uidIgnore + '([0-9]+)-->', 'g') : null;
+  const restoreIgnored = (/** @type {string} */ text, /** @type {string} */ comment) =>
+    !patternIgnored || !text.includes(/** @type {string} */ (uidIgnore)) ? text : text.replace(patternIgnored, (match, index) => {
+      const content = ignoredMarkupChunks[+index];
+      return content === undefined ? match : comment + content + comment;
+    });
+  const restoreIgnoreComments = (/** @type {string} */ text) => restoreIgnored(text, '<!-- htmlmin:ignore -->');
+  const decodeAttribute = uidIgnore ? await getDecodeHTMLAttribute() : identity;
 
   // Minifiers escape `<!--` or read it as a comment, so what they get are placeholders without it
   if (uidIgnore) {
@@ -1280,6 +1310,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   if (customFragments.length) {
     // Temporarily replace custom ignored fragments with unique attributes
     const replaceFragment = function (/** @type {string} */ match) {
+      // Nothing in a fragment is a comment to the template engine, or may be to browsers
+      match = restoreIgnoreComments(match);
       if (!uidAttr) {
         uidAttr = uniqueId(value);
         uidPattern = new RegExp('((?<!\\s)\\s+|)' + uidAttr + '([0-9]+)' + uidAttr + '(\\s*)', 'g');
@@ -1323,19 +1355,12 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
 
   // The source of text with placeholders in it, with the comments around `htmlmin:ignore` blocks
   const patternFragments = uidAttr ? new RegExp('\\t?' + uidAttr + '([0-9]+)' + uidAttr + '\\t?', 'g') : null;
-  const patternIgnored = uidIgnore ? new RegExp('<!--' + uidIgnore + '([0-9]+)-->', 'g') : null;
   const toSource = patternFragments || patternIgnored
     ? (/** @type {string} */ text) => {
         if (patternFragments && text.includes(/** @type {string} */ (uidAttr))) {
           text = text.replace(patternFragments, (match, index) => ignoredCustomMarkupChunks[+index]?.[0] ?? match);
         }
-        if (patternIgnored && text.includes(/** @type {string} */ (uidIgnore))) {
-          text = text.replace(patternIgnored, (match, index) => {
-            const content = ignoredMarkupChunks[+index];
-            return content === undefined ? match : '<!-- htmlmin:ignore -->' + content + '<!-- htmlmin:ignore -->';
-          });
-        }
-        return text;
+        return restoreIgnoreComments(text);
       }
     : undefined;
   if (toSource && (ignoredMarkupChunks.some(chunk => RE_FRAMESET.test(chunk)) || ignoredCustomMarkupChunks.some(chunk => RE_FRAMESET.test(chunk?.[0] ?? '')))) {
@@ -2195,13 +2220,18 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
             // Past comments removed before, and leaving pending whitespace where it is
             const charsIndex = output.skipRun(output.runEmpty, buffer.length - 2);
             if (charsIndex >= 0 && charsIndex !== output.transparentGapIndex && (!prevComment || (!options.conservativeCollapse && RE_COMMENT_START.test(prevComment) && / $/.test(currentChars)))) {
-              output.set(charsIndex, (buffer[charsIndex] ?? '').replace(/(?<!\s)\s+$/, function (trailingSpaces) {
-                text = trailingSpaces + text;
+              const chars = buffer[charsIndex] ?? '';
+              let end = trimWhitespaceEnd(chars).length;
+              // One no-break space or the like shows how to judge what follows it; moving all would
+              // have them move (and be read) again past each comment
+              if (end && isWhitespaceCode(chars.charCodeAt(end - 1))) end--;
+              if (end < chars.length) {
+                text = chars.slice(end) + text;
                 // It moved, and is judged again as part of this text; what is left before it
                 // doesn’t end in whitespace anymore
                 currentChars = currentChars.trimEnd();
-                return '';
-              }));
+                output.set(charsIndex, chars.slice(0, end));
+              }
             }
           } else if (uidIgnorePlaceholderPattern && textNextTag !== 'comment') {
             // UID placeholder followed by a real element—derive the effective `prevTag` from the
@@ -2369,8 +2399,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       // end tags written after it
       text += ']]>';
     }
-    // What was between this text and the one before may be gone
-    if (text && !rawText) {
+    // What was between this text and the one before may be gone (looking back from whitespace,
+    // which moves from text to text, could take quadratic time)
+    if (text && !rawText && (options.delimiters.endsInSpace || !isAllWhitespace(text))) {
       const before = output.getTextBefore(options.delimiters.reach + 1);
       if (before) text = escapeJunction(before, text, options.delimiters);
     }
@@ -2383,7 +2414,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         return ignoredCustomMarkupChunks[+index]?.[0] ?? match;
       });
     }
-    currentChars += text;
+    currentChars = shortenChars(currentChars + text);
     if (text) {
       hasChars = true;
       markOpenElementFilled();
@@ -2630,8 +2661,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // Whether the block holds a `style` or `script` type that only as written keeps
   // the style sheet from applying or the script from running, which SVGO would change
   let svgKeepsTypes = false;
-  // Whether the block holds a tag that’s kept as written, or that SVGO,
-  // which writes double quotes, would break
+  // Whether the block holds a tag that’s kept as written, or that SVGO, which
+  // writes double quotes and collapses whitespace in values, would break
   let svgKeepsWritten = false;
   // Whether the block holds escaped template delimiters, which SVGO would decode
   let svgKeepsDelimiters = false;
@@ -2669,11 +2700,26 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     holdsOpenTag: patternFragments
       ? (/** @type {string} */ text) => [...text.matchAll(patternFragments)].some(match => readTags(ignoredCustomMarkupChunks[+(match[1] ?? 0)]?.[0] ?? '').isCut)
       : undefined,
+    holdsFragment: function (/** @type {string} */ text) {
+      const source = toSource?.(text) ?? text;
+      return replaceCustomFragments(source, customFragments, () => '') !== source;
+    },
     headWithin: function () {
       isHeadWithin = true;
     },
 
     start: function (/** @type {string} */ tag, /** @type {HTMLAttribute[]} */ attrs, /** @type {boolean} */ unary, /** @type {string} */ unarySlash, /** @type {boolean} */ autoGenerated, /** @type {string | undefined} */ written, /** @type {string} */ namespace = '') {
+      // In values, browsers read `htmlmin:ignore` comments as text
+      if (uidIgnore) {
+        for (const attr of attrs) {
+          if (!attr.value?.includes(uidIgnore)) continue;
+          const valueWritten = restoreIgnoreComments(attr.value);
+          if (!runsWithoutIgnoreComments(tag, attr.name, valueWritten, restoreIgnored(attr.value, ''), decodeAttribute)) continue;
+          options.log(`Keeping \`htmlmin:ignore\` comments in a \`${attr.name}\` attribute, as it could run or load something without them`);
+          attr.value = valueWritten;
+          if (written !== undefined) written = restoreIgnoreComments(written);
+        }
+      }
       // `lowerTag` stays '' when no foreign content is around—the SVG/MathML
       // checks below can then never match, and no per-tag lowercasing is needed
       let lowerTag = '';
@@ -2865,6 +2911,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         }
         svgDepth++;
       }
+      if (svgDepth > 0 && options.minifySVG && isStyleChangedBySVGO(findAttr(attrs, 'style')?.value ?? '')) svgKeepsWritten = true;
       if (svgDepth > 0 && !svgKeepsTypes && (lowerTag === 'style' || lowerTag === 'script')) {
         const type = findAttr(attrs, 'type');
         svgKeepsTypes = type !== undefined && (lowerTag === 'style' ? !isStyleLinkTypeAttribute(type.value) : isScriptTypeChangedBySVGO(type.value));
@@ -3467,7 +3514,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         return null;
       }
       if (keepsWritten) {
-        options.log('Skipping SVGO for an `svg` element holding a custom fragment or `htmlmin:ignore` block with quotes, which SVGO could break');
+        options.log('Skipping SVGO for an `svg` element holding a custom fragment or `htmlmin:ignore` block with quotes, or a `style` attribute that depends on whitespace, which SVGO could break');
         return null;
       }
       // @@ Keep configured SVGO plugins running (e.g., `removeScripts`)?
@@ -3846,7 +3893,7 @@ export const minify = async function (value, options) {
   });
 
   // Unused-CSS removal needs the whole document’s symbols before the first `style` element is
-  // minified, so they are collected upfront from the raw input—where there is a style sheet at all
+  // minified, so they are collected upfront from the raw input—where there’s a style sheet at all
   if (processedOptions.removeUnusedCSS && RE_STYLE_ELEMENT.test(value)) {
     Object.assign(cssContext, collectUsage(
       value,

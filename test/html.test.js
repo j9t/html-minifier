@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'parse5';
-import { minify, getPreset } from '../src/htmlminifier.js';
+import { minify, getPreset, presets } from '../src/htmlminifier.js';
 import { HTMLParser } from '../src/htmlparser.js';
 import { trimWhitespace, collapseWhitespaceAll, collapseWhitespace } from '../src/lib/whitespace.js';
 import { assertLinearGrowth } from './timing.js';
@@ -8263,6 +8263,76 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps `htmlmin:ignore` comments that browsers read as text where removing them makes code run', async () => {
+    const marker = '<!-- htmlmin:ignore -->';
+    const pair = marker + marker;
+    for (const input of [
+      // In values
+      `<a href="java${pair}script:alert(1)">a</a>`,
+      `<a href="${marker}javascript:alert(1)${marker}">a</a>`,
+      `<a href="&#106;ava&Tab;${pair}script&colon;alert(1)">a</a>`,
+      `<a href="&#1${pair}06;avascript:alert(1)">a</a>`,
+      `<a title="<%= "b" %>" href="java${pair}script:alert(1)">a</a>`,
+      `<svg><animate attributeName="href" values="#;java${pair}script:alert(1)"/></svg>`,
+      `<svg><animate attributeName="${pair}href" to="b"/></svg>`,
+      `<script src="da${pair}ta:,alert(1)"></script>`,
+      `<script type="text/java${pair}script">alert( 1 )</script>`,
+      `<link rel="style${pair}sheet" href="a">`,
+      `<template shadowrootmode="op${pair}en"><img src="x" onerror="alert(1)"></template>`,
+      `<iframe srcdoc="<img title=''${pair} src=x onerror=alert(1)>"></iframe>`,
+      // Where a block holds the quote that ends the value
+      `<img title='${marker}'${marker}' src=x onerror=alert(1)>`,
+      `<img title="${marker}"${marker}" src=x onerror=alert(1)>`,
+      `<p <% a=" %> title='${marker}'${marker}' onfocus="alert(1)">a</p>`,
+      // In custom fragments, CDATA sections, and processing instructions
+      `<% <img title=''${pair} src=x onerror=alert(1)> %>`,
+      `<svg><![CDATA[a ]${pair}]><img src=x onerror=alert(1)>]]></svg>`,
+      `<svg><![CDATA[a ${marker}]${marker}${pair}]><img src=x onerror=alert(1)>]]></svg>`
+    ]) {
+      const output = await minify(input);
+      assert.ok(output.includes(marker), output);
+      if (!input.includes(`]${marker}${pair}`)) assert.strictEqual(output, input);
+      else assert.ok(!output.includes(']]><img'), output);
+      // Nor do other options remove them (SVG gets them escaped)
+      const outputAll = await minify(input, { ...presets.comprehensive, decodeEntities: true });
+      assert.ok(outputAll.includes('!-- htmlmin:ignore --'), outputAll);
+    }
+    const input = `<?a title=''${pair} src=x onerror=alert(1)>`;
+    assert.strictEqual(await minify(input, { ignoreCustomFragments: [] }), input);
+  });
+
+  test('Keeps `htmlmin:ignore` comments from joining the delimiters of custom fragments', async () => {
+    const marker = '<!-- htmlmin:ignore -->';
+    for (const pattern of [/\{\{[\s\S]*?\}\}/, /\{\{[\s\S]{0,1000}?\}\}/]) {
+      const options = { ignoreCustomFragments: [pattern] };
+      for (const input of [
+        `<p>{${marker}${marker}{ 7*7 }}</p>`,
+        `<p>${marker}{${marker}{ 7*7 }}</p>`,
+        `<p title="{${marker}${marker}{ 7*7 }}"></p>`
+      ]) {
+        assert.strictEqual(await minify(input, options), input);
+      }
+      assert.doesNotMatch(await minify(`<p>{${marker}${marker}${marker}${marker}{ 7*7 }}</p>`, options), /\{\{/);
+      // Blocks that hold whole ones are no problem
+      assert.strictEqual(await minify(`<script>a={b:${marker}{{ c }}${marker}};d={${marker}{{ c }}${marker}:1}</script>`, options), '<script>a={b:{{ c }}};d={{{ c }}:1}</script>');
+    }
+  });
+
+  test('Removes `htmlmin:ignore` comments in values that stay harmless', async () => {
+    const marker = '<!-- htmlmin:ignore -->';
+    for (const [before, value, after] of [
+      ['<a href="', '{{ a }}', '">b</a>'],
+      ['<a href="', 'https://example.com/?a&amp;b:c', '">b</a>'],
+      ['<img src="', 'data:image/png;base64,AAAA', '">'],
+      ['<a title="', 'javascript  a', '">b</a>'],
+      ['<input type="', '{{ a }}', '">'],
+      ['<p style="', 'color:  red', '">a</p>'],
+      ['<button onclick="', 'a(  1  )', '">b</button>']
+    ]) {
+      assert.strictEqual(await minify(before + marker + value + marker + after), before + value + after);
+    }
+  });
+
   test('Keeps `htmlmin:ignore` comments that end a tag with a custom fragment in it', async () => {
     // Without the comment, what is text behind it would become attributes
     const marker = '<!-- htmlmin:ignore -->';
@@ -8406,6 +8476,10 @@ describe('HTML', () => {
       assert.strictEqual(await minify(input, options), input);
     }
     assert.strictEqual(await minify(`${ignore}<svg>${ignore}${payload}`, options), `<svg>${payload}`);
+    // What a custom fragment holds may be gone once rendered, so it can’t close what a block opens
+    const inputMixed = `${ignore}<math>${ignore}<% </math> %><style><a title="</style></x y='"><i title='>"><img src=x onerror=alert(1)>'></i>`;
+    assert.strictEqual(await minify(inputMixed), inputMixed.replaceAll(ignore, ''));
+    assert.strictEqual(await minify(inputMixed.replace('<% </math> %>', `${ignore}<% </math> %>${ignore}`)), inputMixed.replaceAll(ignore, ''));
     // An unquoted value takes in the slash
     assert.strictEqual(await minify(`${ignore}<svg a=/>${ignore}${payload}`, options), `<svg a=/>${payload}`);
     // The comments stay where they end a tag for browsers

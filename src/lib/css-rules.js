@@ -73,6 +73,28 @@ function assertNestingCSS(css) {
 }
 
 /**
+ * Whether CSS can be put before a brace (as in a rule around it) and still reads the same,
+ * that is, whether the first brace after it is that one
+ * @param {string} css
+ */
+function endsBeforeBrace(css) {
+  const text = css + '}';
+  let end = 0;
+  while (end < text.length) {
+    const start = end;
+    RE_TOKEN.lastIndex = start;
+    RE_TOKEN.test(text);
+    end = RE_TOKEN.lastIndex;
+    if (end - start === 1 && (text[start] === '{' || text[start] === '}')) return start === css.length;
+    if (text[end] === '(' && end - start > 2 && unescapeIdentifier(text.slice(start, end)).toLowerCase() === 'url') {
+      RE_URL_UNQUOTED.lastIndex = end;
+      if (RE_URL_UNQUOTED.test(text)) end = RE_URL_UNQUOTED.lastIndex;
+    }
+  }
+  return false;
+}
+
+/**
  * Find the rules that hold the given positions, the innermost ones within at-rules that group rules
  * @param {string} css
  * @param {number[]} positions - In ascending order
@@ -189,4 +211,4 @@ function setRulesAside(css, locations) {
   };
 }
 
-export { assertNestingCSS, setRulesAside };
+export { assertNestingCSS, endsBeforeBrace, setRulesAside };
