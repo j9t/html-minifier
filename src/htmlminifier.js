@@ -896,8 +896,7 @@ async function createSortFns(value, options, uidIgnore, ignoredMarkupChunks) {
         let sortedNames = /** @type {string[] | undefined} */ (attrOrderCache.get(cacheKey));
 
         if (sortedNames === undefined) {
-          // `sort` works in place, hence the copy
-          sortedNames = sorter.sort(names.slice());
+          sortedNames = sorter.sort(names);
           attrOrderCache.set(cacheKey, sortedNames);
         }
 
