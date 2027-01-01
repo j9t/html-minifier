@@ -8185,6 +8185,55 @@ describe('HTML', () => {
     }
   });
 
+  test('Ends `<![` blocks at the first `>`, as browsers do', async () => {
+    // Read up to a later `]>`, what browsers read as a value becomes an end tag
+    const payload = '<img src=x onerror=alert(1)>';
+    for (const [before, after] of [['<![>', ''], ['<![a b>', ''], ['<![CDATA[>', ''], ['<svg><![a>', '</svg>'], ['<svg><![cdata[>', '</svg>'], ['<svg><foreignObject><p><![CDATA[>', '</p></foreignObject></svg>']]) {
+      const input = `${before}<a title="]]></b x=" id='">${payload}'>a</a>${after}`;
+      assert.strictEqual(await minify(input), input);
+    }
+    assert.strictEqual(await minify(`<ul><![><textarea>]></ul>${payload}</textarea></ul>`, { removeEmptyElements: true }), `<ul><![><textarea>]></ul>${payload}</textarea></ul>`);
+
+    // What follows is text, also where the block is removed
+    assert.strictEqual(await minify('<p><![CDATA[a>b  c]]></p>', { collapseWhitespace: true }), '<p><![CDATA[a>b c]]></p>');
+    assert.strictEqual(await minify('<p><![CDATA[a>b]]></p>', { removeComments: true }), '<p>b]]></p>');
+
+    // Directly in an integration point, CDATA sections are still read as such
+    assert.strictEqual(await minify('<svg><foreignObject><![CDATA[a>b]]></foreignObject></svg>', { removeComments: true }), '<svg><foreignObject><![CDATA[a>b]]></foreignObject></svg>');
+
+    // With `svg` or `math` tags in blocks, it isn’t clear which of them browsers read
+    for (const input of [
+      `<% <math> %><![CDATA[><title>${payload}</title>`,
+      `<svg>a<% </svg> %><![CDATA[><b title="]]></b x=" id='">${payload}'>a</b>`,
+      `<svg<%= a %>><![CDATA[><b title="]]></b x=" id='">${payload}'>a</b>`
+    ]) {
+      assert.strictEqual(await minify(input, { removeComments: true }), input);
+    }
+  });
+
+  test('Keeps `htmlmin:ignore` comments that end a tag with a custom fragment in it', async () => {
+    // Without the comment, what is text behind it would become attributes
+    const marker = '<!-- htmlmin:ignore -->';
+    for (const input of [`${marker}<p<%= a %> b ${marker} onfocus=a()>`, `${marker}<p <%= a %>${marker} onfocus=a()>`]) {
+      assert.strictEqual(await minify(input, { continueOnParseError: true }), input);
+    }
+    assert.strictEqual(await minify(`${marker}<p <%= a %>>${marker} b`), '<p <%= a %>> b');
+  });
+
+  test('Keeps CDATA sections that hold custom fragments or `htmlmin:ignore` blocks', async () => {
+    // Without the section, browsers would read what the block holds as markup
+    const payload = '<img src=x onerror=alert(1)>';
+    for (const [input, output] of /** @type {Array<[string, string]>} */ ([
+      [`<svg><text><![CDATA[a<% ${payload} %>b]]></text></svg>`, `<svg><text><![CDATA[a<% ${payload} %>b]]></text></svg>`],
+      [`<svg><style><![CDATA[a{b:c}<% ${payload} %>]]></style></svg>`, `<svg><style><![CDATA[a{b:c}<% ${payload} %>]]></style></svg>`],
+      [`<svg><text><![CDATA[a <!-- htmlmin:ignore -->${payload}<!-- htmlmin:ignore --> b]]></text></svg>`, `<svg><text><![CDATA[a ${payload} b]]></text></svg>`]
+    ])) {
+      for (const options of [{ decodeEntities: true }, { minifyCSS: true }, { minifySVG: true }]) {
+        assert.strictEqual(await minify(input, options), output);
+      }
+    }
+  });
+
   test('Keeps browsers ignoring what they ignore in the source', async () => {
     const head = '<head onfocus=alert(1)>';
     const frameset = '<frameset onload=alert(1)>';
@@ -8246,7 +8295,7 @@ describe('HTML', () => {
       ['<template><i></i><b></b><p>a</p><i></i></template>', '<template><i></i><p>a</p></template>', { removeEmptyElements: true }],
       ['<template><style></style><i></i><td onfocus=alert(1)></template>', '<template><i></i><td onfocus=alert(1)></template>', { removeEmptyElements: true }],
       ['<% echo("<template>") %></br><col><i onfocus=alert(1)>', '<% echo("<template>") %></br><col><i onfocus=alert(1)>', {}],
-      [`<!--a--><![CDATA[b>c]]>${frameset}`, `<![CDATA[b>c]]>${frameset}`, { removeComments: true }],
+      [`<!--a--><![CDATA[b>c]]>${frameset}`, `c]]>${frameset}`, { removeComments: true }],
       // And only add attributes to `html` and `body` that these lack
       ['<body onfocus=""><p>a</p><body onfocus=alert(1)>', '<body onfocus=""><p>a</p><body onfocus=alert(1)>', { removeEmptyAttributes: true }]
     ])) {

@@ -1195,12 +1195,15 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     removeEmptyElementsExcept = parseRemoveEmptyElementsExcept(options.removeEmptyElementsExcept || [], options);
   }
 
+  const customFragments = (options.ignoreCustomFragments || []).map(toFragment);
+
   // Temporarily replace ignored chunks with comments, so whatever they hold needn’t be parsed
   if (value.indexOf('<!-- htmlmin:ignore -->') !== -1) {
     // Use `indexOf`-based O(n) loop instead of a global regex with [\s\S]*? to avoid O(n²)
     // backtracking on adversarial HTML with many `<!--` prefixes but no closing marker
     const ignoreMarker = '<!-- htmlmin:ignore -->';
     const ignoreMarkerLen = ignoreMarker.length;
+    const endsInTag = (/** @type {string} */ text) => RE_TAG_OPEN.test(text.slice(text.lastIndexOf('>') + 1));
     let ignoreResult = '';
     let ignorePos = 0;
     while (ignorePos < value.length) {
@@ -1211,7 +1214,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       if (ignoreEnd === -1) { ignoreResult += value.slice(ignoreStart); break; }
       const group1 = value.slice(ignoreStart + ignoreMarkerLen, ignoreEnd);
       // Without a comment that splits a tag, what stands around it would become one
-      if (splitsTag(value, ignoreStart) || splitsTag(value, ignoreEnd) || RE_TAG_OPEN.test(group1.slice(group1.lastIndexOf('>') + 1))) {
+      // (custom fragments may hold a `>`, and render to nothing)
+      if (splitsTag(value, ignoreStart) || splitsTag(value, ignoreEnd) || endsInTag(group1) ||
+          (customFragments.length && endsInTag(replaceCustomFragments(group1, customFragments, () => ' ')))) {
         ignoreResult += value.slice(ignoreStart, ignoreEnd + ignoreMarkerLen);
         ignorePos = ignoreEnd + ignoreMarkerLen;
         continue;
@@ -1268,7 +1273,6 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     await createSortFns(value, options, uidIgnore ?? '', ignoredMarkupChunks);
   }
 
-  const customFragments = (options.ignoreCustomFragments || []).map(toFragment);
   if (customFragments.length) {
     // Temporarily replace custom ignored fragments with unique attributes
     const replaceFragment = function (/** @type {string} */ match) {
@@ -3281,17 +3285,20 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       textRaw = prevTag === undefined;
       const foreign = Boolean(options.insideForeignContent) && !textRaw;
       textForeign = foreign;
-      const holdsSource = !foreign || Boolean(source);
+      // Custom fragments and `htmlmin:ignore` blocks are written as they are, so without the
+      // CDATA section, browsers would read what they hold as markup
+      const keepsCDATA = foreign && markers.some(marker => text.includes(marker)) && text.includes('<![CDATA[');
+      const holdsSource = (!foreign || Boolean(source)) && !keepsCDATA;
       const needsProcessScript = holdsSource && specialContentElements.has(currentTag) && (options.processScripts || (options.minifyJSON && currentTag === 'script' && hasJsonScriptType(currentAttrs)));
       const needsMinifyJS = holdsSource && options.minifyJS !== identity && isExecutableScript(currentTag, currentAttrs);
       const isModuleScript = needsMinifyJS && findAttr(currentAttrs, 'type')?.value?.trim().toLowerCase() === 'module';
       const needsMinifyCSS = holdsSource && options.minifyCSS !== identity && isStyleElement(currentTag, currentAttrs) &&
         !isAngularServerStyle(currentAttrs);
-      textForeignDecoded = foreign && Boolean(options.decodeEntities || needsProcessScript || needsMinifyJS || needsMinifyCSS);
+      textForeignDecoded = foreign && !keepsCDATA && Boolean(options.decodeEntities || needsProcessScript || needsMinifyJS || needsMinifyCSS);
       const needsDecode = Boolean(text) && (foreign
         ? textForeignDecoded && (text.indexOf('&') !== -1 || text.indexOf('<![CDATA[') !== -1)
         : options.decodeEntities && text.indexOf('&') !== -1 && !holdsRawText());
-      textKeepsDelimiters = false;
+      textKeepsDelimiters = keepsCDATA;
       const needsCode = needsProcessScript || needsMinifyJS || needsMinifyCSS;
       const textWritten = text;
       const decodeText = (/** @type {(text: string) => string} */ decode) => {
@@ -3369,8 +3376,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       const prefix = nonStandard ? '<!' : '<!--';
       const suffix = nonStandard ? '>' : '-->';
 
-      // Browsers end a conditional comment at the first `>`, and read the rest as text
-      if (options.removeComments && !isIgnoredComment(text, options) && !(nonStandard && text.includes('>'))) {
+      if (options.removeComments && !isIgnoredComment(text, options)) {
         text = '';
         output.removed = true;
       } else {

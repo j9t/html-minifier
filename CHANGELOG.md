@@ -11,7 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed cross-site scripting through `selfCloseForeignElements` with `removeAttributeQuotes` (both part of the comprehensive preset) writing the slash right after unquoted values that hold characters like no-break spaces (e.g., `<math title=a b/>`), so that browsers read it as part of the value, and left the element open ([GHSA-9j8r-x4jf-5r3j](https://github.com/j9t/html-minifier/security/advisories/GHSA-9j8r-x4jf-5r3j)—thanks [@tenkai515](https://github.com/tenkai515))
 * Fixed cache poisoning with `minifyCSS`, `minifyJS`, and `minifySVG`, where a document could be crafted to replace style sheets, scripts, and SVGs longer than 2,048 characters in other documents minified by the same process ([GHSA-hmx2-9qxx-r9f8](https://github.com/j9t/html-minifier/security/advisories/GHSA-hmx2-9qxx-r9f8)—thanks [@tenkai515](https://github.com/tenkai515))
   - Caches now identify content by the content itself instead of a hash, which takes more memory; `cacheCSS`, `cacheJS`, and `cacheSVG` limit it
-* Fixed denial of service through end tags without start tags (e.g., thousands of `</p>`) with `collapseWhitespace`, which took quadratic time (seconds for 64 KB) ([GHSA-f57q-3537-6cvj](https://github.com/j9t/html-minifier/security/advisories/GHSA-f57q-3537-6cvj)—thanks [@m0nk3ygod](https://github.com/m0nk3ygod) and [@m0nk3ygod](https://github.com/m0nk3ygod))
+* Fixed denial of service through end tags without start tags (e.g., thousands of `</p>`) with `collapseWhitespace`, which took quadratic time (seconds for 64 KB) ([GHSA-f57q-3537-6cvj](https://github.com/j9t/html-minifier/security/advisories/GHSA-f57q-3537-6cvj)—thanks [@m0nk3ygod](https://github.com/m0nk3ygod))
+* Fixed cross-site scripting through `<![` blocks (e.g., `<![>` or, in HTML, `<![CDATA[a>b]]>`), which were read up to the next `]>` instead of the first `>`, as browsers do, by default ([GHSA-hgwp-3486-w4xh](https://github.com/j9t/html-minifier/security/advisories/GHSA-hgwp-3486-w4xh)—thanks [@tenkai515](https://github.com/tenkai515))
+  - `<![ … >` blocks without a `]>` after them are no parse errors anymore
+  - With `<![CDATA[` behind template or `htmlmin:ignore` blocks that hold `svg` or `math` tags, the rest of the markup is now left as written
+* Fixed `decodeEntities`, `minifyCSS`, `minifyJS`, and `minifySVG` removing or escaping the `<![CDATA[` of sections in SVG and MathML that hold template or `htmlmin:ignore` blocks, which turned what’s in these blocks into markup
+* Fixed `htmlmin:ignore` comments being removed where they end a tag that holds a template block (e.g., `<p <%= a %> <!-- htmlmin:ignore -->`), which turned the text after them into attributes
 
 ## [5.8.7] - 2027-01-01
 
