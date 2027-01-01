@@ -3,7 +3,7 @@
  */
 
 import { createUrlMinifier } from './urls.js';
-import { LRU, MAX_CACHE_ENTRY_SIZE, stableStringify, hashContent, identity, isThenable, lowercase, paramCase, replaceAsync, parseRegExp, describeQuantifierRisk, lostFlag, findTagEnd } from './utils.js';
+import { LRU, MAX_CACHE_ENTRY_SIZE, stableStringify, identity, isThenable, lowercase, paramCase, replaceAsync, parseRegExp, describeQuantifierRisk, lostFlag, findTagEnd } from './utils.js';
 import { RE_FALLBACK_END, RE_TRAILING_SEMICOLON, MISSING_DEPENDENCY, integrationPointsForeign, svgoPluginsInline, voidElements, namespaceSVG, namespaceMathML, namespaceXLink } from './constants.js';
 import { canCollapseWhitespace, canTrimWhitespace } from './whitespace.js';
 import { escapeInvalidCharacters, wrapCSS, unwrapCSS } from './content.js';
@@ -301,15 +301,17 @@ function declinesMinify(options, name, ...args) {
   }
 }
 
-// Cache key for minifier output: the content, hashed where too large for a `Map` key, then
-// what else the output depends on; `undefined` where the content is too large to cache
+// Cache key for minifier output: the content, then what else the output depends on;
+// `undefined` where the content is too large to cache. The content isn’t hashed, as
+// crafted collisions would let one document replace the code of another (and `node:crypto`
+// isn’t available in browsers).
 /**
  * @param {string} content
  * @param {string} suffix
  */
 function minifyCacheKey(content, suffix) {
   if (content.length > MAX_CACHE_ENTRY_SIZE) return undefined;
-  return (content.length > 2048 ? hashContent(content) : content) + '|' + suffix;
+  return content + '|' + suffix;
 }
 
 /** @param {string} css */

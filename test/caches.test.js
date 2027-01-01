@@ -2,7 +2,6 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { minify, getCacheStats } from '../src/htmlminifier.js';
-import { hashContent } from '../src/lib/utils.js';
 
 // Sizes fall back to these, so values set in the shell running the tests must not leak in
 for (const key of ['HM_CACHE_CSS', 'HM_CACHE_JS', 'HM_CACHE_SVG']) {
@@ -10,12 +9,14 @@ for (const key of ['HM_CACHE_CSS', 'HM_CACHE_JS', 'HM_CACHE_SVG']) {
 }
 
 describe('Caches', () => {
-  test('Hashes keys of large inputs without the collisions a 32-bit hash has', () => {
-    // FNV-1a 32-bit collisions
-    for (const [a, b] of [['costarring', 'liquid'], ['declinate', 'macallums'], ['altarage', 'zinke']]) {
-      assert.notStrictEqual(hashContent(a), hashContent(b), `${a} and ${b}`);
-    }
-    assert.strictEqual(hashContent('a'), hashContent('a'));
+  test('Does not confuse large inputs crafted to share a hash', async () => {
+    // The filler gives both scripts the same cyrb53 hash, which takes a fraction of a second
+    // to compute, so that a key made of it lets one document replace the script of another
+    const padding = 'x'.repeat(2100);
+    const filler = '倫犑䀀搥奾睗忇団緞復洈峍夺猊箼婊䥙媫徃凓禚籮仃庝嬼痬璴惈磯噧䒋拧畖啻拖刽籦巆潰弡挦率橐侢挚圱溔倁癸毘梒䵴䠫䷟熒幄泎庙壈惥䈉䠷揂籽䕲捯疝曱梊滪杧欉疆䂚晨椚張䕗羼続䊼泰圕䌵乀娤戤渦䤕燋戫䰳怂呣嵺绱丄䚬巠䖄啋糏䱬斢宾懧䝂窭焿早妜瀾䓕碋柆䔌坺横眗癩僊堅䀋';
+
+    assert.strictEqual(await minify(`<script>second()/*${padding}${filler}*/</script>`, { minifyJS: true }), '<script>second()</script>');
+    assert.strictEqual(await minify(`<script>first()/*${padding}*/</script>`, { minifyJS: true }), '<script>first()</script>');
   });
 
   test('Does not share a cache entry between Lightning CSS options differing only in a visitor function', async () => {

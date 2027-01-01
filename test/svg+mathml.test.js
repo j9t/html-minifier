@@ -152,6 +152,10 @@ describe('SVG and MathML', () => {
 
     // A slash after an unquoted value would belong to the value
     assert.strictEqual(await minify('<svg><use href="#a"></use><path hidden></path></svg>', { ...options, removeAttributeQuotes: true }), '<svg><use href=#a /><path hidden/></svg>');
+    // Also where the value holds what is only whitespace outside HTML
+    for (const value of ['a\u00A0b', 'a\u3000', '\uFEFF', 'a\vb']) {
+      assert.strictEqual(await minify(`<math title="${value}"></math>`, { ...options, removeAttributeQuotes: true }), `<math title=${value} />`);
+    }
 
     // Elements holding anything stay as they are
     let input = '<svg><text>a</text><g> </g><g><!-- c --></g><g><path/></g><g><?php x ?></g></svg>';

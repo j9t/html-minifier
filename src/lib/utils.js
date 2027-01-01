@@ -161,25 +161,9 @@ class LRU {
 
 // Content longer than this (in UTF-16 code units, roughly bytes for typical CSS/JS/SVG) is
 // minified normally but never stored in a minification cache—caps worst-case cache memory
-// (entry count × this size) without affecting realistically sized inline content
+// (entry count × this size, for keys and results each) without affecting realistically sized
+// inline content
 const MAX_CACHE_ENTRY_SIZE = 1024 * 1024; // 1 MB
-
-// 53-bit hash (cyrb53) for large-input cache keys, where a collision would hand one
-// input another’s result; as fast as a 32-bit hash, whose collisions are within reach
-
-/** @param {string} str */
-function hashContent(str) {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    h1 = Math.imul(h1 ^ code, 2654435761);
-    h2 = Math.imul(h2 ^ code, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
-}
 
 /** @param {string} value */
 function uniqueId(value) {
@@ -1167,7 +1151,6 @@ export {
   LRU,
   OpenElementStack,
   MAX_CACHE_ENTRY_SIZE,
-  hashContent,
   uniqueId,
   escapeXML,
   replaceNUL,

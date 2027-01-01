@@ -721,7 +721,7 @@ let svgMinifyCache = null;
 const cacheStatsOrEmpty = (cache) => cache ? cache.stats() : { gets: 0, hits: 0, size: 0, limit: 0 };
 
 // Patterns for buffer scanning
-const RE_UNQUOTED_VALUE_END = /=[^\s"'=<>`]+$/;
+const RE_UNQUOTED_VALUE_END = /=[^ \t\n\f\r"'=<>`]+$/; // `\s` covers more than HTML whitespace
 // Text that would become markup right after a `<`
 const RE_JOINS_LT = /^[a-z!/?]/i;
 const RE_START_TAG_NAME = /^<([^\s/>]+)/;
@@ -1955,6 +1955,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         break;
       }
     }
+    // Nothing but end tags and empty entries, so later searches can end here, too
+    if (index <= output.noTrimEndIndex && indexStart > index) output.trimSettledIndex = indexStart;
   }
 
   // Look for trailing whitespace in earlier text that a following comment, or an empty element

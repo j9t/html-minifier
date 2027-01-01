@@ -4,6 +4,15 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.8] - 2027-01-01
+
+### Fixed
+
+* Fixed cross-site scripting through `selfCloseForeignElements` with `removeAttributeQuotes` (both part of the comprehensive preset) writing the slash right after unquoted values that hold characters like no-break spaces (e.g., `<math title=a b/>`), so that browsers read it as part of the value, and left the element open ([GHSA-9j8r-x4jf-5r3j](https://github.com/j9t/html-minifier/security/advisories/GHSA-9j8r-x4jf-5r3j)—thanks [@tenkai515](https://github.com/tenkai515))
+* Fixed cache poisoning with `minifyCSS`, `minifyJS`, and `minifySVG`, where a document could be crafted to replace style sheets, scripts, and SVGs longer than 2,048 characters in other documents minified by the same process ([GHSA-hmx2-9qxx-r9f8](https://github.com/j9t/html-minifier/security/advisories/GHSA-hmx2-9qxx-r9f8)—thanks [@tenkai515](https://github.com/tenkai515))
+  - Caches now identify content by the content itself instead of a hash, which takes more memory; `cacheCSS`, `cacheJS`, and `cacheSVG` limit it
+* Fixed denial of service through end tags without start tags (e.g., thousands of `</p>`) with `collapseWhitespace`, which took quadratic time (seconds for 64 KB) ([GHSA-f57q-3537-6cvj](https://github.com/j9t/html-minifier/security/advisories/GHSA-f57q-3537-6cvj)—thanks [@m0nk3ygod](https://github.com/m0nk3ygod) and [@m0nk3ygod](https://github.com/m0nk3ygod))
+
 ## [5.8.7] - 2027-01-01
 
 ### Fixed
