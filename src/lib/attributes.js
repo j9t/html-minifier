@@ -12,6 +12,7 @@ import {
   RE_BASE_ELEMENT,
   RE_ATTR_WS_CHECK,
   RE_ATTR_WS_COLLAPSE,
+  RE_STYLE_WS_COLLAPSE,
   RE_TABS_ONLY,
   RE_WS_CHAR,
   generalDefaults,
@@ -833,47 +834,89 @@ const collapseAttributeWhitespaceExempt = new Set(['pattern', 'placeholder', 'ti
 // `value` whitespace matters only on form-submission and machine-readable elements
 const valueWhitespaceExemptElements = new Set(['button', 'data', 'input', 'option', 'param']);
 
+const RE_CSS_STRING_CLOSED = /"[^"\n\r\f]*"|'[^'\n\r\f]*'/g;
+// Where quotes may not delimit strings: escapes, comments, other references, and unquoted URLs
+const RE_CSS_STRINGS_UNCLEAR = /\\|\/\*|&(?!(?:amp|gt|lt|nbsp);)|url\([ \n\r\t\f]*[^ \n\r\t\f"']/i;
+const RE_CSS_ESCAPE_END = /(?:\\|&(?:bsol|#0*92|#x0*5c);?)$/i;
+
+/**
+ * Whether CSS may have quotes that don’t pair up as strings
+ * @param {string} value
+ */
+function holdsUnclearStrings(value) {
+  if (!/["'&]/.test(value)) return false;
+  const css = value.replace(/&(?:quot|#0?34|#x22);/gi, '"').replace(/&(?:apos|#0?39|#x27);/gi, '\'');
+  return RE_CSS_STRINGS_UNCLEAR.test(css) || /["']/.test(css.replace(RE_CSS_STRING_CLOSED, ''));
+}
+
+/**
+ * Whether collapsing whitespace outside of strings could still change how browsers read the CSS
+ * @param {string} value
+ */
+function isStyleWhitespaceUnclear(value) {
+  return /[\\&]/.test(value) || holdsUnclearStrings(value);
+}
+
+/**
+ * Trim a `style` value, except for an end that an unclosed string or URL, or an escape, may hold
+ * @param {string} value
+ */
+function trimStyle(value) {
+  const trimmed = trimWhitespace(value);
+  if (!trimmed || value.endsWith(trimmed)) return trimmed;
+  const keepsEnd = RE_CSS_ESCAPE_END.test(trimmed) || holdsUnclearStrings(trimmed) ||
+    trimmed.toLowerCase().lastIndexOf('url(') > trimmed.lastIndexOf(')');
+  return keepsEnd ? value.slice(value.indexOf(trimmed)) : trimmed;
+}
+
 /**
  * Whether `collapseAttributeWhitespace` goes for an attribute, event handlers aside
  * @param {string} tag
  * @param {string} attrName
+ * @param {string} attrValue
  * @param {ProcessedOptions} options
  */
-function canCollapseAttributeWhitespace(tag, attrName, options) {
+function canCollapseAttributeWhitespace(tag, attrName, attrValue, options) {
   return Boolean(options.collapseAttributeWhitespace) && !collapseAttributeWhitespaceExempt.has(attrName) &&
     !(attrName === 'value' && valueWhitespaceExemptElements.has(tag)) &&
     !(attrName.toLowerCase() === 'encoding' && tag.toLowerCase() === 'annotation-xml') &&
-    !(tag === 'style' && attrName === 'type') && !(tag === 'script' && attrName === 'language');
+    !(tag === 'style' && attrName === 'type') && !(tag === 'script' && attrName === 'language') &&
+    !(attrName.toLowerCase() === 'style' && isStyleWhitespaceUnclear(attrValue));
 }
 
 /**
  * Whether whitespace within an attribute’s value stays as written
  * @param {string} tag
  * @param {string} attrName
+ * @param {string} attrValue
  * @param {ProcessedOptions} options
  * @param {string} attrNameOut - The name as written, for the patterns
  */
-function keepsAttributeWhitespace(tag, attrName, options, attrNameOut) {
-  return attrName !== 'class' && (!canCollapseAttributeWhitespace(tag, attrName, options) || isEventAttribute(attrName, options, attrNameOut));
+function keepsAttributeWhitespace(tag, attrName, attrValue, options, attrNameOut) {
+  return attrName !== 'class' && (!canCollapseAttributeWhitespace(tag, attrName, attrValue, options) || isEventAttribute(attrName, options, attrNameOut));
 }
 
 /**
  * @param {string} value
  * @param {string[]} [markers] - What custom fragment and `htmlmin:ignore` placeholders hold
+ * @param {boolean} [isStyle] - Whether to keep whitespace in CSS strings
  * @returns {string}
  */
-function collapseAttributeValue(value, markers = []) {
+function collapseAttributeValue(value, markers = [], isStyle = false) {
   // Fast path: Only process if whitespace exists (avoids regex overhead on clean values)
   if (!RE_ATTR_WS_CHECK.test(value)) {
     return value;
   }
   value = trimWhitespace(value);
   if (!markers.some(marker => value.indexOf(marker) !== -1)) {
-    return value.replace(RE_ATTR_WS_COLLAPSE, ' ');
+    return isStyle
+      ? value.replace(RE_STYLE_WS_COLLAPSE, run => /^["']/.test(run) ? run : ' ')
+      : value.replace(RE_ATTR_WS_COLLAPSE, ' ');
   }
   // Placeholders come padded with a tab on each side, which restoring them drops; as spaces,
   // they would stay, while other tabs (e.g., decoded ones) must become a space that stays
-  return value.replace(RE_ATTR_WS_COLLAPSE, (run, offset) => {
+  return value.replace(isStyle ? RE_STYLE_WS_COLLAPSE : RE_ATTR_WS_COLLAPSE, (run, offset) => {
+    if (/^["']/.test(run)) return run;
     if (!RE_TABS_ONLY.test(run)) {
       return ' ';
     }
@@ -931,8 +974,8 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
   // with `collapseWhitespace`; an `annotation-xml` encoding is matched as written,
   // and with spaces taken out could make the element hold HTML, as are a `style` type
   // and a `script` language, which could make the style sheet apply and the script run
-  if (canCollapseAttributeWhitespace(tag, attrName, options) && !isEventAttr) {
-    attrValue = collapseAttributeValue(attrValue, markers);
+  if (canCollapseAttributeWhitespace(tag, attrName, attrValue, options) && !isEventAttr) {
+    attrValue = collapseAttributeValue(attrValue, markers, attrName.toLowerCase() === 'style');
   }
 
   if (isEventAttr) {
@@ -998,10 +1041,10 @@ function cleanAttributeValue(tag, attrName, attrValue, options, attrs, minifyHTM
   }
 
   if (attrName === 'style') {
-    attrValue = trimWhitespace(attrValue);
+    attrValue = trimStyle(attrValue);
     if (attrValue) {
       if (attrValue.endsWith(';') && !/&#?[0-9a-zA-Z]+;$/.test(attrValue)) {
-        attrValue = attrValue.slice(0, -1).trimEnd() + ';';
+        attrValue = trimStyle(attrValue.slice(0, -1)) + ';';
       }
       // CSS of nothing but properties without values (`color:`, `margin:;padding:`) is empty,
       // except for custom properties (`--x:`)

@@ -1362,7 +1362,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   function markAttrFragments(/** @type {string} */ tag, /** @type {{name: string, value: string | undefined}} */ { name, value: attrValue }, /** @type {ProcessedOptions} */ optionsTag) {
     const marker = /** @type {string} */ (uidAttr);
     if (name.includes(marker)) markTagFragments(name);
-    if (attrValue?.includes(marker) && keepsAttributeWhitespace(tag, name.toLowerCase(), optionsTag, name)) markVerbatimFragments(attrValue);
+    if (attrValue?.includes(marker) && keepsAttributeWhitespace(tag, name.toLowerCase(), attrValue, optionsTag, name)) markVerbatimFragments(attrValue);
   }
 
   // Source text of an attribute, as far as it matters

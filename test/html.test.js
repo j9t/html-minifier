@@ -7669,6 +7669,58 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { collapseAttributeWhitespace: true, minifyJS: true }), '<button onclick=\'alert("→     ←")\'>x</button>');
   });
 
+  test('Keeps whitespace in `style` attributes where `collapseAttributeWhitespace` would change what browsers read', async () => {
+    const options = { collapseAttributeWhitespace: true };
+    // Browsers ignore `position` in all but the last of these
+    for (const style of [
+      'color:\'\n\';position:fixed',
+      'color:&#39;\n&#39;;position:fixed',
+      '\\70  osition:fixed',
+      '&bsol;70  osition:fixed',
+      'a:url(b\'c) ;d:\'\n\';position:fixed',
+      'a:/*\'*/\'\n\';position:fixed',
+      'font-family:\'a  b\';position:fixed'
+    ]) {
+      const input = `<p style="${style}">a</p>`;
+      assert.strictEqual(await minify(input, options), input);
+    }
+    assert.strictEqual(await minify('<p style="color:\'&#10;\';position:fixed">a</p>', { ...options, decodeEntities: true }), '<p style="color:\'\n\';position:fixed">a</p>');
+    assert.strictEqual(await minify('<svg STYLE="color:\'\n\';position:fixed"></svg>', { ...options, caseSensitive: true }), '<svg STYLE="color:\'\n\';position:fixed"></svg>');
+    assert.ok(!(await minify('<p style="\\70  osition:fixed">a</p>', { preset: 'comprehensive' })).includes('position'));
+
+    // Whitespace outside of strings still collapses
+    assert.strictEqual(
+      await minify('<p style=" font-family:  \'a  b\',\n\t&quot;c&quot;">a</p><p style=" font-family:  \'a  b\',\n\tc;  color:  red ">a</p>', options),
+      '<p style="font-family:  \'a  b\',\n\t&quot;c&quot;">a</p><p style="font-family: \'a  b\', c; color: red">a</p>'
+    );
+    assert.strictEqual(await minify('<p style="a:  \'b  <% c %>  d\';  e:  f">a</p>', options), '<p style="a: \'b  <% c %>  d\'; e: f">a</p>');
+  });
+
+  test('Trims `style` attributes only where that doesn’t change what browsers read', async () => {
+    // Without the whitespace, the string or URL would be valid, and the escape another one
+    for (const style of [
+      'color:red;font-family:\'a\n',
+      'color:red;font-family:&quot;a\n',
+      'color:red;font-family:\'a\n;',
+      'color:red;font-family:&#39;a\'&#39;\n',
+      'color:red;font-family:/*\'*/\'a\n',
+      'color:red;font-family:\'a\\\'\n',
+      'color:red;background:url(a ;',
+      'color:red;--a:\\ ',
+      'color:red;--a:&bsol; '
+    ]) {
+      for (const options of [{}, { collapseAttributeWhitespace: true }]) {
+        const output = `<p style="${style}">a</p>`;
+        assert.strictEqual(await minify(output, options), output);
+        assert.strictEqual(await minify(`<p style=" ${style}">a</p>`, options), output);
+      }
+    }
+
+    for (const style of ['font-family:\'a\'', 'font-family:&quot;a&#39;s&quot;,&#39;b&#39;;', 'background:url(&quot;a?b&amp;c&quot;)']) {
+      assert.strictEqual(await minify(`<p style=" ${style}\n ">a</p>`), `<p style="${style}">a</p>`);
+    }
+  });
+
   test('Collapses attribute whitespace without adding any around custom fragments', async () => {
     const options = { collapseAttributeWhitespace: true };
     for (const input of [

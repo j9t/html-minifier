@@ -20,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed `htmlmin:ignore` comments being removed where they end a tag that holds a template block (e.g., `<p <%= a %> <!-- htmlmin:ignore -->`), which turned the text after them into attributes
 * Fixed `mergeScripts` merging SVG scripts with CDATA sections or character references that are kept as written, which could make code run in strict mode, no longer do so, or not run at all
 * Fixed `minifySVG` merging `style` elements within an SVG, which could drop an `@import`, apply CSS regardless of its `media` attribute (also with a single `style` element), let an unclosed rule swallow the CSS after it, and move CSS without a `nonce` to an element with one (if you set SVGO `plugins` of your own, add `mergeStyles: false`)
+* Fixed `collapseAttributeWhitespace` (part of the comprehensive preset) changing whitespace in `style` attributes that CSS depends on, in strings (e.g., a line break, which ends them) and after escapes (e.g., `\70  osition:fixed`), which could apply declarations that browsers ignored before (thanks [@prateek-0490](https://github.com/prateek-0490))
+  - The same goes for trimming `style` attributes that end in an unclosed string or URL, or an escape, by default
 
 ## [5.8.7] - 2027-01-01
 
