@@ -2138,6 +2138,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       // in foreign content the same element holds markup, where every `<` does
       const escapeLt = (textForeign ? undefined : RE_ESCAPE_LT_RAW_TEXT[currentTag]) ?? RE_ESCAPE_LT;
       text = text.replace(escapeLt, '&lt;');
+      // Placeholders aren’t text
+      if (uidIgnore) text = text.replaceAll('&lt;!--' + uidIgnore, '<!--' + uidIgnore);
     }
     if (text.indexOf('\r') !== -1) {
       text = text.replace(RE_CR, '&#13;');

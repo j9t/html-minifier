@@ -184,6 +184,18 @@ describe('HTML performance', () => {
     }
   });
 
+  test('Looks for tags behind end tags in linear time', async () => {
+    for (const [open, close, after, options] of /** @type {Array<[string, string, string, object]>} */ ([
+      ['<html><div>', '</html>', '', {}],
+      ['<html><div>', '</html>', '<b>', {}],
+      ['<html><div>', '</html>', '<% a %>', {}],
+      ['<html><div>', '</html>', '<% <b> %>', {}],
+      ['<svg><desc>', '</desc></svg>', '', { keepClosingSlash: true }]
+    ])) {
+      await assertLinearGrowth(count => minify(open.repeat(count) + '<b/>' + close.repeat(count) + after, options), 10000, `Reading \`${close}\` before \`${after}\``);
+    }
+  });
+
   test('Tracks formatting elements that blocks closed in linear time', async () => {
     for (const markup of ['<div><b>x</div>', '<div><b>x</div></i>']) {
       await assertLinearGrowth(count => minify(markup.repeat(count)), 10000, `Tracking \`${markup}\``);

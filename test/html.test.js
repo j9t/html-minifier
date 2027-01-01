@@ -8292,6 +8292,13 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps `htmlmin:ignore` blocks in HTML elements within SVG and MathML with `decodeEntities`', async () => {
+    const block = '<!-- htmlmin:ignore --><i>a</i><!-- htmlmin:ignore -->';
+    for (const [before, after] of [['<svg><desc><title>', '</title></desc></svg>'], ['<svg><desc><textarea>', '</textarea></desc></svg>'], ['<math><mtext><title>', '</title></mtext></math>']]) {
+      assert.strictEqual(await minify(`${before}b${block}c${after}`, { decodeEntities: true }), `${before}b<i>a</i>c${after}`);
+    }
+  });
+
   test('Keeps elements that only hold an `htmlmin:ignore` block', async () => {
     const ignore = '<!-- htmlmin:ignore -->';
     assert.strictEqual(await minify(`<div>${ignore}a${ignore}</div><p></p>`, { removeEmptyElements: true }), '<div>a</div>');

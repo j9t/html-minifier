@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed denial of service through `sortAttributes` and `sortClassNames`, which took quadratic time on tags with thousands of attributes or class names (seconds for 20 KB), and failed with a stack overflow beyond that ([GHSA-f4pp-w7xq-hvv7](https://github.com/j9t/html-minifier/security/advisories/GHSA-f4pp-w7xq-hvv7))
   - Names that differ in very many ways between tags may now be left unsorted, and attributes or class names that are repeated in a tag may be sorted differently
 * Fixed `template` elements that hold table parts (e.g., `<template><tr>…</tr></template>`) losing their end tag in table cells, by default, which hid the content after the table
+* Fixed `decodeEntities` replacing `htmlmin:ignore` blocks with an internal placeholder in `title` and `textarea` elements within SVG and MathML text (e.g., in `desc`)
 * Fixed `minifySVG` with `removeOptionalTags` removing the start tag of an `svg` element that comes first in `body` (e.g., `<body><svg></svg></body>` became `<body></svg>`)
 * Fixed `maxLineLength` with `collapseWhitespace` removing the space before an attribute if a stray end tag followed (e.g., `a <b title="c"></i>d</b>` became `a <btitle="c"> d</b>`)
 * Fixed `minifySVG` adding `=""` to template blocks between attributes (e.g., `<svg <%= attrs %>>` became `<svg <%= attrs %>="">`)

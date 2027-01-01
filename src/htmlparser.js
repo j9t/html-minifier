@@ -88,7 +88,7 @@ const RE_UNQUOTED_VALUE_REST_LENIENT = /[^ \t\n\f\r>]*/y;
 // A `<` browsers read as the start of a start or end tag
 const RE_TAG_START = /^<\/?[a-z]/i;
 // Any of these but `</html>`
-const RE_TAG_BEHIND_BODY = /<(?!\/html[\s>])\/?[a-z]/i;
+const RE_TAG_BEHIND_BODY = /<(?!\/html[\s>])\/?[a-z]/gi;
 // …or of a tag, comment, or doctype
 const RE_MARKUP_START = /^<(?:\/?[a-z]|!)/i;
 // The rest of an attribute name the attribute window cut short
@@ -627,6 +627,29 @@ export class HTMLParser {
       return source === text ? null : source;
     };
 
+    // Whether `re` (global) matches from `pos` on, keeping the next match so that no text is
+    // searched twice
+    const createLookahead = (/** @type {RegExp} */ re) => {
+      let index = -1;
+      return () => {
+        if (index < pos) {
+          re.lastIndex = pos;
+          index = re.exec(fullHtml)?.index ?? Infinity;
+        }
+        return index !== Infinity;
+      };
+    };
+    const hasStartTagAhead = createLookahead(/<[a-z]/gi);
+    const hasTagAhead = createLookahead(RE_TAG_BEHIND_BODY);
+    /** @type {boolean | undefined} */
+    let hasBlockTagAhead;
+    const hasTagBehindBody = () => {
+      if (hasTagAhead()) return true;
+      // With none left outside of blocks, one search is enough
+      hasBlockTagAhead ??= (sourceOf(fullHtml.slice(pos)) ?? '').search(RE_TAG_BEHIND_BODY) !== -1;
+      return hasBlockTagAhead;
+    };
+
     // For a block in text, whose markup browsers read; returns whether to keep the rest, and
     // otherwise notes where the block may leave them in another namespace than the parser
     const keepsApartContent = (/** @type {string} */ text) => {
@@ -970,7 +993,7 @@ export class HTMLParser {
         run = stack[index]?.context?.run ?? 0;
       }
       // They ignore this end tag with an HTML element open in there, which a slash doesn’t close
-      if (slashedElements.size && stack[target]?.namespace && !namespaceInside(stack[target]) && /<[a-z]/i.test(fullHtml.slice(pos))) return keepsRestMisnested('/' + lowerTagName);
+      if (slashedElements.size && stack[target]?.namespace && !namespaceInside(stack[target]) && hasStartTagAhead()) return keepsRestMisnested('/' + lowerTagName);
       return target < run && keepsRestMisnested('/' + lowerTagName);
     };
 
@@ -2158,7 +2181,7 @@ export class HTMLParser {
       const closesBody = tag && !closesTop && stackIndex >= 0 && (lowerTagName === 'body' || lowerTagName === 'html');
       if (closesBody) hasOpenBehindBody = true;
       // What these leave open matters to the tags behind them
-      const leavesOpen = closesBody && (RE_TAG_BEHIND_BODY.test(fullHtml.slice(pos)) || RE_TAG_BEHIND_BODY.test(sourceOf(fullHtml.slice(pos)) ?? ''));
+      const leavesOpen = closesBody && hasTagBehindBody();
       if (tag && !closesTop && stackIndex >= 0 && formattingElements.has(lowerTagName) && !stack[stackIndex]?.namespace && closeFormattingElement(stackIndex, rest)) {
         return lowerTagName;
       }
