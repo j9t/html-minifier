@@ -1955,7 +1955,7 @@ describe('SVG and MathML', () => {
       // With a space for the line break, the string closes, and the next declaration applies
       for (const style of ["color:'\n';opacity:0", "color:'&#10;';opacity:0", '\\6f  pacity:0']) {
         const source = `<svg><g style="${style}"><path d="M0 0h1"/></g></svg>`;
-        assert.strictEqual(await minify(source, { minifySVG: true }), source.replace('\n', '&#10;'));
+        assert.strictEqual(await minify(source, { minifySVG: true }), source.replaceAll('\n', '&#10;'));
       }
       assert.strictEqual(
         await minify('<svg><g style="font-family:&quot;A B&quot;;\n  opacity:0"><path d="M 0 0 L 1 0"/><path d="M0 1h1"/></g></svg>', { minifySVG: true }),
