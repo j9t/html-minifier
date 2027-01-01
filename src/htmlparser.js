@@ -35,7 +35,7 @@ import { isAsciiWhitespace } from './lib/whitespace.js';
  *   wantsNextTag?: boolean | undefined,
  *   toSource?: ((text: string) => string) | undefined,
  *   holdsOpenTag?: ((text: string) => boolean) | undefined,
- *   holdsFragment?: ((text: string) => boolean) | undefined,
+ *   withoutFragments?: ((source: string) => string) | undefined,
  *   headWithin?: Function | undefined,
  *   selfClosingSlash?: boolean | undefined,
  *   customAttrSurround?: RegExp[][] | undefined,
@@ -661,7 +661,10 @@ export class HTMLParser {
       if (!source || !RE_MARKUP_WITHIN.test(source)) return false;
       const { isCut, tags } = readTags(source);
       // Text may end a tag that a custom fragment in it opens, with what is a value to browsers
-      if (isCut || (text.includes('&') && handler.holdsOpenTag?.(text))) return keepsApart();
+      // A fragment may hold a `>`, which ends a tag for browsers only if it’s still there
+      const sourceRendered = handler.withoutFragments?.(source) ?? source;
+      const inFragment = sourceRendered !== source;
+      if (isCut || (inFragment && readTags(sourceRendered).isCut) || (text.includes('&') && handler.holdsOpenTag?.(text))) return keepsApart();
       if (tags.some(({ tag, isEnd }) => tag === 'head' && !isEnd)) handler.headWithin?.();
       if (tags.length) hasUnknownElements = true;
       hasFrameset ||= tags.some(({ tag, isEnd }) => tag === 'frameset' && !isEnd);
@@ -669,12 +672,9 @@ export class HTMLParser {
       const inForeign = Boolean(stack[stack.length - 1]?.context?.inForeign);
       /** @type {string[]} */
       const open = [];
-      /** @type {boolean | undefined} */
-      let inFragment;
       for (const { tag, isEnd, isClosed } of tags) {
         const isContainer = tag === 'select' || tag === 'template';
         if (isNamespaceSwitch(tag) || isContainer) {
-          inFragment ??= Boolean(handler.holdsFragment?.(text));
           if (!isEnd) {
             if (isClosed && !isContainer) continue;
             blockElements.push(tag);
@@ -690,9 +690,12 @@ export class HTMLParser {
           const index = isEnd ? open.lastIndexOf(tag) : -1;
           if (!isEnd) open.push(tag);
           if (index !== -1) open.length = index;
-          if (isEnd ? index === -1 : breaksOutOfForeignContent.has(tag)) isNamespaceUnknown = true;
+          if (isEnd ? index === -1 : breaksOutOfForeignContent.has(tag) || tag === 'font') isNamespaceUnknown = true;
         }
       }
+      // Directly in an integration point, what a block leaves open is HTML
+      const parent = stack[stack.length - 1];
+      if (parent?.namespace && !namespaceInside(parent) && open.some(tag => !voidElements.has(tag))) isNamespaceUnknown = true;
       return false;
     };
 
@@ -1035,9 +1038,13 @@ export class HTMLParser {
     // In foreign content, text runs through CDATA sections, and one without an end to the
     // end of the input (-1)
     const skipCDATA = (/** @type {number} */ textEnd) => {
+      let start = pos;
       while (textEnd !== -1 && fullHtml.startsWith(cdataOpen, textEnd) && !isCDATAUnclear()) {
+        // What a placeholder holds may change the namespace, so it’s read first
+        if (hasPlaceholders && textEnd > start && RE_MARKUP_WITHIN.test(sourceOf(fullHtml.slice(start, textEnd)) ?? '')) break;
         const cdataEnd = fullHtml.indexOf(cdataClose, textEnd + cdataOpen.length);
-        textEnd = cdataEnd === -1 ? -1 : fullHtml.indexOf('<', cdataEnd + cdataClose.length);
+        start = cdataEnd + cdataClose.length;
+        textEnd = cdataEnd === -1 ? -1 : fullHtml.indexOf('<', start);
       }
       return textEnd;
     };

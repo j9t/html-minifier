@@ -116,11 +116,19 @@ class OpenElementStack {
   }
 }
 
+// Characters that the keys and values of a cache may hold in total (one or two bytes each)
+const MAX_CACHE_LENGTH = 32 * 1024 * 1024;
+
+const lengthOfEntry = (/** @type {string} */ key, /** @type {unknown} */ value) =>
+  key.length + (typeof value === 'string' ? value.length : 0);
+
 // LRU cache for strings and promises
 
 class LRU {
-  constructor(limit = 200) {
+  constructor(limit = 200, limitLength = MAX_CACHE_LENGTH) {
     this.limit = limit;
+    this.limitLength = limitLength;
+    this.length = 0;
     this.gets = 0;
     this.hits = 0;
     /** @type {Map<string, unknown>} */
@@ -144,15 +152,21 @@ class LRU {
    * @param {unknown} value
    */
   set(key, value) {
-    if (this.map.has(key)) this.map.delete(key);
+    this.delete(key);
     this.map.set(key, value);
-    if (this.map.size > this.limit) {
-      const first = this.map.keys().next().value;
-      if (first !== undefined) this.map.delete(first);
+    this.length += lengthOfEntry(key, value);
+    for (const first of this.map.keys()) {
+      if (this.map.size <= this.limit && this.length <= this.limitLength) break;
+      this.delete(first);
     }
   }
   /** @param {string} key */
-  delete(key) { this.map.delete(key); }
+  delete(key) {
+    const value = this.map.get(key);
+    if (value === undefined) return;
+    this.length -= lengthOfEntry(key, value);
+    this.map.delete(key);
+  }
   /** @returns {{ gets: number, hits: number, size: number, limit: number }} */
   stats() {
     return { gets: this.gets, hits: this.hits, size: this.map.size, limit: this.limit };
@@ -160,9 +174,7 @@ class LRU {
 }
 
 // Content longer than this (in UTF-16 code units, roughly bytes for typical CSS/JS/SVG) is
-// minified normally but never stored in a minification cache—caps worst-case cache memory
-// (entry count × this size, for keys and results each) without affecting realistically sized
-// inline content
+// minified normally but never stored in a minification cache, as it would displace many others
 const MAX_CACHE_ENTRY_SIZE = 1024 * 1024; // 1 MB
 
 /** @param {string} value */

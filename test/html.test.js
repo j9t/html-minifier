@@ -8253,11 +8253,18 @@ describe('HTML', () => {
     // Directly in an integration point, CDATA sections are still read as such
     assert.strictEqual(await minify('<svg><foreignObject><![CDATA[a>b]]></foreignObject></svg>', { removeComments: true }), '<svg><foreignObject><![CDATA[a>b]]></foreignObject></svg>');
 
+    const pair = '<!-- htmlmin:ignore -->'.repeat(2);
     // With `svg` or `math` tags in blocks, it isn’t clear which of them browsers read
     for (const input of [
       `<% <math> %><![CDATA[><title>${payload}</title>`,
       `<svg>a<% </svg> %><![CDATA[><b title="]]></b x=" id='">${payload}'>a</b>`,
-      `<svg<%= a %>><![CDATA[><b title="]]></b x=" id='">${payload}'>a</b>`
+      `<svg<%= a %>><![CDATA[><b title="]]></b x=" id='">${payload}'>a</b>`,
+      // Nor what namespace they are in behind HTML in blocks
+      `<math><% <h1> %><![CDATA[><a href="java${pair}script:alert(1)">a</a>`,
+      `<math><% <h1> %> <% a %><![CDATA[><a href="java${pair}script:alert(1)">a</a>]]>`,
+      `<svg><% <font color=a> %><![CDATA[><a href="java${pair}script:alert(1)">a</a>`,
+      `<svg><foreignObject><% <a> %><![CDATA[><a href="java${pair}script:alert(1)">a</a>`,
+      `<math><mtext><% <a> %><![CDATA[><a href="java${pair}script:alert(1)">a</a>`
     ]) {
       assert.strictEqual(await minify(input, { removeComments: true }), input);
     }
@@ -8340,6 +8347,22 @@ describe('HTML', () => {
       assert.strictEqual(await minify(input, { continueOnParseError: true }), input);
     }
     assert.strictEqual(await minify(`${marker}<p <%= a %>>${marker} b`), '<p <%= a %>> b');
+  });
+
+  test('Keeps `htmlmin:ignore` comments in values of tags that custom fragments seem to end', async () => {
+    // The `>` of the fragment isn’t the tag’s, so browsers read the comments as part of the value
+    const marker = '<!-- htmlmin:ignore -->';
+    for (const input of [
+      `${marker}<a <%= a %> href="${marker}javascript:alert(1)${marker}">b</a>`,
+      `${marker}<a <% a %><%= b %> href='${marker}javascript:alert(1)'>b</a>`,
+      `${marker}<svg><a <? a ?> href="${marker}javascript:alert(1)">b</a></svg>`,
+      `${marker}<iframe <%= a %> src="${marker}javascript:alert(1)"></iframe>`,
+      `${marker}<p <%= a %> title="b${marker}" onfocus=alert(1)>c</p>`
+    ]) {
+      assert.strictEqual(await minify(input), input);
+      assert.strictEqual(await minify(input, { collapseWhitespace: true, removeComments: true }), input);
+    }
+    assert.strictEqual(await minify(`${marker}<a <%= a %> href="b">${marker}c</a>`), '<a <%= a %> href="b">c</a>');
   });
 
   test('Keeps scripts in CDATA sections apart under `mergeScripts`', async () => {

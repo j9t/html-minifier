@@ -28,6 +28,7 @@ These are not:
 * Escaped template syntax that minification turns into template code in any other case, as HTML Minifier can’t know what processes its output
 * Problems that require control over the options, which are trusted
 * Parse errors, unless they can be exploited
+* Problems in dependencies that HTML Minifier can’t reasonably prevent—please report these to the respective project (once they’re fixed there, HTML Minifier will require the fixed version)
 
 If in doubt, report it privately. What turns out to be a bug is fixed as one, in a regular release and without an advisory.
 

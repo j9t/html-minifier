@@ -620,7 +620,7 @@ npx html-minifier --minify-css --minify-js --minify-svg input.html
 
 * Cache locking: Caches are created on the first `minify()` call and persist for the process lifetime. Cache sizes are locked after first initialization—subsequent calls reuse the same caches even if different `cacheCSS`, `cacheJS`, or `cacheSVG` options are provided. The first call’s options determine the cache sizes.
 * Values: `0` switches the cache off; negative and non-finite values fall back to the default size.
-* Entry size cap: Individual CSS, JavaScript, or SVG blocks larger than 1 MB are minified normally but not stored in the cache—this bounds worst-case cache memory without affecting realistically sized inline content. (This cutoff is fixed and not configurable.)
+* Size caps: Individual CSS, JavaScript, or SVG blocks larger than 1 MB are minified normally but not stored in the cache, and each cache drops its oldest entries once they hold more than 32 MB in total (64 MB in memory for text beyond Latin-1). This bounds cache memory without affecting realistically sized inline content. (These limits are fixed and not configurable.)
 
 The caches persist across multiple `minify()` calls, making them particularly effective when processing many files in a batch operation.
 

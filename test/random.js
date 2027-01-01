@@ -5,10 +5,26 @@
 // slower than `npm test`, so run by hand (`npm run test:random`, optionally with a seed and
 // a number of seconds: `npm run test:random -- 1 60`)
 
-import { parse } from 'parse5';
+import { Parser } from 'parse5';
 import { minify } from '../src/htmlminifier.js';
 import { optionDefaults } from '../src/lib/option-definitions.js';
 import { createRandom, OPTIONS_CODE, OPTIONS_STRUCTURAL } from './equivalence/runner.js';
+
+// Browsers read CDATA sections directly in integration points, too, which parse5 doesn’t
+// https://html.spec.whatwg.org/multipage/parsing.html#markup-declaration-open-state
+class BrowserParser extends Parser {
+  constructor(/** @type {any[]} */ ...args) {
+    super(...args);
+    const tokenizer = /** @type {any} */ (this.tokenizer);
+    const open = tokenizer._stateMarkupDeclarationOpen;
+    tokenizer._stateMarkupDeclarationOpen = (/** @type {number} */ code) => {
+      const { inForeignNode } = tokenizer;
+      tokenizer.inForeignNode = /** @type {any} */ (this).currentNotInHTML && this.openElements.stackTop >= 0;
+      open.call(tokenizer, code);
+      tokenizer.inForeignNode = inForeignNode;
+    };
+  }
+}
 
 const seedFirst = Number(process.argv[2] ?? 1);
 const seconds = Number(process.argv[3] ?? 60);
@@ -58,7 +74,7 @@ function generate(/** @type {() => number} */ random) {
   const node = () => {
     if (random() < shareOdd) return pick(ODD_MARKUP);
     if (random() < 0.1) return payload();
-    if (random() < shareBlocks / 4) return pick([`<svg><![CDATA[a]${IGNORE}${IGNORE}]>${pick(PAYLOADS)}]]></svg>`, `<% <i title=''${IGNORE}${IGNORE} onfocus=a()> %>`]);
+    if (random() < shareBlocks / 4) return pick([`<svg><![CDATA[a]${IGNORE}${IGNORE}]>${pick(PAYLOADS)}]]></svg>`, `<% <i title=''${IGNORE}${IGNORE} onfocus=a()> %>`, `${IGNORE}<a ${pick(FRAGMENTS)} ${pick(['href', 'title'])}="${pick(['', 'b'])}${IGNORE}${pick(['javascript:alert(1)', '" onfocus=a() b="'])}">`]);
     if (random() < shareBlocks) return pick([pick(FRAGMENTS), `<% ${repeat(3, () => tag(true))} %>`, IGNORE + repeat(3, () => tag(true)) + IGNORE]);
     return tag();
   };
@@ -78,7 +94,7 @@ function read(/** @type {string} */ html) {
   /** @type {Map<string, {tagName: string, attrs: Map<string, string>}>} */
   const elements = new Map();
   /** @type {Array<[any, boolean]>} */
-  const nodes = [[parse(html), false]];
+  const nodes = [[BrowserParser.parse(html), false]];
   for (const [node, isInert] of nodes) {
     if (node.tagName === 'script' && !isInert) count('script');
     const attrs = new Map((node.attrs ?? []).map((/** @type {any} */ attr) => [attr.name, attr.value.trim()]));

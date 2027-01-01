@@ -1007,10 +1007,14 @@ function keepsEdgeWhitespace(options) {
 }
 
 // Only how text ends matters, with and without whitespace there, so that there’s no need
-// to read all of it again with each text that follows
-/** @param {string} chars */
-function shortenChars(chars) {
-  return chars.length < 3 ? chars : (isAllWhitespace(chars) ? '' : '|') + chars.charAt(chars.length - 1);
+// to read (or join) all of it again with each text that follows
+/**
+ * @param {string} chars - What this returned for the text before, or a few characters
+ * @param {string} text
+ */
+function appendChars(chars, text) {
+  if (!text) return chars;
+  return (isAllWhitespace(chars) && isAllWhitespace(text) ? '' : '|') + text.charAt(text.length - 1);
 }
 
 const RE_FRAMESET = /<frameset[\s/>]/i;
@@ -1105,7 +1109,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // which browsers reopen at the next text—even if only whitespace, which then has to stay
   /** @type {Map<string, number>} */
   const formattingPending = new Map();
-  // The text since the last element that separates it, as far as `shortenChars` keeps it
+  // The text since the last element that separates it, as far as `appendChars` keeps it
   let currentChars = '';
   /** @type {boolean} */
   let hasChars = false;
@@ -2414,7 +2418,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         return ignoredCustomMarkupChunks[+index]?.[0] ?? match;
       });
     }
-    currentChars = shortenChars(currentChars + text);
+    currentChars = appendChars(currentChars, String(text));
     if (text) {
       hasChars = true;
       markOpenElementFilled();
@@ -2700,10 +2704,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     holdsOpenTag: patternFragments
       ? (/** @type {string} */ text) => [...text.matchAll(patternFragments)].some(match => readTags(ignoredCustomMarkupChunks[+(match[1] ?? 0)]?.[0] ?? '').isCut)
       : undefined,
-    holdsFragment: function (/** @type {string} */ text) {
-      const source = toSource?.(text) ?? text;
-      return replaceCustomFragments(source, customFragments, () => '') !== source;
-    },
+    withoutFragments: customFragments.length
+      ? (/** @type {string} */ source) => replaceCustomFragments(source, customFragments, () => ' ')
+      : undefined,
     headWithin: function () {
       isHeadWithin = true;
     },

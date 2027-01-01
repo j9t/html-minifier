@@ -185,6 +185,7 @@ function shouldMinifyInnerHTML(options) {
 // configuration, so entries can be shared across `minify()` calls; bounded so
 // batch runs with many distinct sites can’t grow memory without limit
 const MAX_URL_CACHE_SITES = 20;
+const MAX_URL_CACHE_LENGTH = 4 * 1024 * 1024;
 // What each style sheet names, for `removeUnusedCSS`, as pages tend to share style sheets
 const namesCSSCache = new LRU(200);
 
@@ -201,7 +202,7 @@ function getUrlMinifyCache(site) {
         urlMinifyCaches.delete(oldestSite);
       }
     }
-    cache = new LRU(500);
+    cache = new LRU(500, MAX_URL_CACHE_LENGTH);
     urlMinifyCaches.set(site, cache);
   }
   return cache;
