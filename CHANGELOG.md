@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   - Scripts that contain more than 8 classes are now parsed to check this; those that can’t be parsed (e.g., as they use syntax that isn’t standard yet) are left as written, too
 * Fixed escaped or separated text turning into template code where it follows a template block that `ignoreCustomFragments` covers, and extends it (e.g., with the documented patterns, `@&#40;a)` became `@(a)` for Razor, and `$a&#46;b` became `$a.b` for Velocity) ([GHSA-6j7p-9mq6-973x](https://github.com/j9t/html-minifier/security/advisories/GHSA-6j7p-9mq6-973x)—thanks [@QaisCyber](https://github.com/QaisCyber))
   - In text and attribute values, such text now stays escaped; scripts and style sheets are left as written
+* Fixed `minifyJS` naming variables differently each time in scripts that hold template blocks, so that output wasn’t reproducible, and changed when minified again
 
 ## [5.8.9] - 2027-01-01
 

@@ -952,6 +952,17 @@ describe('JS', () => {
     });
   });
 
+  test('Names variables the same each time in scripts with template blocks', async () => {
+    // Without the cache, which would return the first result
+    const options = { minifyJS: true, cacheJS: 0 };
+    const input = '<script>x(function(abc, def, ghi, jkl) { return y(abc, def, ghi, jkl, "<%= a %>") })</script>';
+    const output = await minify(input, options);
+    for (let i = 0; i < 10; i++) {
+      assert.strictEqual(await minify(input, options), output);
+      assert.strictEqual(await minify(output, options), output);
+    }
+  });
+
   test('Keeps characters escaped that HTML doesn’t allow', async () => {
     const input = '<script>f("a\\u0004b", `\\x7f${c}\\ufffe`, /\\x80/, "\\u00e9")</script>';
     assert.strictEqual(await minify(input, { minifyJS: true }), '<script>f("a\\x04b",`\\x7f${c}\\ufffe`,/\\x80/,"é")</script>');
