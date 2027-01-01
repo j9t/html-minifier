@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   - With `<![CDATA[` behind template or `htmlmin:ignore` blocks that hold `svg` or `math` tags, the rest of the markup is now left as written
 * Fixed `decodeEntities`, `minifyCSS`, `minifyJS`, and `minifySVG` removing or escaping the `<![CDATA[` of sections in SVG and MathML that hold template or `htmlmin:ignore` blocks, which turned what’s in these blocks into markup
 * Fixed `htmlmin:ignore` comments being removed where they end a tag that holds a template block (e.g., `<p <%= a %> <!-- htmlmin:ignore -->`), which turned the text after them into attributes
+* Fixed `mergeScripts` merging SVG scripts in CDATA sections that are kept as written, which could make code run in strict mode, or no longer do so
 
 ## [5.8.7] - 2027-01-01
 

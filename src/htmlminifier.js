@@ -3295,6 +3295,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       const needsMinifyCSS = holdsSource && options.minifyCSS !== identity && isStyleElement(currentTag, currentAttrs) &&
         !isAngularServerStyle(currentAttrs);
       textForeignDecoded = foreign && !keepsCDATA && Boolean(options.decodeEntities || needsProcessScript || needsMinifyJS || needsMinifyCSS);
+      // What merging checks for (like strict mode) can’t be read through a CDATA section
+      if (output.mergeRecord && foreign && !textForeignDecoded && text.includes('<![CDATA[')) output.mergeRecord.key = null;
       const needsDecode = Boolean(text) && (foreign
         ? textForeignDecoded && (text.indexOf('&') !== -1 || text.indexOf('<![CDATA[') !== -1)
         : options.decodeEntities && text.indexOf('&') !== -1 && !holdsRawText());

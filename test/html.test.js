@@ -8220,6 +8220,18 @@ describe('HTML', () => {
     assert.strictEqual(await minify(`${marker}<p <%= a %>>${marker} b`), '<p <%= a %>> b');
   });
 
+  test('Keeps scripts in CDATA sections apart under `mergeScripts`', async () => {
+    // Whether the code is strict can’t be read through the section, and would change for the other
+    const plain = '<script>c=1</script>';
+    for (const [code, options] of /** @type {Array<[string, object]>} */ ([['a(1)', {}], ['a("<% b %>")', {}], ['a("<% b %>")', { minifyJS: true }]])) {
+      const strict = `<script><![CDATA["use strict";${code}]]></script>`;
+      for (const input of [`<svg>${strict}${plain}</svg>`, `<svg>${plain}${strict}</svg>`]) {
+        assert.strictEqual(await minify(input, { mergeScripts: true, ...options }), input);
+      }
+    }
+    assert.strictEqual(await minify(`<svg><script><![CDATA[a(1)]]></script>${plain}</svg>`, { mergeScripts: true, minifyJS: true }), '<svg><script>a(1);c=1</script></svg>');
+  });
+
   test('Keeps CDATA sections that hold custom fragments or `htmlmin:ignore` blocks', async () => {
     // Without the section, browsers would read what the block holds as markup
     const payload = '<img src=x onerror=alert(1)>';
