@@ -68,6 +68,8 @@ const RE_DOCTYPE = /^<!doctype[ \n\r\t\f]*([^ \n\r\t\f>]+)[ \n\r\t\f]*(?:public[
 const RE_DOCTYPE_SEGMENT = /("[^"]*(?:"|$)|'[^']*(?:'|$))|[^"']+/g;
 const RE_ATTR_WS_CHECK = /[ \n\r\t\f]/;
 const RE_ATTR_WS_COLLAPSE = /[ \n\r\t\f]+/g;
+// The same, or a CSS string
+const RE_STYLE_WS_COLLAPSE = /"[^"]*"|'[^']*'|[ \n\r\t\f]+/g;
 const RE_TABS_ONLY = /^\t+$/;
 const RE_WS_CHAR = /\s/;
 const RE_STYLE_ELEMENT = /<style[\s/>]/i;
@@ -413,9 +415,10 @@ const MISSING_DEPENDENCY = 'HM_MISSING_DEPENDENCY';
 // reach into the rest of the document, so the plugins that assume otherwise stay off,
 // and `minifyStyles` keeps the rules the SVG itself does not use.
 //
-// SVGO doesn’t see the page’s CSS, either, which may set strokes, fills, and more,
-// so what is only safe without it is off, too, as is what changes the elements selectors
-// may rely on. Attributes SVGO doesn’t know may be valid, like `href` and `rel` on links.
+// SVGO doesn’t see the page’s CSS, either, which may set strokes, fills, and more, so what
+// is only safe without it is off, too, as is what changes the elements selectors may rely on.
+// Merging `style` elements can change what applies (`@import`, `media`, `nonce`).
+// Attributes SVGO doesn’t know may be valid, like `href` and `rel` on links.
 const svgoPluginsInline = [{
   name: 'preset-default',
   params: {
@@ -427,6 +430,7 @@ const svgoPluginsInline = [{
       convertShapeToPath: false,
       inlineStyles: false,
       mergePaths: false,
+      mergeStyles: false,
       minifyStyles: { usage: false },
       moveElemsAttrsToGroup: false,
       moveGroupAttrsToElems: false,
@@ -501,6 +505,7 @@ export {
   RE_DOCTYPE_SEGMENT,
   RE_ATTR_WS_CHECK,
   RE_ATTR_WS_COLLAPSE,
+  RE_STYLE_WS_COLLAPSE,
   RE_TABS_ONLY,
   RE_WS_CHAR,
   RE_STYLE_ELEMENT,

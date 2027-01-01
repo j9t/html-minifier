@@ -216,6 +216,25 @@ describe('HTML performance', () => {
     await assertLinearGrowth(depth => minify('<div>'.repeat(depth) + 'x' + '</div>'.repeat(depth), { collapseWhitespace: true, preserveLineBreaks: true }), 4000, 'Minifying');
   });
 
+  test('Trims whitespace before end tags without start tags in linear time', async () => {
+    // No start tag or text ends the walk back, only the start of the document or a `pre` element
+    for (const [before, stray] of /** @type {Array<[string, string]>} */ ([['', '</p>'], ['', '</a>'], ['<pre>x</pre>', '</p>']])) {
+      await assertLinearGrowth(count => minify(before + stray.repeat(count), { collapseWhitespace: true }), 4000, `Processing \`${before}${stray}\``);
+    }
+  });
+
+  test('Trims whitespace before end tags behind text that keeps it in linear time', async () => {
+    for (const [text, options] of /** @type {Array<[string, object]>} */ ([
+      ['a ', { conservativeCollapse: true }],
+      ['a\n', { preserveLineBreaks: true }],
+      ['a\u00A0', {}]
+    ])) {
+      for (const stray of ['</p>', '</a></p>']) {
+        await assertLinearGrowth(count => minify('<p>' + text + stray.repeat(count), { collapseWhitespace: true, ...options }), 4000, `Processing ${JSON.stringify(text + stray)}`);
+      }
+    }
+  });
+
   test('Trims trailing whitespace in linear time on deeply nested markup', async () => {
     // Each end tag walked back over all those before it
     await assertLinearGrowth(depth => minify('<div> a '.repeat(depth) + 'x' + ' </div>'.repeat(depth), { collapseWhitespace: true }), 2000, 'Minifying');

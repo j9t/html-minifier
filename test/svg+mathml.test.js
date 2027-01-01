@@ -152,6 +152,10 @@ describe('SVG and MathML', () => {
 
     // A slash after an unquoted value would belong to the value
     assert.strictEqual(await minify('<svg><use href="#a"></use><path hidden></path></svg>', { ...options, removeAttributeQuotes: true }), '<svg><use href=#a /><path hidden/></svg>');
+    // Also where the value holds what is only whitespace outside HTML
+    for (const value of ['a\u00A0b', 'a\u3000', '\uFEFF', 'a\vb']) {
+      assert.strictEqual(await minify(`<math title="${value}"></math>`, { ...options, removeAttributeQuotes: true }), `<math title=${value} />`);
+    }
 
     // Elements holding anything stay as they are
     let input = '<svg><text>a</text><g> </g><g><!-- c --></g><g><path/></g><g><?php x ?></g></svg>';
@@ -1181,6 +1185,27 @@ describe('SVG and MathML', () => {
     assert.ok(result.includes('.button{'), result);
     assert.ok(result.includes('.icon{'), result);
     assert.strictEqual(result.match(/class="icon"/g)?.length, 2, result);
+  });
+
+  test('Keeps `style` elements in an SVG apart', async () => {
+    // Merged, the import would be dropped, and the CSS apply to all media or pass a CSP
+    const rule = '<style>.a{fill:red}</style>';
+    for (const styles of [
+      rule + '<style>@import url(x.css);</style>',
+      '<style media="print">.a{fill:red}</style>',
+      rule + '<style media="print">.b{top:0}</style>',
+      '<style nonce="q">.b{top:0}</style>' + rule
+    ]) {
+      for (const options of [{}, { minifyCSS: true }]) {
+        const result = await minify(`<svg>${styles}<path d="M0 0h5v5z"/></svg>`, { minifySVG: true, ...options });
+        assert.deepStrictEqual(result.match(/<style[^>]*>/g), styles.match(/<style[^>]*>/g), result);
+        assert.strictEqual(result.includes('@import'), styles.includes('@import'), result);
+      }
+    }
+    assert.strictEqual(
+      await minify('<svg><style>.a{fill:red</style><style>.b{top:0}</style></svg>', { minifySVG: true }),
+      '<svg><style>.a{fill:red}</style><style>.b{top:0}</style></svg>'
+    );
   });
 
   test('Keeps the plugins safe for inline SVG with SVGO options without `plugins`', async () => {

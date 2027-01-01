@@ -7669,6 +7669,58 @@ describe('HTML', () => {
     assert.strictEqual(await minify(input, { collapseAttributeWhitespace: true, minifyJS: true }), '<button onclick=\'alert("→     ←")\'>x</button>');
   });
 
+  test('Keeps whitespace in `style` attributes where `collapseAttributeWhitespace` would change what browsers read', async () => {
+    const options = { collapseAttributeWhitespace: true };
+    // Browsers ignore `position` in all but the last of these
+    for (const style of [
+      'color:\'\n\';position:fixed',
+      'color:&#39;\n&#39;;position:fixed',
+      '\\70  osition:fixed',
+      '&bsol;70  osition:fixed',
+      'a:url(b\'c) ;d:\'\n\';position:fixed',
+      'a:/*\'*/\'\n\';position:fixed',
+      'font-family:\'a  b\';position:fixed'
+    ]) {
+      const input = `<p style="${style}">a</p>`;
+      assert.strictEqual(await minify(input, options), input);
+    }
+    assert.strictEqual(await minify('<p style="color:\'&#10;\';position:fixed">a</p>', { ...options, decodeEntities: true }), '<p style="color:\'\n\';position:fixed">a</p>');
+    assert.strictEqual(await minify('<svg STYLE="color:\'\n\';position:fixed"></svg>', { ...options, caseSensitive: true }), '<svg STYLE="color:\'\n\';position:fixed"></svg>');
+    assert.ok(!(await minify('<p style="\\70  osition:fixed">a</p>', { preset: 'comprehensive' })).includes('position'));
+
+    // Whitespace outside of strings still collapses
+    assert.strictEqual(
+      await minify('<p style=" font-family:  \'a  b\',\n\t&quot;c&quot;">a</p><p style=" font-family:  \'a  b\',\n\tc;  color:  red ">a</p>', options),
+      '<p style="font-family:  \'a  b\',\n\t&quot;c&quot;">a</p><p style="font-family: \'a  b\', c; color: red">a</p>'
+    );
+    assert.strictEqual(await minify('<p style="a:  \'b  <% c %>  d\';  e:  f">a</p>', options), '<p style="a: \'b  <% c %>  d\'; e: f">a</p>');
+  });
+
+  test('Trims `style` attributes only where that doesn’t change what browsers read', async () => {
+    // Without the whitespace, the string or URL would be valid, and the escape another one
+    for (const style of [
+      'color:red;font-family:\'a\n',
+      'color:red;font-family:&quot;a\n',
+      'color:red;font-family:\'a\n;',
+      'color:red;font-family:&#39;a\'&#39;\n',
+      'color:red;font-family:/*\'*/\'a\n',
+      'color:red;font-family:\'a\\\'\n',
+      'color:red;background:url(a ;',
+      'color:red;--a:\\ ',
+      'color:red;--a:&bsol; '
+    ]) {
+      for (const options of [{}, { collapseAttributeWhitespace: true }]) {
+        const output = `<p style="${style}">a</p>`;
+        assert.strictEqual(await minify(output, options), output);
+        assert.strictEqual(await minify(`<p style=" ${style}">a</p>`, options), output);
+      }
+    }
+
+    for (const style of ['font-family:\'a\'', 'font-family:&quot;a&#39;s&quot;,&#39;b&#39;;', 'background:url(&quot;a?b&amp;c&quot;)']) {
+      assert.strictEqual(await minify(`<p style=" ${style}\n ">a</p>`), `<p style="${style}">a</p>`);
+    }
+  });
+
   test('Collapses attribute whitespace without adding any around custom fragments', async () => {
     const options = { collapseAttributeWhitespace: true };
     for (const input of [
@@ -8185,6 +8237,85 @@ describe('HTML', () => {
     }
   });
 
+  test('Ends `<![` blocks at the first `>`, as browsers do', async () => {
+    // Read up to a later `]>`, what browsers read as a value becomes an end tag
+    const payload = '<img src=x onerror=alert(1)>';
+    for (const [before, after] of [['<![>', ''], ['<![a b>', ''], ['<![CDATA[>', ''], ['<svg><![a>', '</svg>'], ['<svg><![cdata[>', '</svg>'], ['<svg><foreignObject><p><![CDATA[>', '</p></foreignObject></svg>']]) {
+      const input = `${before}<a title="]]></b x=" id='">${payload}'>a</a>${after}`;
+      assert.strictEqual(await minify(input), input);
+    }
+    assert.strictEqual(await minify(`<ul><![><textarea>]></ul>${payload}</textarea></ul>`, { removeEmptyElements: true }), `<ul><![><textarea>]></ul>${payload}</textarea></ul>`);
+
+    // What follows is text, also where the block is removed
+    assert.strictEqual(await minify('<p><![CDATA[a>b  c]]></p>', { collapseWhitespace: true }), '<p><![CDATA[a>b c]]></p>');
+    assert.strictEqual(await minify('<p><![CDATA[a>b]]></p>', { removeComments: true }), '<p>b]]></p>');
+
+    // Directly in an integration point, CDATA sections are still read as such
+    assert.strictEqual(await minify('<svg><foreignObject><![CDATA[a>b]]></foreignObject></svg>', { removeComments: true }), '<svg><foreignObject><![CDATA[a>b]]></foreignObject></svg>');
+
+    // With `svg` or `math` tags in blocks, it isn’t clear which of them browsers read
+    for (const input of [
+      `<% <math> %><![CDATA[><title>${payload}</title>`,
+      `<svg>a<% </svg> %><![CDATA[><b title="]]></b x=" id='">${payload}'>a</b>`,
+      `<svg<%= a %>><![CDATA[><b title="]]></b x=" id='">${payload}'>a</b>`
+    ]) {
+      assert.strictEqual(await minify(input, { removeComments: true }), input);
+    }
+  });
+
+  test('Keeps `htmlmin:ignore` comments that end a tag with a custom fragment in it', async () => {
+    // Without the comment, what is text behind it would become attributes
+    const marker = '<!-- htmlmin:ignore -->';
+    for (const input of [`${marker}<p<%= a %> b ${marker} onfocus=a()>`, `${marker}<p <%= a %>${marker} onfocus=a()>`]) {
+      assert.strictEqual(await minify(input, { continueOnParseError: true }), input);
+    }
+    assert.strictEqual(await minify(`${marker}<p <%= a %>>${marker} b`), '<p <%= a %>> b');
+  });
+
+  test('Keeps scripts in CDATA sections apart under `mergeScripts`', async () => {
+    // Whether the code is strict can’t be read through the section, and would change for the other
+    const plain = '<script>c=1</script>';
+    for (const [code, options] of /** @type {Array<[string, object]>} */ ([['a(1)', {}], ['a("<% b %>")', {}], ['a("<% b %>")', { minifyJS: true }]])) {
+      const strict = `<script><![CDATA["use strict";${code}]]></script>`;
+      for (const input of [`<svg>${strict}${plain}</svg>`, `<svg>${plain}${strict}</svg>`]) {
+        assert.strictEqual(await minify(input, { mergeScripts: true, ...options }), input);
+      }
+    }
+    assert.strictEqual(await minify(`<svg><script><![CDATA[a(1)]]></script>${plain}</svg>`, { mergeScripts: true, minifyJS: true }), '<svg><script>a(1);c=1</script></svg>');
+    // Decoding leaves sections with references to delimiters as they are
+    const input = '<svg><script><![CDATA["use strict";a("&#123;")]]></script><script>with({}){b()}</script></svg>';
+    assert.strictEqual(await minify(input, { mergeScripts: true, decodeEntities: true }), input);
+  });
+
+  test('Keeps SVG scripts apart under `mergeScripts` where references hide what their code does', async () => {
+    for (const [first, second] of /** @type {Array<[string, string]>} */ ([
+      ['&#34;use strict&#34;;a("&#123;")', 'with({}){b()}'],
+      ['with({}){b()}', '&quot;use strict&quot;;a("&#123;")'],
+      ['a(1)\n&lt;!-- c', 'b()'],
+      ['a(1)&#47;/ &#123;', 'b()'],
+      ['a(1)', '--&gt; c\nb()']
+    ])) {
+      const input = `<svg><script>${first}</script><script>${second}</script></svg>`;
+      assert.strictEqual(await minify(input, { mergeScripts: true }), input);
+    }
+    assert.strictEqual(await minify('<svg><script>a&lt;b&amp;&amp;c()</script><script>d()</script></svg>', { mergeScripts: true }), '<svg><script>a&lt;b&amp;&amp;c();d()</script></svg>');
+    assert.strictEqual(await minify('<svg><script>a&&b()</script><script>d()</script></svg>', { mergeScripts: true, minifyJS: true }), '<svg><script>a&&b();d()</script></svg>');
+  });
+
+  test('Keeps CDATA sections that hold custom fragments or `htmlmin:ignore` blocks', async () => {
+    // Without the section, browsers would read what the block holds as markup
+    const payload = '<img src=x onerror=alert(1)>';
+    for (const [input, output] of /** @type {Array<[string, string]>} */ ([
+      [`<svg><text><![CDATA[a<% ${payload} %>b]]></text></svg>`, `<svg><text><![CDATA[a<% ${payload} %>b]]></text></svg>`],
+      [`<svg><style><![CDATA[a{b:c}<% ${payload} %>]]></style></svg>`, `<svg><style><![CDATA[a{b:c}<% ${payload} %>]]></style></svg>`],
+      [`<svg><text><![CDATA[a <!-- htmlmin:ignore -->${payload}<!-- htmlmin:ignore --> b]]></text></svg>`, `<svg><text><![CDATA[a ${payload} b]]></text></svg>`]
+    ])) {
+      for (const options of [{ decodeEntities: true }, { minifyCSS: true }, { minifySVG: true }]) {
+        assert.strictEqual(await minify(input, options), output);
+      }
+    }
+  });
+
   test('Keeps browsers ignoring what they ignore in the source', async () => {
     const head = '<head onfocus=alert(1)>';
     const frameset = '<frameset onload=alert(1)>';
@@ -8246,7 +8377,7 @@ describe('HTML', () => {
       ['<template><i></i><b></b><p>a</p><i></i></template>', '<template><i></i><p>a</p></template>', { removeEmptyElements: true }],
       ['<template><style></style><i></i><td onfocus=alert(1)></template>', '<template><i></i><td onfocus=alert(1)></template>', { removeEmptyElements: true }],
       ['<% echo("<template>") %></br><col><i onfocus=alert(1)>', '<% echo("<template>") %></br><col><i onfocus=alert(1)>', {}],
-      [`<!--a--><![CDATA[b>c]]>${frameset}`, `<![CDATA[b>c]]>${frameset}`, { removeComments: true }],
+      [`<!--a--><![CDATA[b>c]]>${frameset}`, `c]]>${frameset}`, { removeComments: true }],
       // And only add attributes to `html` and `body` that these lack
       ['<body onfocus=""><p>a</p><body onfocus=alert(1)>', '<body onfocus=""><p>a</p><body onfocus=alert(1)>', { removeEmptyAttributes: true }]
     ])) {

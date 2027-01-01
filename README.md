@@ -528,6 +528,7 @@ const result = await minify(html, {
           convertShapeToPath: false, // Selectors may rely on elements (`rect`)
           inlineStyles: false, // `style` rules may target elements outside the SVG
           mergePaths: false, // Selectors may rely on single paths (`path:nth-child(2)`)
+          mergeStyles: false, // Merging may change what applies (`@import`, `media`, `nonce`)
           minifyStyles: { usage: false }, // Keep rules the SVG itself doesn’t use
           moveElemsAttrsToGroup: false, // CSS may set what the group is to take
           moveGroupAttrsToElems: false, // CSS may set a `transform` of its own

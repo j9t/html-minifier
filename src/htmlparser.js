@@ -471,7 +471,6 @@ export class HTMLParser {
     // Sticky regex versions for position-based matching (avoids string slicing)
     const doctypeY = /<!DOCTYPE[^<>]*>/iy;
     const commentTestY = /<!--/y;
-    const conditionalTestY = /<!\[/y;
     const markupTextY = /<!(?:--|doctype)/iy;
     const processingInstructionY = /<\?([A-Za-z_][\w-]*)[\t\n\f\r ?>]/y;
 
@@ -526,12 +525,10 @@ export class HTMLParser {
       return nextGtPos !== -1;
     };
 
-    // A `-->` that the opener at `pos` does not find is not there for any later one, either,
-    // and the same holds for the `]>` of a downlevel-revealed conditional comment. `pos`
-    // only advances, so remembering the search that came up empty keeps the aggregate work
-    // O(n), where searching again at every opener rescans the rest of the input each time.
+    // A `-->` that the opener at `pos` does not find is not there for any later one, either.
+    // `pos` only advances, so remembering the search that came up empty keeps the aggregate
+    // work O(n), where searching again at every opener rescans the rest of the input each time.
     let commentEndAhead = true;
-    let conditionalEndAhead = true;
 
     // The end of the processing instruction at `p`, or -1 where there is none: `xml` and
     // `xml-stylesheet` open a bogus comment instead, and one without a `>` is dropped
@@ -694,6 +691,9 @@ export class HTMLParser {
       blockElements.length > countBlockElements('select') + countBlockElements('template');
 
     const countBlockElements = (/** @type {string} */ tag) => blockCounts.get(tag) ?? 0;
+
+    // Whether browsers may read `<![CDATA[` differently, as that depends on the namespace
+    const isCDATAUnclear = () => hasPlaceholders && (isNestingUnclear() || stack[joinedIndex]?.joined === true);
 
     // For a start tag, which stays as written where a placeholder’s source spans more than it
     const keepsApartTag = (/** @type {StartTagMatch} */ match) => {
@@ -1018,7 +1018,7 @@ export class HTMLParser {
     // In foreign content, text runs through CDATA sections, and one without an end to the
     // end of the input (-1)
     const skipCDATA = (/** @type {number} */ textEnd) => {
-      while (textEnd !== -1 && fullHtml.startsWith(cdataOpen, textEnd)) {
+      while (textEnd !== -1 && fullHtml.startsWith(cdataOpen, textEnd) && !isCDATAUnclear()) {
         const cdataEnd = fullHtml.indexOf(cdataClose, textEnd + cdataOpen.length);
         textEnd = cdataEnd === -1 ? -1 : fullHtml.indexOf('<', cdataEnd + cdataClose.length);
       }
@@ -1109,22 +1109,21 @@ export class HTMLParser {
             }
 
             // https://web.archive.org/web/20241201212701/https://en.wikipedia.org/wiki/Conditional_comment#Downlevel-revealed_conditional_comment
-            conditionalTestY.lastIndex = pos;
-            if (conditionalTestY.test(fullHtml)) {
-              const conditionalEnd = conditionalEndAhead ? fullHtml.indexOf(']>', pos + 3) : -1;
-              if (conditionalEnd === -1) conditionalEndAhead = false;
+            if (fullHtml.startsWith(cdataOpen, pos) && isCDATAUnclear() && keepsApart()) continue;
 
-              if (conditionalEnd >= 0) {
-                if (keepsRest(conditionalEnd + 2) || keepsApartMarkup(conditionalEnd + 1)) continue;
-                if (handler.comment) {
-                  const result = handler.comment(fullHtml.substring(pos + 2, conditionalEnd + 1), true /* Non-standard */);
-                  if (isThenable(result)) await result;
-                }
-                advance(conditionalEnd + 2 - pos);
-                prevTag = '';
-                prevAttrs = emptyAttrs;
-                continue;
+            // Browsers end these at the first `>`, whether or not a `]` stands before it (CDATA
+            // sections in foreign content are text, and don’t get here)
+            if (fullHtml[pos + 2] === '[' && hasCloseAtOrAfter(pos + 3)) {
+              const conditionalEnd = nextGtPos;
+              if (keepsRest(conditionalEnd + 1) || keepsApartMarkup(conditionalEnd)) continue;
+              if (handler.comment) {
+                const result = handler.comment(fullHtml.substring(pos + 2, conditionalEnd), true /* Non-standard */);
+                if (isThenable(result)) await result;
               }
+              advance(conditionalEnd + 1 - pos);
+              prevTag = '';
+              prevAttrs = emptyAttrs;
+              continue;
             }
 
             doctypeY.lastIndex = pos;

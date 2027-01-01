@@ -720,8 +720,12 @@ let svgMinifyCache = null;
  */
 const cacheStatsOrEmpty = (cache) => cache ? cache.stats() : { gets: 0, hits: 0, size: 0, limit: 0 };
 
+// Foreign text that reads differently as code than it’s written, when escaped here
+// (where `&&` may stay) and when kept as is (where anything that may be a reference counts)
+const RE_ESCAPED_CODE_UNCLEAR = /&lt;!--|--&gt;|&#/;
+const RE_WRITTEN_CODE_UNCLEAR = /<!\[CDATA\[|&lt;!--|--&gt;|&(?!(?:amp|lt|gt);)[#a-z]/i;
 // Patterns for buffer scanning
-const RE_UNQUOTED_VALUE_END = /=[^\s"'=<>`]+$/;
+const RE_UNQUOTED_VALUE_END = /=[^ \t\n\f\r"'=<>`]+$/; // `\s` covers more than HTML whitespace
 // Text that would become markup right after a `<`
 const RE_JOINS_LT = /^[a-z!/?]/i;
 const RE_START_TAG_NAME = /^<([^\s/>]+)/;
@@ -1195,12 +1199,15 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     removeEmptyElementsExcept = parseRemoveEmptyElementsExcept(options.removeEmptyElementsExcept || [], options);
   }
 
+  const customFragments = (options.ignoreCustomFragments || []).map(toFragment);
+
   // Temporarily replace ignored chunks with comments, so whatever they hold needn’t be parsed
   if (value.indexOf('<!-- htmlmin:ignore -->') !== -1) {
     // Use `indexOf`-based O(n) loop instead of a global regex with [\s\S]*? to avoid O(n²)
     // backtracking on adversarial HTML with many `<!--` prefixes but no closing marker
     const ignoreMarker = '<!-- htmlmin:ignore -->';
     const ignoreMarkerLen = ignoreMarker.length;
+    const endsInTag = (/** @type {string} */ text) => RE_TAG_OPEN.test(text.slice(text.lastIndexOf('>') + 1));
     let ignoreResult = '';
     let ignorePos = 0;
     while (ignorePos < value.length) {
@@ -1211,7 +1218,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       if (ignoreEnd === -1) { ignoreResult += value.slice(ignoreStart); break; }
       const group1 = value.slice(ignoreStart + ignoreMarkerLen, ignoreEnd);
       // Without a comment that splits a tag, what stands around it would become one
-      if (splitsTag(value, ignoreStart) || splitsTag(value, ignoreEnd) || RE_TAG_OPEN.test(group1.slice(group1.lastIndexOf('>') + 1))) {
+      // (custom fragments may hold a `>`, and render to nothing)
+      if (splitsTag(value, ignoreStart) || splitsTag(value, ignoreEnd) || endsInTag(group1) ||
+          (customFragments.length && endsInTag(replaceCustomFragments(group1, customFragments, () => ' ')))) {
         ignoreResult += value.slice(ignoreStart, ignoreEnd + ignoreMarkerLen);
         ignorePos = ignoreEnd + ignoreMarkerLen;
         continue;
@@ -1268,7 +1277,6 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     await createSortFns(value, options, uidIgnore ?? '', ignoredMarkupChunks);
   }
 
-  const customFragments = (options.ignoreCustomFragments || []).map(toFragment);
   if (customFragments.length) {
     // Temporarily replace custom ignored fragments with unique attributes
     const replaceFragment = function (/** @type {string} */ match) {
@@ -1354,7 +1362,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   function markAttrFragments(/** @type {string} */ tag, /** @type {{name: string, value: string | undefined}} */ { name, value: attrValue }, /** @type {ProcessedOptions} */ optionsTag) {
     const marker = /** @type {string} */ (uidAttr);
     if (name.includes(marker)) markTagFragments(name);
-    if (attrValue?.includes(marker) && keepsAttributeWhitespace(tag, name.toLowerCase(), optionsTag, name)) markVerbatimFragments(attrValue);
+    if (attrValue?.includes(marker) && keepsAttributeWhitespace(tag, name.toLowerCase(), attrValue, optionsTag, name)) markVerbatimFragments(attrValue);
   }
 
   // Source text of an attribute, as far as it matters
@@ -1952,9 +1960,13 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       if (buffer[index]) {
         if (!stackNoCollapseWhitespace.length && !endsWithWhitespace(buffer[index] ?? '')) output.trimSettledIndex = indexStart;
         else if (keepsTrailing) output.trimKeptIndex = indexStart;
+        // What trimming leaves as is, no later tag changes
+        else if (collapseWhitespace(buffer[index] ?? '', options, false, true) === buffer[index]) output.trimSettledIndex = indexStart;
         break;
       }
     }
+    // Nothing but end tags and empty entries, so later searches can end here, too
+    if (index <= output.noTrimEndIndex && indexStart > index) output.trimSettledIndex = indexStart;
   }
 
   // Look for trailing whitespace in earlier text that a following comment, or an empty element
@@ -2361,6 +2373,10 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     if (text && !rawText) {
       const before = output.getTextBefore(options.delimiters.reach + 1);
       if (before) text = escapeJunction(before, text, options.delimiters);
+    }
+    // What merging checks for (like strict mode) is read from the text as written
+    if (output.mergeRecord && textForeign && (textForeignDecoded && !textKeepsDelimiters ? RE_ESCAPED_CODE_UNCLEAR : RE_WRITTEN_CODE_UNCLEAR).test(text)) {
+      output.mergeRecord.key = null;
     }
     if (uidPattern && options.collapseWhitespace && stackNoTrimWhitespace.length) {
       text = text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ match, /** @type {string} */ _prefix, /** @type {string} */ index) {
@@ -3279,17 +3295,20 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       textRaw = prevTag === undefined;
       const foreign = Boolean(options.insideForeignContent) && !textRaw;
       textForeign = foreign;
-      const holdsSource = !foreign || Boolean(source);
+      // Custom fragments and `htmlmin:ignore` blocks are written as they are, so without the
+      // CDATA section, browsers would read what they hold as markup
+      const keepsCDATA = foreign && markers.some(marker => text.includes(marker)) && text.includes('<![CDATA[');
+      const holdsSource = (!foreign || Boolean(source)) && !keepsCDATA;
       const needsProcessScript = holdsSource && specialContentElements.has(currentTag) && (options.processScripts || (options.minifyJSON && currentTag === 'script' && hasJsonScriptType(currentAttrs)));
       const needsMinifyJS = holdsSource && options.minifyJS !== identity && isExecutableScript(currentTag, currentAttrs);
       const isModuleScript = needsMinifyJS && findAttr(currentAttrs, 'type')?.value?.trim().toLowerCase() === 'module';
       const needsMinifyCSS = holdsSource && options.minifyCSS !== identity && isStyleElement(currentTag, currentAttrs) &&
         !isAngularServerStyle(currentAttrs);
-      textForeignDecoded = foreign && Boolean(options.decodeEntities || needsProcessScript || needsMinifyJS || needsMinifyCSS);
+      textForeignDecoded = foreign && !keepsCDATA && Boolean(options.decodeEntities || needsProcessScript || needsMinifyJS || needsMinifyCSS);
       const needsDecode = Boolean(text) && (foreign
         ? textForeignDecoded && (text.indexOf('&') !== -1 || text.indexOf('<![CDATA[') !== -1)
         : options.decodeEntities && text.indexOf('&') !== -1 && !holdsRawText());
-      textKeepsDelimiters = false;
+      textKeepsDelimiters = keepsCDATA;
       const needsCode = needsProcessScript || needsMinifyJS || needsMinifyCSS;
       const textWritten = text;
       const decodeText = (/** @type {(text: string) => string} */ decode) => {
@@ -3367,8 +3386,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       const prefix = nonStandard ? '<!' : '<!--';
       const suffix = nonStandard ? '>' : '-->';
 
-      // Browsers end a conditional comment at the first `>`, and read the rest as text
-      if (options.removeComments && !isIgnoredComment(text, options) && !(nonStandard && text.includes('>'))) {
+      if (options.removeComments && !isIgnoredComment(text, options)) {
         text = '';
         output.removed = true;
       } else {
