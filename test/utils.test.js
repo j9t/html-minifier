@@ -49,6 +49,37 @@ describe('Utils', () => {
       assert.deepStrictEqual(cache.stats(), { gets: 0, hits: 0, size: 2, limit: 3 });
     });
 
+    test('Evicts the oldest entries once keys and values hold too many characters', () => {
+      const cache = new LRU(10, 20);
+      cache.set('a', 'x'.repeat(9));
+      cache.set('b', 'x'.repeat(9));
+      assert.strictEqual(cache.stats().size, 2);
+      cache.set('b', 'x'.repeat(5));
+      cache.set('c', 'x');
+      assert.strictEqual(cache.stats().size, 3);
+      cache.set('d', 'x'.repeat(4));
+      assert.strictEqual(cache.get('a'), undefined);
+      assert.strictEqual(cache.stats().size, 3);
+      cache.delete('b');
+      cache.set('e', 'x'.repeat(12));
+      assert.strictEqual(cache.stats().size, 3);
+      cache.set('f', 'x'.repeat(20));
+      assert.strictEqual(cache.stats().size, 0);
+    });
+
+    test('Counts the strings of minified CSS as well', () => {
+      const cache = new LRU(10, 20);
+      cache.set('a', { css: 'x'.repeat(6), warnings: ['x', 'xx'] });
+      cache.set('b', { css: 'x'.repeat(9), warnings: [] });
+      assert.strictEqual(cache.stats().size, 2);
+      cache.set('c', 'x');
+      assert.strictEqual(cache.get('a'), undefined);
+      assert.strictEqual(cache.stats().size, 2);
+      cache.delete('b');
+      cache.delete('c');
+      assert.strictEqual(cache.length, 0);
+    });
+
     test('Reflects eviction in the `stats()` size once the limit is exceeded', () => {
       const cache = new LRU(2);
       cache.set('a', 1);

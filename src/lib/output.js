@@ -23,8 +23,9 @@ import { RE_ESCAPE_LT, RE_START_TAG, RE_TAG_OPEN } from './constants.js';
 
 /**
  * A run of entries that walks back through the output step over: where the last such walk began
- * and the entry it stopped at, so a later walk that gets there can skip them
- * @typedef {{top: number, bottom: number, skips: (entry: string) => boolean}} Run
+ * and the entry it stopped at, so a later walk that gets there can skip them; the longest such run,
+ * and in `latest`, the last one that wasn’t
+ * @typedef {{top: number, bottom: number, skips: (entry: string) => boolean, latest?: Run}} Run
  */
 
 /**
@@ -86,7 +87,10 @@ class OutputBuffer {
     };
     /** @type {Run} */
     this.runStartless = { top: -1, bottom: -1, skips: entry => !RE_START_TAG.test(entry) };
-    this.runs = [this.runEmpty, this.runQuiet, this.runStartless];
+    this.runs = [this.runEmpty, this.runQuiet, this.runStartless].flatMap((/** @type {Run} */ run) => {
+      run.latest = { top: -1, bottom: -1, skips: run.skips };
+      return [run, run.latest];
+    });
 
     // Under `collapseWhitespace`, the text whose trailing whitespace sits before or between
     // elements that don’t render, kept until what follows them shows whether it separates anything
@@ -237,18 +241,21 @@ class OutputBuffer {
    */
   skipRun(run, index) {
     const { entries } = this;
+    const latest = /** @type {Run} */ (run.latest);
     const indexStart = index;
     while (index > 0 && run.skips(entries[index] ?? '')) {
-      if (index <= run.top && index > run.bottom) {
-        index = run.bottom;
+      const known = index <= run.top && index > run.bottom ? run : index <= latest.top && index > latest.bottom ? latest : null;
+      if (known) {
+        index = known.bottom;
         break;
       }
       index--;
     }
     // A shorter run doesn’t replace a longer one, which entries removed above it may expose again
-    if (index < indexStart && indexStart > run.top && indexStart - index >= run.top - run.bottom) {
-      run.top = indexStart;
-      run.bottom = index;
+    if (index < indexStart && indexStart > run.top) {
+      const target = indexStart - index >= run.top - run.bottom ? run : latest;
+      target.top = indexStart;
+      target.bottom = index;
     }
     return index;
   }
@@ -276,6 +283,7 @@ class OutputBuffer {
   getTextBefore(length) {
     let text = '';
     for (let i = this.entries.length - 1; i >= 0 && text.length < length; i--) {
+      i = this.skipRun(this.runEmpty, i);
       const entry = this.entries[i] ?? '';
       if (this.tags?.[i] || (entry.charCodeAt(0) === 60 /* < */ && entry.charCodeAt(entry.length - 1) === 62 /* > */)) break;
       text = entry + text;

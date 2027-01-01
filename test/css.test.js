@@ -1321,6 +1321,31 @@ describe('CSS', () => {
     });
   });
 
+  test('Keeps `style` and `media` attributes as written that don’t end where CSS around them would', async () => {
+    // Browsers ignore what’s in or behind braces, while in a rule, it applies
+    for (const input of [
+      '<p style="color:#ff0000}*{position:fixed}*{inset:0">x</p>',
+      '<p style="color:#ff0000;@media all{position:fixed}">x</p>',
+      '<p style="color:#ff0000;&{position:fixed}">x</p>',
+      '<link rel="stylesheet" href="a" media="(a:b){}@media screen">',
+      // Nor may the value take in the brace behind it
+      '<p style="color:#ff0000;--a:\'b">x</p>',
+      '<p style="color:#ff0000;--a:url(b">x</p>',
+      '<p style="color:#ff0000;--a:b\\">x</p>'
+    ]) {
+      assert.strictEqual(await minify(input, { minifyCSS: true }), input);
+      assert.strictEqual(await minify(input, { minifyCSS: { errorRecovery: false }, continueOnMinifyError: false }), input);
+    }
+
+    for (const [input, output] of [
+      [`<p style="color:#ff0000;--a:'}{'">x</p>`, `<p style='color:red;--a:"}{"'>x</p>`],
+      ['<p style="color:#ff0000;--a:url(});--b:\\}">x</p>', '<p style="color:red;--a:url(});--b:\\}">x</p>'],
+      ['<p style="color:#ff0000/* } */">x</p>', '<p style="color:red">x</p>']
+    ]) {
+      assert.strictEqual(await minify(input, { minifyCSS: true }), output);
+    }
+  });
+
   test('Minifies CSS around `htmlmin:ignore` blocks', async () => {
     const ignore = '<!-- htmlmin:ignore -->';
     const sources = [

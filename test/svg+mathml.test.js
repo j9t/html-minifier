@@ -1951,6 +1951,20 @@ describe('SVG and MathML', () => {
       assert.strictEqual(result, '<svg>\n  <!-- keep -->\n  <rect width="100"  height="100" />\n</svg>');
     });
 
+    test('Keeps whitespace in `style` attributes that the CSS depends on', async () => {
+      // With a space for the line break, the string closes, and the next declaration applies
+      for (const style of ["color:'\n';opacity:0", "color:'&#10;';opacity:0", '\\6f  pacity:0']) {
+        const source = `<svg><g style="${style}"><path d="M0 0h1"/></g></svg>`;
+        assert.strictEqual(await minify(source, { minifySVG: true }), source.replaceAll('\n', '&#10;'));
+      }
+      // Functions of your own get these, too
+      assert.strictEqual(await minify('<svg><g style="\\6f  pacity:0"></g></svg>', { minifySVG: () => '<svg/>' }), '<svg/>');
+      assert.strictEqual(
+        await minify('<svg><g style="font-family:&quot;A B&quot;;\n  opacity:0"><path d="M 0 0 L 1 0"/><path d="M0 1h1"/></g></svg>', { minifySVG: true }),
+        '<svg><g style="font-family:&quot;A B&quot;;opacity:0"><path d="M0 0h1"/><path d="M0 1h1"/></g></svg>'
+      );
+    });
+
     test('Skips SVGO for an `svg` element holding `htmlmin:ignore` markup', async () => {
       const ignore = '<!-- htmlmin:ignore -->';
       const logs = [];

@@ -4,6 +4,23 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.8.9] - 2027-01-01
+
+### Fixed
+
+* Fixed cross-site scripting through `htmlmin:ignore` comments being removed where browsers read them as text or as the end of a tag—in attribute values (e.g., `java<!-- htmlmin:ignore --><!-- htmlmin:ignore -->script:`), template blocks, CDATA sections, and processing instructions—by default ([GHSA-9w23-wr4f-xc7f](https://github.com/j9t/html-minifier/security/advisories/GHSA-9w23-wr4f-xc7f)—thanks [@prateek-0490](https://github.com/prateek-0490))
+  - The comments now stay in `type`, `rel`, `srcdoc`, and similar attributes, around what would be a `javascript:` URL without them, and in template blocks
+  - They also stay where removing them would form an opening delimiter that `ignoreCustomFragments` covers (e.g., `{<!-- htmlmin:ignore --><!-- htmlmin:ignore -->{ a }}`)
+  - The same goes for values in tags that hold a template block, whose `>` was taken for the end of the tag (e.g., `<!-- htmlmin:ignore --><a <%= a %> href="<!-- htmlmin:ignore -->javascript:`)
+  - And for what follows `<![CDATA[` in SVG and MathML where a template block before it holds HTML, as it then isn’t clear whether browsers read a CDATA section (e.g., `<math><% <h1> %><![CDATA[>`)
+* Fixed cross-site scripting through `svg` and `math` tags that an `htmlmin:ignore` block opens and a template block closes (or the other way around), by default, as what the template block holds may not be there once rendered
+* Fixed denial of service with `collapseWhitespace` (part of all presets) through text in thousands of parts, as with no-break spaces between comments under `removeComments`, or `<` characters under `continueOnParseError`, which took quadratic time (seconds for 64 KB) ([GHSA-x23r-q6m8-h46q](https://github.com/j9t/html-minifier/security/advisories/GHSA-x23r-q6m8-h46q)—thanks [@tenkai515](https://github.com/tenkai515))
+* Fixed `minifyCSS` applying CSS in `style` and `media` attributes that browsers ignored before, as it’s in or behind braces (e.g., `color:red}*{position:fixed`) (thanks [@prateek-0490](https://github.com/prateek-0490)); such values are now left as written
+* Fixed `minifyCSS` adding a `}` to `style` attributes that end in an unclosed string or URL, or an escape (e.g., `--a:'b` became `--a:"b}"`)
+* Fixed `minifySVG` changing whitespace in `style` attributes that CSS depends on, in strings and after escapes, which could apply declarations that browsers ignored before; such `svg` elements now skip SVGO
+* Fixed `collapseAttributeWhitespace` trimming `type` on `input` and `button` elements, which could turn text fields into buttons (e.g., `<input type=" image">`, which browsers read as a text field)
+* Fixed the caches for minified CSS, JavaScript, SVG, and URLs growing to gigabytes in long-running processes that minify many large style sheets, scripts, or URLs; they’re now limited by size, too
+
 ## [5.8.8] - 2027-01-01
 
 ### Fixed

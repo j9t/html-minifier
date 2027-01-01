@@ -5,10 +5,26 @@
 // slower than `npm test`, so run by hand (`npm run test:random`, optionally with a seed and
 // a number of seconds: `npm run test:random -- 1 60`)
 
-import { parse } from 'parse5';
+import { Parser } from 'parse5';
 import { minify } from '../src/htmlminifier.js';
 import { optionDefaults } from '../src/lib/option-definitions.js';
 import { createRandom, OPTIONS_CODE, OPTIONS_STRUCTURAL } from './equivalence/runner.js';
+
+// Browsers read CDATA sections directly in integration points, too, which parse5 doesn’t
+// https://html.spec.whatwg.org/multipage/parsing.html#markup-declaration-open-state
+class BrowserParser extends Parser {
+  constructor(/** @type {any[]} */ ...args) {
+    super(...args);
+    const tokenizer = /** @type {any} */ (this.tokenizer);
+    const open = tokenizer._stateMarkupDeclarationOpen;
+    tokenizer._stateMarkupDeclarationOpen = (/** @type {number} */ code) => {
+      const { inForeignNode } = tokenizer;
+      tokenizer.inForeignNode = /** @type {any} */ (this).currentNotInHTML && this.openElements.stackTop >= 0;
+      open.call(tokenizer, code);
+      tokenizer.inForeignNode = inForeignNode;
+    };
+  }
+}
 
 const seedFirst = Number(process.argv[2] ?? 1);
 const seconds = Number(process.argv[3] ?? 60);
@@ -24,6 +40,8 @@ const HIDING_PLACES = ['<style>@</style>', '<title>@</title>', '<textarea>@</tex
 const ODD_MARKUP = ['x', ' ', '\n', '<!doctype html>', '<!x>', '<!>', '<?x>', '<![if x]>', '<![>', '<![a>', '<![CDATA[>', ']>', ']]>', '</ x>', '</>', '<!-->', '<!--x--!>', '<!--x-->', '</br>', '</p>', '<_ a="', '<1 a="', '</é a="', '<head onfocus=a()>', '<frameset onload=a()>', '<frame src=x>', '<html a=">">'];
 const FRAGMENTS = ['<%%>', '<? ?>', '<%= a %>', '<% if (a) { %>', "<% a=' %>", '<% a=" %>', '<% class=c %>', '<%= a ? "b" : "c" %>'];
 const IGNORE = '<!-- htmlmin:ignore -->';
+// Where browsers read the comments as text
+const IGNORE_WITHIN = [`java${IGNORE}${IGNORE}script:alert(1)`, `${IGNORE}javascript:alert(1)${IGNORE}`, `text/java${IGNORE}${IGNORE}script`, `${IGNORE}a${IGNORE}`, `i${IGNORE}${IGNORE}mage`];
 // Few names, so that there are duplicates
 const ATTRIBUTES = ['onfocus', 'ONFOCUS', 'type', 'TYPE', 'class', 'style', 'method', 'title', 'encoding'];
 const VALUES = ['', '="]]>"', '="]]></b x="', '=""', '=" "', '=a', '="a"', '=text', '="get"', "='submit'", '=module', '="text/javascript"', '="text/html"', '="text&#47;html"', '="<!--"', "='><!--'", '="&lt;img src=x onerror=alert(1)&gt;"', '="&#39; onfocus=alert(1) x=&#39;"'];
@@ -42,6 +60,7 @@ function generate(/** @type {() => number} */ random) {
 
   const payload = () => pick(HIDING_PLACES).replace('@', () => pick(PAYLOADS));
   const attribute = (/** @type {boolean} */ nested) => {
+    if (!nested && random() < shareBlocks / 2) return pick([...IGNORE_WITHIN.map(value => ` ${pick(['href', 'title', 'type'])}="${value}"`), ` title='${IGNORE}'${IGNORE}'`]);
     if (!nested && random() < shareBlocks) return pick(['', ' ']) + pick([...FRAGMENTS, IGNORE, IGNORE + pick(ATTRIBUTES) + pick(VALUES) + IGNORE]);
     return random() < 0.1 ? pick(ODD_ATTRIBUTES) : ' ' + pick(ATTRIBUTES) + pick(VALUES);
   };
@@ -55,6 +74,7 @@ function generate(/** @type {() => number} */ random) {
   const node = () => {
     if (random() < shareOdd) return pick(ODD_MARKUP);
     if (random() < 0.1) return payload();
+    if (random() < shareBlocks / 4) return pick([`<svg><![CDATA[a]${IGNORE}${IGNORE}]>${pick(PAYLOADS)}]]></svg>`, `<% <i title=''${IGNORE}${IGNORE} onfocus=a()> %>`, `${IGNORE}<a ${pick(FRAGMENTS)} ${pick(['href', 'title'])}="${pick(['', 'b'])}${IGNORE}${pick(['javascript:alert(1)', '" onfocus=a() b="'])}">`]);
     if (random() < shareBlocks) return pick([pick(FRAGMENTS), `<% ${repeat(3, () => tag(true))} %>`, IGNORE + repeat(3, () => tag(true)) + IGNORE]);
     return tag();
   };
@@ -74,12 +94,13 @@ function read(/** @type {string} */ html) {
   /** @type {Map<string, {tagName: string, attrs: Map<string, string>}>} */
   const elements = new Map();
   /** @type {Array<[any, boolean]>} */
-  const nodes = [[parse(html), false]];
+  const nodes = [[BrowserParser.parse(html), false]];
   for (const [node, isInert] of nodes) {
     if (node.tagName === 'script' && !isInert) count('script');
     const attrs = new Map((node.attrs ?? []).map((/** @type {any} */ attr) => [attr.name, attr.value.trim()]));
     for (const [name, value] of attrs) {
       if (value && !isInert && !attrsCounted.has(node.attrs) && (name === 'src' || name.startsWith('on'))) count(name);
+      if (name !== 'type' && /^javascript:/i.test(value)) count('javascript:');
     }
     attrsCounted.add(node.attrs);
     const id = attrs.get('id');
@@ -101,7 +122,9 @@ function isSameValue(/** @type {string} */ tagName, /** @type {string} */ name, 
   // Later `html` and `body` tags add attributes that `removeEmptyAttributes` took from the first
   if (options.removeEmptyAttributes && /^(?:html|body)$/.test(tagName) && !valueBefore && !name.startsWith('on')) return true;
   // After a custom fragment, `/>` closes the tag, while browsers read `/` as part of a value
-  return [valueBefore, valueBefore.replace(/\/$/, '')].some(expected => normalize(name, expected) === normalize(name, value));
+  const valueWithout = valueBefore.replaceAll(IGNORE, '');
+  const valueKept = name === 'type' && (!/^(?:button|input)$/.test(tagName) || /image|submit/i.test(valueWithout)) ? valueBefore : valueWithout;
+  return [valueBefore, valueKept, valueKept.replace(/\/$/, '')].some(expected => normalize(name, expected) === normalize(name, value));
 }
 
 function compare(/** @type {string} */ input, /** @type {string} */ output, /** @type {Record<string, unknown>} */ options) {
