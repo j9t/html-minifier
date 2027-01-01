@@ -223,6 +223,18 @@ describe('HTML performance', () => {
     }
   });
 
+  test('Trims whitespace before end tags behind text that keeps it in linear time', async () => {
+    for (const [text, options] of /** @type {Array<[string, object]>} */ ([
+      ['a ', { conservativeCollapse: true }],
+      ['a\n', { preserveLineBreaks: true }],
+      ['a\u00A0', {}]
+    ])) {
+      for (const stray of ['</p>', '</a></p>']) {
+        await assertLinearGrowth(count => minify('<p>' + text + stray.repeat(count), { collapseWhitespace: true, ...options }), 4000, `Processing ${JSON.stringify(text + stray)}`);
+      }
+    }
+  });
+
   test('Trims trailing whitespace in linear time on deeply nested markup', async () => {
     // Each end tag walked back over all those before it
     await assertLinearGrowth(depth => minify('<div> a '.repeat(depth) + 'x' + ' </div>'.repeat(depth), { collapseWhitespace: true }), 2000, 'Minifying');

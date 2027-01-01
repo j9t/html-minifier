@@ -1960,6 +1960,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       if (buffer[index]) {
         if (!stackNoCollapseWhitespace.length && !endsWithWhitespace(buffer[index] ?? '')) output.trimSettledIndex = indexStart;
         else if (keepsTrailing) output.trimKeptIndex = indexStart;
+        // What trimming leaves as is, no later tag changes
+        else if (collapseWhitespace(buffer[index] ?? '', options, false, true) === buffer[index]) output.trimSettledIndex = indexStart;
         break;
       }
     }
