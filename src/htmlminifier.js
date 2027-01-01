@@ -1,4 +1,4 @@
-import { HTMLParser } from './htmlparser.js';
+import { HTMLParser, metadataElements, readTags } from './htmlparser.js';
 import TokenChain from './tokenchain.js';
 import { presets, getPreset, getPresetNames } from './presets.js';
 
@@ -896,8 +896,7 @@ async function createSortFns(value, options, uidIgnore, ignoredMarkupChunks) {
         let sortedNames = /** @type {string[] | undefined} */ (attrOrderCache.get(cacheKey));
 
         if (sortedNames === undefined) {
-          // `sort` works in place, hence the copy
-          sortedNames = sorter.sort(names.slice());
+          sortedNames = sorter.sort(names);
           attrOrderCache.set(cacheKey, sortedNames);
         }
 
@@ -1004,8 +1003,11 @@ const RE_FRAMESET = /<frameset[\s/>]/i;
 // Thrown to start over without removing anything
 const framesetFound = new Error('Found `frameset`');
 
+// A comment as written in any form, unlike a tag
+const RE_COMMENT_START = /^<[^a-z]/i;
+
 // Output that browsers still read a `head` behind (they ignore most end tags there)
-const RE_HEAD_AHEAD = /^\uFEFF?(?:[ \t\n\f\r]|<!--(?:(?!-->)[^])*-->|<(?:!(?!--)|\?|\/(?![a-z]))[^>]*>|<(?:html|\/(?!(?:head|body|html|br)[\s/>])[a-z][^\s/>]*)(?=[\s/>])(?:"[^"]*"|'[^']*'|[^"'>])*>)*$/i;
+const RE_HEAD_AHEAD = /^\uFEFF?(?:[ \t\n\f\r]|<!--(?:(?!-->)[^])*-->|<(?:!(?!--)|\?|\/(?![a-z]))[^>]*>|<(?:html|\/(?!(?:head|body|html|br)[\s/>])[a-z][^\s/>]*)(?=[\s/>])(?:=[ \t\n\f\r]*(?:"[^"]*"|'[^']*')|=(?![ \t\n\f\r]*["'])|[^=>])*>)*$/i;
 
 /**
  * @param {string} text
@@ -1079,6 +1081,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // Whether something is gone behind which browsers ignore a `head`
   let headBlockerRemoved = false;
   let headAhead = true;
+  // Whether the custom fragment or `htmlmin:ignore` block up next holds a `head`
+  let isHeadWithin = false;
   /** @type {Map<string, number>} */
   const fallbackCounts = new Map();
   /** @type {string} */
@@ -1095,7 +1099,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // Open elements under `removeEmptyElements`, so an element whose content went is removed,
   // too: where its start tag sits in `buffer`, and whether anything kept went in since,
   // and what the text before it was (including entries its start tag trimmed)
-  /** @type {OpenElementStack<{tag: string, closed?: boolean, indexed?: boolean, index: number, empty: boolean, before: {chars: string, prevTag: string, gapIndex: number, trims: Array<[number, string]>}, omittedStartTag?: {tag: string, text: string} | undefined, omittedEndTag?: {tag: string, text: string} | undefined, impliedEnds?: Array<{tag: string, text: string}> | undefined}>} */
+  /** @type {OpenElementStack<{tag: string, closed?: boolean, indexed?: boolean, index: number, empty: boolean, holdsElement?: boolean, before: {chars: string, prevTag: string, gapIndex: number, trims: Array<[number, string]>}, omittedStartTag?: {tag: string, text: string} | undefined, omittedEndTag?: {tag: string, text: string} | undefined, impliedEnds?: Array<{tag: string, text: string}> | undefined}>} */
   const openElements = new OpenElementStack();
   // End tags not written, for the start tag that comes next (`text` is empty where one can’t be)
   /** @type {Array<{tag: string, text: string}>} */
@@ -1756,10 +1760,18 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   function keepHeadIgnored() {
     if (!headBlockerRemoved || !headAhead) return;
     const written = buffer.join('');
-    // Browsers may read a custom fragment as a comment
     if (RE_HEAD_AHEAD.test(toSource?.(written) ?? written)) output.push('<head>', true);
+    // A custom fragment may render to nothing, or open an `svg`, which a `head` would close
+    else if (patternFragments && RE_HEAD_AHEAD.test(toSource?.(written.replace(patternFragments, '')) ?? '')) output.push('</body>', true);
     // Something is there now that keeps any other `head` from being read
     headAhead = false;
+  }
+
+  // Once it is settled which tags before it go
+  function keepHeadWithinIgnored() {
+    if (!isHeadWithin) return;
+    isHeadWithin = false;
+    keepHeadIgnored();
   }
 
   function startOverForFrameset() {
@@ -1822,9 +1834,12 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     return formattingElements.has((lowerTag || tag).toLowerCase());
   }
 
-  function markOpenElementFilled() {
+  // With the element that fills it, if it is one, as what a `template` holds depends on that
+  function markOpenElementFilled(/** @type {string} */ tag = '') {
     const { top } = openElements;
-    if (top) top.empty = false;
+    if (!top) return;
+    top.empty = false;
+    if (top.tag === 'template' && tag && !metadataElements.has(tag)) top.holdsElement = true;
   }
 
   // Whether the element being parsed holds text rather than markup. The namespace decides
@@ -2123,6 +2138,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       // in foreign content the same element holds markup, where every `<` does
       const escapeLt = (textForeign ? undefined : RE_ESCAPE_LT_RAW_TEXT[currentTag]) ?? RE_ESCAPE_LT;
       text = text.replace(escapeLt, '&lt;');
+      // Placeholders aren’t text
+      if (uidIgnore) text = text.replaceAll('&lt;!--' + uidIgnore, '<!--' + uidIgnore);
     }
     if (text.indexOf('\r') !== -1) {
       text = text.replace(RE_CR, '&#13;');
@@ -2165,7 +2182,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
             }
             // Past comments removed before, and leaving pending whitespace where it is
             const charsIndex = output.skipRun(output.runEmpty, buffer.length - 2);
-            if (charsIndex >= 0 && charsIndex !== output.transparentGapIndex && (!prevComment || (!options.conservativeCollapse && / $/.test(currentChars)))) {
+            if (charsIndex >= 0 && charsIndex !== output.transparentGapIndex && (!prevComment || (!options.conservativeCollapse && RE_COMMENT_START.test(prevComment) && / $/.test(currentChars)))) {
               output.set(charsIndex, (buffer[charsIndex] ?? '').replace(/(?<!\s)\s+$/, function (trailingSpaces) {
                 text = trailingSpaces + text;
                 // It moved, and is judged again as part of this text; what is left before it
@@ -2310,6 +2327,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         optionalEndTagEmitted = false;
       }
     }
+    keepHeadWithinIgnored();
     if (uidAttr && stackNoCollapseWhitespace.length && text.includes(uidAttr)) markVerbatimFragments(text);
     charsPrevTag = isAllWhitespace(text) ? textPrevTag : 'comment';
     const rawText = Boolean(text) && holdsRawText();
@@ -2433,6 +2451,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       optionalEndTag = '';
       optionalEndTagEmitted = false;
     }
+    keepHeadWithinIgnored();
 
     if (ignored !== undefined) {
       // Whitespace between an element that doesn’t render and an `htmlmin:ignore` block
@@ -2631,6 +2650,12 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     // `keepClosingSlash` calls the slash meaningful, which decides how the input is read as well
     selfClosingSlash: options.keepClosingSlash,
     toSource,
+    holdsOpenTag: patternFragments
+      ? (/** @type {string} */ text) => [...text.matchAll(patternFragments)].some(match => readTags(ignoredCustomMarkupChunks[+(match[1] ?? 0)]?.[0] ?? '').isCut)
+      : undefined,
+    headWithin: function () {
+      isHeadWithin = true;
+    },
 
     start: function (/** @type {string} */ tag, /** @type {HTMLAttribute[]} */ attrs, /** @type {boolean} */ unary, /** @type {string} */ unarySlash, /** @type {boolean} */ autoGenerated, /** @type {string | undefined} */ written, /** @type {string} */ namespace = '') {
       // `lowerTag` stays '' when no foreign content is around—the SVG/MathML
@@ -2772,6 +2797,10 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         }
         optionalEndTag = '';
         optionalEndTagEmitted = false;
+      } else {
+        // Also for an element that turns this off for what it holds, like an `svg` for SVGO
+        optionalStartTag = '';
+        optionalEndTag = '';
       }
 
       // What the text before loses to an element that may go, with what it was, to come back
@@ -2862,7 +2891,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
 
       if (options.removeEmptyElements) {
         if (unary) {
-          markOpenElementFilled();
+          markOpenElementFilled(tag);
         } else {
           // A start tag not written can’t be removed with its element
           openElements.push({ tag, index: buffer.length - 1, empty: !autoGenerated || Boolean(options.includeAutoGeneratedTags), omittedStartTag, omittedEndTag, impliedEnds: impliedEndsClosed, before: { chars: charsBeforeRestored, prevTag: charsPrevTagBefore, gapIndex: gapIndexBefore, trims } });
@@ -3088,14 +3117,15 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         if (tag && optionalEndTag && optionalEndTagEmitted && !trailingElements.has(optionalEndTag) && (!specialOptionalEndTags.has(optionalEndTag) || pClosingParents.has(tag))) {
           removeEndTag(insideNoTrim);
         }
-        optionalEndTag = optionalEndTags.has(tag) && !endsImpliedStart && !needsEndTag ? tag : '';
+        optionalEndTag = optionalEndTags.has(tag) && !endsImpliedStart && !needsEndTag && !options.insideForeignContent ? tag : '';
         optionalEndTagEmitted = true;
       }
 
       let isElementRemoved = false;
       // A formatting element closed by a block is reopened after it by browsers, so it has to stay
       if (options.removeEmptyElements && ((isElementEmpty && !holdsIgnored) || isElementEmptied) && !options.insideForeignContent && canRemoveElement(tag, attrs, options, tagOut) &&
-          !(autoGenerated && formattingElements.has(tag)) && !openElement?.impliedEnds?.some(implied => !implied.text)) {
+          // Browsers read the rest of a `template` by the first element in it, metadata aside
+          (openElements.top?.tag !== 'template' || openElements.top.holdsElement || metadataElements.has(tag)) && !(autoGenerated && formattingElements.has(tag)) && !(autoGenerated && needsEndTag) && !openElement?.impliedEnds?.some(implied => !implied.text)) {
         let preserve = false;
         if (removeEmptyElementsExcept.length) {
           const normalizedAttrs = attrs.map((/** @type {HTMLAttribute} */ attr) => ({ ...attr, name: resolveName(attr.name) }));
@@ -3197,7 +3227,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
 
       // A kept element fills the one it sits in
       if (openElement && !isElementRemoved) {
-        markOpenElementFilled();
+        markOpenElementFilled(tag);
       }
 
       if (endsMergeRecord) {

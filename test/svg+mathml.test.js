@@ -370,6 +370,12 @@ describe('SVG and MathML', () => {
     }
   });
 
+  test('Omits no optional tag from before an SVG SVGO reads once that is written', async () => {
+    const options = { minifySVG: true, removeOptionalTags: true };
+    assert.strictEqual(await minify('<body><svg></svg></body>', options), '<body><svg/>');
+    assert.strictEqual(await minify('</tr><svg></svg><p>a', { ...options, collapseWhitespace: true, partialMarkup: true }), '</tr><svg/><p>a');
+  });
+
   test('Options that write markup no XML parser accepts stop at an SVG SVGO reads', async () => {
     // A valueless attribute is invalid XML, and costs the graphic its optimization
     assert.strictEqual(
@@ -2132,5 +2138,16 @@ describe('SVG and MathML', () => {
   test('Omits no end tag of an element a slash closes', async () => {
     const options = { removeOptionalTags: true, selfCloseForeignElements: true };
     assert.strictEqual(await minify('<div>a<svg><g><option></option></g></svg></div>', options), '<div>a<svg><g><option/></g></svg></div>');
+  });
+
+  test('Writes custom fragments between attributes without a value with `minifySVG`', async () => {
+    for (const input of [
+      '<svg <%= a %>><path d="M0 0"/></svg>',
+      '<svg class="a" <?= $a ?> id="b"><path d="M0 0"/></svg>',
+      '<svg class=a<%= b %>><path <%= c %>/></svg>'
+    ]) {
+      assert.strictEqual(await minify(input, { minifySVG: true }), input);
+    }
+    assert.strictEqual(await minify('<svg data-v-1 <%= a %>></svg>', { minifySVG: true }), '<svg data-v-1="" <%= a %>></svg>');
   });
 });

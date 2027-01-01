@@ -184,6 +184,18 @@ describe('HTML performance', () => {
     }
   });
 
+  test('Looks for tags behind end tags in linear time', async () => {
+    for (const [open, close, after, options] of /** @type {Array<[string, string, string, object]>} */ ([
+      ['<html><div>', '</html>', '', {}],
+      ['<html><div>', '</html>', '<b>', {}],
+      ['<html><div>', '</html>', '<% a %>', {}],
+      ['<html><div>', '</html>', '<% <b> %>', {}],
+      ['<svg><desc>', '</desc></svg>', '', { keepClosingSlash: true }]
+    ])) {
+      await assertLinearGrowth(count => minify(open.repeat(count) + '<b/>' + close.repeat(count) + after, options), 10000, `Reading \`${close}\` before \`${after}\``);
+    }
+  });
+
   test('Tracks formatting elements that blocks closed in linear time', async () => {
     for (const markup of ['<div><b>x</div>', '<div><b>x</div></i>']) {
       await assertLinearGrowth(count => minify(markup.repeat(count)), 10000, `Tracking \`${markup}\``);
@@ -207,6 +219,25 @@ describe('HTML performance', () => {
   test('Trims trailing whitespace in linear time on deeply nested markup', async () => {
     // Each end tag walked back over all those before it
     await assertLinearGrowth(depth => minify('<div> a '.repeat(depth) + 'x' + ' </div>'.repeat(depth), { collapseWhitespace: true }), 2000, 'Minifying');
+  });
+
+  test('Sorts attributes and class names in linear time', async () => {
+    const names = (/** @type {number} */ count) => Array.from({ length: count }, (_, i) => `a${i}`);
+    const sorted = names(20000).sort(new Intl.Collator().compare).join(' ');
+    assert.strictEqual(await minify(`<p ${names(20000).join(' ')}>`, { sortAttributes: true }), `<p ${sorted}>`);
+    assert.strictEqual(await minify(`<p class="${names(20000).join(' ')}">`, { sortClassNames: true }), `<p class="${sorted}">`);
+
+    for (const lists of /** @type {Array<(all: string[]) => string[][]>} */ ([
+      all => [all],
+      all => [all, all.toReversed()],
+      all => [all, all.slice(1), ['a1', 'b']],
+      all => [all.flatMap(name => [name, name])],
+      // Each list nests sorters of its own
+      all => all.slice(0, Math.sqrt(10 * all.length)).map((name, _, some) => some.filter(other => other !== name))
+    ])) {
+      await assertLinearGrowth(count => minify(lists(names(count)).map(list => `<p ${list.join(' ')}>`).join(''), { sortAttributes: true }), 2000, 'Sorting attributes');
+      await assertLinearGrowth(count => minify(lists(names(count)).map(list => `<p class="${list.join(' ')}">`).join(''), { sortClassNames: true }), 2000, 'Sorting class names');
+    }
   });
 
   test('Removes repeated comments and empty elements in linear time', async () => {

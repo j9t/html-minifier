@@ -2948,9 +2948,26 @@ describe('HTML', () => {
 
   test('Reads a slash on a start tag as closing the element with `keepClosingSlash`', async () => {
     assert.strictEqual(await minify('<div/>x</div>y', { keepClosingSlash: true }), '<div/>xy');
-    assert.strictEqual(await minify('<title/>a</title>b', { keepClosingSlash: true }), '<title/>ab');
+    assert.strictEqual(await minify('<title/>ab', { keepClosingSlash: true }), '<title/>ab');
     // Templates that write their components as self-closing keep both slash and nesting
     assert.strictEqual(await minify('<Foo/><Bar/>', { keepClosingSlash: true, caseSensitive: true }), '<Foo/><Bar/>');
+  });
+
+  test('Keeps markup as written behind a slash that browsers ignore on elements read differently', async () => {
+    const payload = '<img src=x onerror=alert(1)>';
+    for (const input of [
+      `<select/><style><a title="</style></x y='"><i title='>">${payload}'></i>`,
+      `<select/>a</select><b  title="</select>${payload}">`,
+      `<title/>a</title><a  title="</title>${payload}">`,
+      `<noframes/><math><noframes>${payload}</noframes>`,
+      `<script/><!----!><script></script>${payload}`,
+      `<svg><foreignObject><textarea/>a</textarea><a  title="</textarea>${payload}"></foreignObject></svg>`,
+      `<b/><svg></b><xmp>${payload}</xmp>`
+    ]) {
+      assert.strictEqual(await minify(input, { keepClosingSlash: true }), input);
+    }
+    // In SVG, the slash closes them
+    assert.strictEqual(await minify('<svg><title/><path  d="M0 0"/></svg>', { keepClosingSlash: true }), '<svg><title/><path d="M0 0"/></svg>');
   });
 
   test('Treats a unary element as holding no text for the options that read element content', async () => {
@@ -8160,6 +8177,14 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps a `template` with table parts in a table cell', async () => {
+    for (const part of ['<td>a</td>', '<tr><td>a</td></tr>', '<tbody><tr><td>a</td></tr></tbody>', '<caption>a</caption>', '<col>']) {
+      const input = `<table><tr><td><template>${part}</template>b</td></tr></table>`;
+      assert.strictEqual(await minify(input), input);
+      assert.strictEqual(await minify(input, { removeEmptyElements: true }), input);
+    }
+  });
+
   test('Keeps browsers ignoring what they ignore in the source', async () => {
     const head = '<head onfocus=alert(1)>';
     const frameset = '<frameset onload=alert(1)>';
@@ -8175,9 +8200,52 @@ describe('HTML', () => {
       [`</#a></head>${head}`, `</#a><head>${head}`, { ignoreCustomFragments: [/<\/#[^>]*>/] }],
       [`<!--#a--></head>${head}`, `<!--#a--><head>${head}`, { ignoreCustomFragments: [/<!--#[\s\S]*?-->/] }],
       [`\uFEFF</head>${head}`, `\uFEFF<head>${head}`, {}],
+      // …or custom fragments, which may render to nothing
+      [`<% a %></body>${head}`, `<% a %></body>${head}`, {}],
+      [`</head><% a("<link>") %>${head}`, `<% a("<link>") %></body>${head}`, {}],
+      [`<%= a %><li></li>${head}`, `<%= a %></body>${head}`, { removeEmptyElements: true }],
+      // …also where one holds the `head`
+      [`</head><html '>${head}`, `<html '><head>${head}`, { continueOnParseError: true }],
+      [`</body><!-- htmlmin:ignore -->${head}<!-- htmlmin:ignore -->`, `<head>${head}`, {}],
+      [`</head><!-- htmlmin:ignore -->${head}<!-- htmlmin:ignore -->`, `<head>${head}`, { partialMarkup: true, removeOptionalTags: true }],
+      [`</body><? <a>${head} ?>`, `<head><? <a>${head} ?>`, {}],
       // …and a `frameset` depending on what stands there
       [`<li></li>${frameset}`, `<li></li>${frameset}`, { removeEmptyElements: true }],
       [`<body>${frameset}`, `<body>${frameset}`, { removeOptionalTags: true }],
+      [`<!-- htmlmin:ignore --><frameset><!-- htmlmin:ignore --></frameset>${frameset}`, `<frameset></frameset>${frameset}`, {}],
+      ['<frameset><title>&lt;frame src=a></title>', '<frameset><title>&lt;frame src=a></title>', { decodeEntities: true }],
+      ['<frameset><svg><noframes><li><html onload=alert(1)></noframes>', '<frameset><svg><noframes><li><html onload=alert(1)></noframes>', {}],
+      ['<frameset></frameset><title>&lt;html onload=alert(1)></title>', '<frameset></frameset><title>&lt;html onload=alert(1)></title>', { decodeEntities: true }],
+      // They leave elements with a slash open
+      ['<table/></table><td onfocus=alert(1)>', '<table/></table><td onfocus=alert(1)>', { keepClosingSlash: true }],
+      ['<frameset/></frameset><frame src=a>', '<frameset/></frameset><frame src=a>', { keepClosingSlash: true }],
+      ['<svg><foreignObject><b/></foreignObject><xmp><i onfocus=alert(1)></xmp>', '<svg><foreignObject><b/></foreignObject><xmp><i onfocus=alert(1)></xmp>', { keepClosingSlash: true }],
+      ['<math><mtext><b/><mglyph><xmp><i onfocus=alert(1)></xmp>', '<math><mtext><b/><mglyph><xmp><i onfocus=alert(1)></xmp>', { keepClosingSlash: true }],
+      // They leave open what `</body>` is behind
+      ['<body><button></body><math></button><xmp><i onfocus=alert(1)></xmp>', '<body><button></body><math></button><xmp><i onfocus=alert(1)></xmp>', {}],
+      ['<body><button></body><math></button><xmp><i onfocus=alert(1)></xmp>', '<body><button></body><math></button><xmp><i onfocus=alert(1)></xmp>', { removeEmptyElements: true }],
+      ['<body><button><u></u></html><math></button><xmp><i onfocus=alert(1)></xmp>', '<body><button><math></button><xmp><i onfocus=alert(1)></xmp>', { removeEmptyElements: true }],
+      ['<body><button>a</body><math></button><xmp><i onfocus=alert(1)></xmp>', '<body><button>a</body><math></button><xmp><i onfocus=alert(1)></xmp>', { includeAutoGeneratedTags: true }],
+      ['<body><button>a</body><% a("<math>") %></button><xmp><i onfocus=alert(1)></xmp>', '<body><button>a</body><% a("<math>") %></button><xmp><i onfocus=alert(1)></xmp>', { includeAutoGeneratedTags: true }],
+      // With no tags behind it, that makes no difference
+      ['<html><body><p>a<div></body></html><!-- b -->', '<html><body><p>a</p></body></html><!-- b -->', { includeAutoGeneratedTags: true, removeEmptyElements: true }],
+      // They ignore a `form` until the end tag of one before it
+      ['<div><form></div><form onfocus=alert(1)>', '<div><form></div><form onfocus=alert(1)></form>', { includeAutoGeneratedTags: true }],
+      ['<div><form></div><form onfocus=alert(1)>a', '<div><form></div><form onfocus=alert(1)>a', { removeEmptyElements: true }],
+      ['<div><form></form></div><form>a', '<form>a', { removeEmptyElements: true }],
+      ['<tr><h1><tr><svg></h1><title><i onfocus=alert(1)></title>', '<tr><h1></tr><tr><svg></h1><title><i onfocus=alert(1)></title>', { includeAutoGeneratedTags: true }],
+      ['<math><html><mo></html><style><a title="</style><i onfocus=alert(1)>"></a></style></math>', '<math><html><mo></html><style><a title="</style><i onfocus=alert(1)>"></a></style></math>', { removeOptionalTags: true }],
+      ['<svg<% a %>><select></p><b onfocus=alert(1)>', '<svg<% a %>><select></p><b onfocus=alert(1)>', {}],
+      ['<math><annotation-xml <% a %> encoding="text/html"><style><a title="</style><i onfocus=alert(1)>">', '<math><annotation-xml <% a %> encoding="text/html"><style><a title="</style><i onfocus=alert(1)>">', {}],
+      ['</p><% <svg> %><style><b title="</style>"></style></svg><head onfocus=a()', '</p><% <svg> %></body><style><b title="</style>"></style></svg><head onfocus=a()', {}],
+      // A dropped end tag doesn’t take the space in the tag before it
+      ['a <b title="</b><i onfocus=alert(1)>"></c>d</b>', 'a <b title="</b><i onfocus=alert(1)>">d</b>', { collapseWhitespace: true, maxLineLength: 100 }],
+      // The first element in a `template` decides what they read in there
+      ['<template><html><td onfocus=alert(1)></template>', '<template><html><td onfocus=alert(1)></template>', { removeOptionalTags: true }],
+      ['<template><i></i><td onfocus=alert(1)></template>', '<template><i></i><td onfocus=alert(1)></template>', { removeEmptyElements: true }],
+      ['<template><i></i><b></b><p>a</p><i></i></template>', '<template><i></i><p>a</p></template>', { removeEmptyElements: true }],
+      ['<template><style></style><i></i><td onfocus=alert(1)></template>', '<template><i></i><td onfocus=alert(1)></template>', { removeEmptyElements: true }],
+      ['<% echo("<template>") %></br><col><i onfocus=alert(1)>', '<% echo("<template>") %></br><col><i onfocus=alert(1)>', {}],
       [`<!--a--><![CDATA[b>c]]>${frameset}`, `<![CDATA[b>c]]>${frameset}`, { removeComments: true }],
       // And only add attributes to `html` and `body` that these lack
       ['<body onfocus=""><p>a</p><body onfocus=alert(1)>', '<body onfocus=""><p>a</p><body onfocus=alert(1)>', { removeEmptyAttributes: true }]
@@ -8191,7 +8259,7 @@ describe('HTML', () => {
 
   test('Reads what custom fragments and `htmlmin:ignore` blocks in text hold as browsers do', async () => {
     const ignore = '<!-- htmlmin:ignore -->';
-    const options = { minifyCSS: true, removeComments: true, removeEmptyElements: true };
+    const options = { decodeEntities: true, minifyCSS: true, removeComments: true, removeEmptyElements: true };
     const payload = '<style><a title="</style><img src=x onerror=alert(1)>"></a></style>';
 
     // Where they put what follows in another place, everything stays as written
@@ -8199,11 +8267,16 @@ describe('HTML', () => {
       `<% <svg> %>${payload}`,
       `<svg><% </svg> %><style><!-- <img src=x onerror=alert(1)> --></style></svg>`,
       `<% <textarea> %><!-- </textarea> --><i></i>`,
+      `<% <i a=' %>&#39 onfocus=alert(1) '>`,
+      `<math <%="%>="a=b;"/>${payload}`,
+      '<% echo("<table>") %></table><caption onfocus=alert(1)>',
       `<% <svg> %><i></i>${payload}`
     ]) {
       assert.strictEqual(await minify(input, options), input);
     }
     assert.strictEqual(await minify(`${ignore}<svg>${ignore}${payload}`, options), `<svg>${payload}`);
+    // An unquoted value takes in the slash
+    assert.strictEqual(await minify(`${ignore}<svg a=/>${ignore}${payload}`, options), `<svg a=/>${payload}`);
     // The comments stay where they end a tag for browsers
     const inputCut = `${ignore}<link a=">"${ignore}<xmp><img src=x onerror=alert(1)></xmp>`;
     assert.strictEqual(await minify(inputCut), inputCut);
@@ -8216,6 +8289,13 @@ describe('HTML', () => {
     ]) {
       const result = await minify(input, options);
       assert.strictEqual(result, output);
+    }
+  });
+
+  test('Keeps `htmlmin:ignore` blocks in HTML elements within SVG and MathML with `decodeEntities`', async () => {
+    const block = '<!-- htmlmin:ignore --><i>a</i><!-- htmlmin:ignore -->';
+    for (const [before, after] of [['<svg><desc><title>', '</title></desc></svg>'], ['<svg><desc><textarea>', '</textarea></desc></svg>'], ['<math><mtext><title>', '</title></mtext></math>']]) {
+      assert.strictEqual(await minify(`${before}b${block}c${after}`, { decodeEntities: true }), `${before}b<i>a</i>c${after}`);
     }
   });
 

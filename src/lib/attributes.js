@@ -1397,8 +1397,9 @@ function buildAttr(normalized, tag, hasUnarySlash, options, isLast, uidAttr, mar
   const readAsXML = Boolean(options.insideSVG) && Boolean(options.minifySVG);
 
   // SVGO reads the whole SVG block as XML, where every attribute carries a value
-  // (what has no assignment stands for all attributes of a tag kept as written)
-  if (readAsXML && typeof attrValue === 'undefined' && attr.customAssign !== '') {
+  // (what has no assignment stands for all attributes of a tag kept as written,
+  // and a custom fragment may stand for any, which SVGO doesn’t get)
+  if (readAsXML && typeof attrValue === 'undefined' && attr.customAssign !== '' && !(uidAttr && attrName.includes(uidAttr))) {
     attrValue = '';
   }
 
