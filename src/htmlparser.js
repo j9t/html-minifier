@@ -486,6 +486,8 @@ export class HTMLParser {
     let hasUnknownElements = false;
     let hasBlockTable = false;
     let hasFrameset = false;
+    // Whether `</body>` or `</html>` closed others, which browsers leave open
+    let hasOpenBehindBody = false;
     // What only `selfClosingSlash` closes, and browsers leave open, with the index of the
     // namespace switch it’s first in
     /** @type {Map<string, number>} */
@@ -678,7 +680,8 @@ export class HTMLParser {
       const source = sourceOf(fullHtml.slice(pos, end));
       if (!source) return false;
       const close = findEndTagClose(source, 0);
-      if (close === -1 || RE_MARKUP_WITHIN.test(source.slice(close + 1))) return keepsApart();
+      // What `annotation-xml` holds depends on its attributes, which a block may change or cut off
+      if (close === -1 || RE_MARKUP_WITHIN.test(source.slice(close + 1)) || match.lowerTagName === 'annotation-xml') return keepsApart();
       // Browsers read a slash behind the end of the tag as text, and one in a value as part of it
       if (match.unarySlash && isNamespaceSwitch(match.lowerTagName) && (close < source.length - 1 || readTagText(source, 0).endsInValue)) return keepsApart();
       if (match.attrs.some(holdsOwnQuote) || opensQuote(match)) {
@@ -881,6 +884,8 @@ export class HTMLParser {
       }
       const { lowerTagName } = match;
       if (handler.holdsFrameset && keepsFramesetStart(lowerTagName)) return true;
+      // Browsers read these as MathML only right in an element like `mtext`
+      if (slashedElements.size && (lowerTagName === 'mglyph' || lowerTagName === 'malignmark')) return keepsRestMisnested(lowerTagName);
       if (!parent || (!parent.context && pos > fallbackEnd)) return false;
       const { inForeign, run, selectIndex } = parent.context ?? contextPlain;
       let { pScope } = parent;
@@ -927,7 +932,7 @@ export class HTMLParser {
     // For the end tag at `pos`
     const keepsRestEnd = (/** @type {string} */ name) => {
       if ((hasUnknownElements || handler.holdsFrameset) && isEndUnclear(lowercase(name))) return keepsApart();
-      if (countBlockElements('template') && /^(?:br|p)$/i.test(name)) return keepsApart();
+      if ((countBlockElements('template') || (joinedIndex !== -1 && stack[joinedIndex]?.joined)) && /^(?:br|p)$/i.test(name)) return keepsApart();
       if (slashedElements.size && keepsSlashedEnd(lowercase(name))) return true;
       const top = stack[stack.length - 1];
       const inFallback = pos <= fallbackEnd;
@@ -939,11 +944,14 @@ export class HTMLParser {
       const lowerTagName = lowercase(name);
       const target = findEndTagTarget(lowerTagName);
       if (target !== -1 && (target < selectIndex || (target < findTag('template') && lowerTagName !== 'form') || (inFallback && target < fallbackIndex))) return keepsRestMisnested('/' + lowerTagName);
+      // They end a `caption` there with it
+      if (target === -1 && lowerTagName === 'table' && findTag('template') !== -1) return keepsRestMisnested('/' + lowerTagName);
       if (!inForeign) return false;
       // Browsers ignore an `html` in there, which so is no boundary to them
       if (target === -1 && findTag(lowerTagName) !== -1 && findTag('html') > findTag(lowerTagName)) return keepsRestMisnested('/' + lowerTagName);
       let { run } = top.context ?? contextPlain;
       if (target === -1) {
+        if (hasOpenBehindBody) return keepsRestMisnested('/' + lowerTagName);
         if (slashedElements.has(lowerTagName) && slashedElements.get(lowerTagName) !== (top.context ?? contextPlain).switchIndex) return keepsRestMisnested('/' + lowerTagName);
         // Without a `table`, browsers ignore table parts, which closed nothing for them then, while
         // a `template` may hold these, which the end tags of others close
@@ -959,6 +967,8 @@ export class HTMLParser {
         while (index >= 0 && namespaceInside(stack[index])) index--;
         run = stack[index]?.context?.run ?? 0;
       }
+      // They ignore this end tag with an HTML element open in there, which a slash doesn’t close
+      if (slashedElements.size && stack[target]?.namespace && !namespaceInside(stack[target]) && /<[a-z]/i.test(fullHtml.slice(pos))) return keepsRestMisnested('/' + lowerTagName);
       return target < run && keepsRestMisnested('/' + lowerTagName);
     };
 
@@ -1589,13 +1599,20 @@ export class HTMLParser {
       return stackIndex >= Math.max(findTag('table'), findTag('template')) ? stackIndex : -1;
     }
 
+    // Whether browsers would read an end tag that the source lacks as more than the end
+    // of the element: A `</form>` allows for another `form`, which they otherwise ignore
+    // until then, and text behind a `</frameset>` is read differently
+    function needsOwnEnd(/** @type {(typeof stack)[number]} */ entry, /** @type {boolean} */ isImplied) {
+      return entry.lowerTag === 'p' ? pHoldingTable.has(entry) : isImplied && (entry.lowerTag === 'form' || entry.lowerTag === 'frameset') && !entry.namespace;
+    }
+
     function parseEndTagAt(/** @type {number} */ stackIndex, autoGenerated = true) {
       // Close all open elements up to `stackIndex` (mirrors `parseEndTag`’s core branch);
       // `end` handlers are synchronous—invoked without awaiting, as in `parseEndTag`
       for (let i = stack.length - 1; i >= stackIndex; i--) {
         const entry = /** @type {NonNullable<(typeof stack)[number]>} */ (stack[i]);
         if (handler.end && !entry.closed) {
-          handler.end(entry.tag, entry.attrs, autoGenerated, '', entry.lowerTag === 'p' && pHoldingTable.has(entry));
+          handler.end(entry.tag, entry.attrs, autoGenerated, '', needsOwnEnd(entry, true) || (i > stackIndex && isTablePart(stack[stackIndex]?.lowerTag ?? '') && !isTablePart(entry.lowerTag) && findTag('table') === -1));
         }
       }
       truncateStack(stackIndex);
@@ -2136,6 +2153,7 @@ export class HTMLParser {
       const rest = tag.length > tagName.length + 3 ? tag.slice(tagName.length + 2, -1) : '';
 
       const closesTop = stackIndex === stack.length - 1;
+      if (tag && !closesTop && stackIndex >= 0 && (lowerTagName === 'body' || lowerTagName === 'html')) hasOpenBehindBody = true;
       if (tag && !closesTop && stackIndex >= 0 && formattingElements.has(lowerTagName) && !stack[stackIndex]?.namespace && closeFormattingElement(stackIndex, rest)) {
         return lowerTagName;
       }
@@ -2153,7 +2171,7 @@ export class HTMLParser {
         for (let i = stack.length - 1; i >= stackIndex; i--) {
           const entry = stack[i];
           if (handler.end && !entry?.closed) {
-            handler.end(entry?.tag, entry?.attrs, i > stackIndex || !tag, i === stackIndex ? rest : '', entry?.lowerTag === 'p' && pHoldingTable.has(entry));
+            handler.end(entry?.tag, entry?.attrs, i > stackIndex || !tag, i === stackIndex ? rest : '', entry && needsOwnEnd(entry, tagName !== '' && (i > stackIndex || !tag)));
           }
         }
 

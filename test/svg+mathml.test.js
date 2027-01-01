@@ -370,6 +370,12 @@ describe('SVG and MathML', () => {
     }
   });
 
+  test('Omits no optional tag from before an SVG SVGO reads once that is written', async () => {
+    const options = { minifySVG: true, removeOptionalTags: true };
+    assert.strictEqual(await minify('<body><svg></svg></body>', options), '<body><svg/>');
+    assert.strictEqual(await minify('</tr><svg></svg><p>a', { ...options, collapseWhitespace: true, partialMarkup: true }), '</tr><svg/><p>a');
+  });
+
   test('Options that write markup no XML parser accepts stop at an SVG SVGO reads', async () => {
     // A valueless attribute is invalid XML, and costs the graphic its optimization
     assert.strictEqual(
