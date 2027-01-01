@@ -29,8 +29,10 @@ These are not:
 * Problems that require control over the options, which are trusted
 * Parse errors, unless they can be exploited
 
-If in doubt, report it privately. What turns out to be a bug is fixed as one, in a regular release and without an advisory, but with credit in the changelog.
+If in doubt, report it privately. What turns out to be a bug is fixed as one, in a regular release and without an advisory.
 
 ## Disclosure
 
 Confirmed vulnerabilities are fixed in a new release, and then published as a security advisory that credits the reporter, unless they prefer otherwise. Please keep details private until then, or for 90 days after your report if there’s no response.
+
+Reports with the same cause are usually published as one advisory, crediting everyone who reported it before the respective fix. CVE IDs are only requested for serious vulnerabilities (e.g., those that affect sanitized content with default options or a preset). There is no bug bounty.
