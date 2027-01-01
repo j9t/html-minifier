@@ -41,7 +41,7 @@ const ODD_MARKUP = ['x', ' ', '\n', '<!doctype html>', '<!x>', '<!>', '<?x>', '<
 const FRAGMENTS = ['<%%>', '<? ?>', '<%= a %>', '<% if (a) { %>', "<% a=' %>", '<% a=" %>', '<% class=c %>', '<%= a ? "b" : "c" %>'];
 const IGNORE = '<!-- htmlmin:ignore -->';
 // Where browsers read the comments as text
-const IGNORE_WITHIN = [`java${IGNORE}${IGNORE}script:alert(1)`, `${IGNORE}javascript:alert(1)${IGNORE}`, `text/java${IGNORE}${IGNORE}script`, `${IGNORE}a${IGNORE}`];
+const IGNORE_WITHIN = [`java${IGNORE}${IGNORE}script:alert(1)`, `${IGNORE}javascript:alert(1)${IGNORE}`, `text/java${IGNORE}${IGNORE}script`, `${IGNORE}a${IGNORE}`, `i${IGNORE}${IGNORE}mage`];
 // Few names, so that there are duplicates
 const ATTRIBUTES = ['onfocus', 'ONFOCUS', 'type', 'TYPE', 'class', 'style', 'method', 'title', 'encoding'];
 const VALUES = ['', '="]]>"', '="]]></b x="', '=""', '=" "', '=a', '="a"', '=text', '="get"', "='submit'", '=module', '="text/javascript"', '="text/html"', '="text&#47;html"', '="<!--"', "='><!--'", '="&lt;img src=x onerror=alert(1)&gt;"', '="&#39; onfocus=alert(1) x=&#39;"'];
@@ -122,7 +122,8 @@ function isSameValue(/** @type {string} */ tagName, /** @type {string} */ name, 
   // Later `html` and `body` tags add attributes that `removeEmptyAttributes` took from the first
   if (options.removeEmptyAttributes && /^(?:html|body)$/.test(tagName) && !valueBefore && !name.startsWith('on')) return true;
   // After a custom fragment, `/>` closes the tag, while browsers read `/` as part of a value
-  const valueKept = name === 'type' && !/^(?:button|input)$/.test(tagName) ? valueBefore : valueBefore.replaceAll(IGNORE, '');
+  const valueWithout = valueBefore.replaceAll(IGNORE, '');
+  const valueKept = name === 'type' && (!/^(?:button|input)$/.test(tagName) || /image|submit/i.test(valueWithout)) ? valueBefore : valueWithout;
   return [valueBefore, valueKept, valueKept.replace(/\/$/, '')].some(expected => normalize(name, expected) === normalize(name, value));
 }
 

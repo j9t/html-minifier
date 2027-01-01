@@ -754,7 +754,7 @@ If you have chunks of markup you would like preserved, you can wrap them with `<
 
 This also works in CSS, JavaScript, and JSON, in elements as well as in `style` and event handler attributes. The comment is the same there (`/* htmlmin:ignore */` has no meaning): `f('<!-- htmlmin:ignore -->a  b<!-- htmlmin:ignore -->')`. HM removes the comments, but without HM, they’d be part of the code and could break it, so only use this where HM runs.
 
-HM keeps the comments where browsers read them as text and removing them could make something run, load, or write template code (see [“Untrusted Content”](#untrusted-content)). Don’t use them in custom fragments (which stay as written), in values like `type`, `rel`, or `srcdoc`, or around `javascript:` URLs.
+Don’t use the comments in template blocks, in values like `type`, `rel`, or `srcdoc`, or around `javascript:` URLs, where HM may keep them for [security](#untrusted-content).
 
 The code around a block is minified where the block is part of a string or a value. A style sheet or script is kept as written as a whole (and reported through `log`) where that isn’t safe, as with a block between rules or statements, one in code or comments that minifying removes, or, in JavaScript, one outside of strings that is anything but JSON (e.g., uses variables, which may be renamed). To have the rest minified then, move what’s to be ignored to an element of its own.
 
@@ -818,77 +818,7 @@ If a template block holds the same quotes as the attribute value it’s in (`<a 
 
 Attributes behind a template block that stands between attributes (`<p <% if (a) { %> class="b" <% } %> id="c">`) are minified, but neither sorted nor deduplicated, as they may depend on the block.
 
-### Regex Options and Flags
-
-`customAttrAssign` and `customAttrSurround` patterns are merged into one attribute pattern which carries no flags of its own. `i` and `s` are written into each pattern’s source instead, so they survive the merge. `u`, `v`, and `m` cannot be, and none of them fails loudly when dropped: `u` and `v` only narrow what syntax is legal, so a source valid under either stays valid without it and quietly matches something else—a dropped `u` leaves `\p{L}` matching the literal text `p{L}`—while a dropped `m` leaves `^` and `$` matching at the ends of the input rather than of each line.
-
-A pattern is therefore refused with an error where the flag changes what its source matches—a property or code point escape, a character past the BMP, a character `i` folds by Unicode rules only while `u` is there (`/s/iu` matches `\u017F`, `/k/iu` matches `\u212A`), a `v` class that nests, subtracts, intersects, or holds strings, or—under `m`—an anchor whose meaning moves. A flag the source does not depend on, as in `/x=/u`, is left alone.
-
-Patterns given as strings, in a configuration file or on the command line, may be written either bare (`ng-class`) or delimited with flags (`/ng-class/i`).
-
-## Security
-
-### Untrusted Content
-
-HTML Minifier can’t tell template code from text that looks like it. If you minify rendered pages, which may contain text from other people, set `ignoreCustomFragments` to `[]`, so that `<%` and `%>` in such text have no meaning. If a template engine still processes the output, including one in the browser (e.g., Vue), only list that engine’s syntax instead.
-
-HM guards against delimiters and `<!-- htmlmin:ignore -->` comments in tags, attribute values, scripts, style sheets, and comments. Where a block starts in one of them and ends elsewhere, or stands between attributes with something like markup behind it, so that browsers read the markup differently, HM keeps everything from there on as written (and reports it through `log`). `<!-- htmlmin:ignore -->` comments also stay where, only without them, a value is a `javascript:` URL, or may change what runs (e.g., `type` or `srcdoc`), and where they stand in custom fragments, or split one’s opening delimiter or the end of a CDATA section. HM doesn’t check whether addresses lead elsewhere without them. The same goes for blocks in regular text that hold markup like an opening `<svg>` or `<textarea>`, though not from the block on, but from where browsers may find other tags, attributes, or text than HM. Until there, HM minifies as if the block held no markup (which includes whitespace). This doesn’t cover delimiters in regular text otherwise, which patterns of your own may match without a `<` (e.g., `{{ … }}`).
-
-The safest option is to minify after all template engines have run, as nothing can then turn text into template code.
-
-If a template engine runs after HM, text may hold that engine’s syntax in escaped form (e.g., `&lt;%`, `\x3c%`, or `&#36;name`). HM keeps it escaped in two cases:
-
-* Where your `ignoreCustomFragments` patterns match it. **Make sure they cover all of the engine’s syntax**, including short forms like `$name`, `@name`, or `{name}` (see [“Custom Fragment Examples”](#custom-fragment-examples)).
-* Where text or attribute values hold `!`, `#`, `$`, `@`, `[`, or `{` as character references (e.g., `&#36;name` for `$name`), whatever the engine. HM leaves these as they are, except in SVG with `minifySVG`.
-
-Without a matching pattern, HM may therefore turn escapes in scripts, style sheets, and JSON into template code (e.g., `"\x24name"`, with `minifyJS`), and join what comments or empty elements separate (e.g., `$<!-- -->name`, with `removeComments`). It also keeps some distinctive delimiters escaped there (e.g., `<%`, `{{`, or `${`), but as it can’t know what processes its output, don’t rely on this.
-
-Keeping syntax escaped may leave some code and values as written (even where functions of your own return something else). It doesn’t cover what functions of your own return for `minifyURLs`.
-
-EJS removes `%>` when there’s no `<%` before it. In files that contain `<%`, HM therefore keeps tags from ending in `%>` (`<p style=width:50% >`). If you run EJS on files without any `<%` (e.g., static partials), don’t use `removeAttributeQuotes`.
-
-**Important:** HM is no sanitizer. Escape or sanitize untrusted content before it gets into a page.
-
-### ReDoS Protection
-
-You can use `ignoreCustomFragments` to hand HTML Minifier a regular expression to run against your documents. This is also where a regular expression denial of service (ReDoS) could originate:
-
-* Matching without backtracking: A pattern that wraps an any-character or negated-class body in literal delimiters—`<%[\s\S]*?%>` or `\{\{[^}]*?\}\}`, and every other shape below—is matched by scanning for those delimiters in linear time, with no regular expression involved. Patterns of other shapes run as regular expressions, one per pattern, so each keeps its own flags.
-
-* Pattern detection: HM warns about the shapes that backtrack catastrophically—an unlimited quantifier over a group that itself contains a quantifier that can vary (`(a+)+`, `(a?)+`) or alternation (`(a|b)*`), and two unbounded repeats that can consume the same character with only atoms matching empty between them (`.*.*`, `[a]*a*`, `\w*\d*`, `a*b*a*`).
-
-  A group is no wall: It counts by what its body can match, and repeats meet across its boundary, so `\s*(\w*)\s*` and `(a*)a*` are flagged like `\s*\w*\s*` and `a*a*`. A lookaround backtracks nothing, so `(?=a*)a*` passes. A fixed count does not vary, so `(?:a{4})+` passes; repeats that share no character leave nothing ambiguous to split, so `\s*\S*` passes. A pattern is read the way its own flags make it match, so `/.*\n*/s` and `/[a]*A*/i` are flagged where those same sources without the flags are not. Under `v`, a class that nests reads as the union it is, while one that subtracts (`--`) or intersects (`&&`) is left unread and passes.
-
-  These are also shapes a linear scan cannot stand in for. `strictCustomFragments` refuses them with an error instead, which is worth enabling where the patterns or the input are not entirely under your control. A pattern longer than 10,000 characters or nested more than 50 groups deep is judged risky without being analyzed further, so that reading the pattern cannot itself become the expensive step. The check reads shapes, not languages: It warns about the common ones rather than proving a pattern linear, and misses repeats that overlap only across whole subexpressions (`(ab)*(abab)*`). **Treat a pattern that passes as unflagged, not as vetted.**
-
-* Input length limits: The `maxInputLength` option allows you to set a maximum input size to prevent processing of excessively large inputs that could cause performance issues.
-
-**Important:** A single unlimited quantifier is not one of those shapes: `[\s\S]*?` running up to a literal terminator matches in linear time, and it is how HM’s defaults are written. Bounds are still worth adding where you know the maximum length of a fragment, since they cap how far a failing match can scan.
-
 #### Custom Fragment Examples
-
-**Safe patterns:**
-
-```js
-ignoreCustomFragments: [
-  /<%[\s\S]*?%>/,                // Lazy scan up to a literal terminator
-  /<\?php[\s\S]{0,5000}?\?>/,    // PHP with explicit bounds
-  /\{\{[^}]{0,1000}\}\}/          // Handlebars without nested braces
-]
-```
-
-**Unsafe patterns** (these trigger warnings):
-
-```js
-ignoreCustomFragments: [
-  /<%(\s|\S)*?%>/,               // Unlimited quantifier over an alternating group
-  /\{\{([^}]+)+\}\}/,            // Nested unlimited quantifiers
-  /<!--[\s\S]*[\s\S]*-->/,       // Two unbounded repeats in a row
-  /<%\w*\d*%>/                   // Two unbounded repeats over overlapping sets
-]
-```
-
-**Template engine configurations:**
 
 ```js
 // Vue.js
@@ -954,6 +884,57 @@ As quoting differs between shells (the above is for Bash, Zsh, and the like), a 
 
 ```text
 \{%[\s\S]{0,1000}?%\} \{\{[\s\S]{0,1000}?\}\}
+```
+
+### Regex Options and Flags
+
+`customAttrAssign` and `customAttrSurround` patterns are merged into one attribute pattern which carries no flags of its own. `i` and `s` are written into each pattern’s source instead, so they survive the merge. `u`, `v`, and `m` cannot be, and none of them fails loudly when dropped: `u` and `v` only narrow what syntax is legal, so a source valid under either stays valid without it and quietly matches something else—a dropped `u` leaves `\p{L}` matching the literal text `p{L}`—while a dropped `m` leaves `^` and `$` matching at the ends of the input rather than of each line.
+
+A pattern is therefore refused with an error where the flag changes what its source matches—a property or code point escape, a character past the BMP, a character `i` folds by Unicode rules only while `u` is there (`/s/iu` matches `\u017F`, `/k/iu` matches `\u212A`), a `v` class that nests, subtracts, intersects, or holds strings, or—under `m`—an anchor whose meaning moves. A flag the source does not depend on, as in `/x=/u`, is left alone.
+
+Patterns given as strings, in a configuration file or on the command line, may be written either bare (`ng-class`) or delimited with flags (`/ng-class/i`).
+
+## Security
+
+### Untrusted Content
+
+Minifying your own content is generally safe. When pages also hold content from other people, like comments or profiles, **note that HM is no sanitizer**: Escape or sanitize such content before it gets into a page. HM is built to keep it harmless then; if you find a case where it doesn’t, please [report it](SECURITY.md).
+
+With template engines, there’s more to consider, as HM can’t tell template code from text that looks like it:
+
+* **Minify after all template engines have run**, if you can, and set `ignoreCustomFragments` to `[]`. Nothing can then turn text into template code.
+* **If an engine runs after HM** (including one in the browser, like Vue), make sure `ignoreCustomFragments` covers all of its syntax, including short forms like `$name`, `@name`, or `{name}` (see [“Custom Fragment Examples”](#custom-fragment-examples)). Where such syntax is escaped (e.g., `&lt;%` or `\x3c%`), HM then keeps it escaped. Without a matching pattern, this only goes for `!`, `#`, `$`, `@`, `[`, and `{` as character references in text and attribute values (e.g., `&#36;name`), except in SVG with `minifySVG`. It doesn’t cover what functions of your own return for `minifyURLs`.
+* **If you run EJS on files without any `<%`** (e.g., static partials), don’t use `removeAttributeQuotes`, as EJS removes `%>` there.
+
+Where template blocks or `<!-- htmlmin:ignore -->` comments make it unclear how browsers read the markup, HM keeps the affected part as written, and reports larger parts through `log`. HM doesn’t check whether removing these comments changes where a link leads.
+
+### ReDoS Protection
+
+Some regular expressions take extremely long on certain input (ReDoS). HM’s defaults should be safe. For `ignoreCustomFragments` patterns of your own:
+
+* **Use simple patterns:** an opening delimiter, anything, and a closing delimiter, like `<%[\s\S]*?%>` or `\{\{[^}]*?\}\}`. HM matches these in linear time, without running a regular expression.
+* **Take warnings seriously:** HM warns about patterns with nested or adjacent unlimited quantifiers, like `(a+)+` or `.*.*`, and about patterns too long or too deeply nested to check. `strictCustomFragments` rejects them instead, which is worth enabling if others can change the patterns. HM doesn’t find every risky pattern, so **no warning doesn’t mean that a pattern is safe**.
+* **Set limits:** For other patterns, use bounds like `{0,1000}`, and set `maxInputLength` if you process content from others.
+
+**Safe patterns:**
+
+```js
+ignoreCustomFragments: [
+  /<%[\s\S]*?%>/,               // Lazy scan up to a literal terminator
+  /<\?php[\s\S]{0,5000}?\?>/,   // PHP with explicit bounds
+  /\{\{[^}]{0,1000}\}\}/        // Handlebars without nested braces
+]
+```
+
+**Unsafe patterns** (these trigger warnings):
+
+```js
+ignoreCustomFragments: [
+  /<%(\s|\S)*?%>/,              // Unlimited quantifier over an alternating group
+  /\{\{([^}]+)+\}\}/,           // Nested unlimited quantifiers
+  /<!--[\s\S]*[\s\S]*-->/,      // Two unbounded repeats in a row
+  /<%\w*\d*%>/                  // Two unbounded repeats over overlapping sets
+]
 ```
 
 ## Working on HTML Minifier

@@ -2914,7 +2914,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         }
         svgDepth++;
       }
-      if (svgDepth > 0 && options.minifySVG && isStyleChangedBySVGO(findAttr(attrs, 'style')?.value ?? '')) svgKeepsWritten = true;
+      if (svgDepth > 0 && options.usesSVGO && isStyleChangedBySVGO(findAttr(attrs, 'style')?.value ?? '')) svgKeepsWritten = true;
       if (svgDepth > 0 && !svgKeepsTypes && (lowerTag === 'style' || lowerTag === 'script')) {
         const type = findAttr(attrs, 'type');
         svgKeepsTypes = type !== undefined && (lowerTag === 'style' ? !isStyleLinkTypeAttribute(type.value) : isScriptTypeChangedBySVGO(type.value));

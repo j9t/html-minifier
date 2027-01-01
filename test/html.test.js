@@ -8325,6 +8325,25 @@ describe('HTML', () => {
     }
   });
 
+  test('Does not turn other `input` and `button` elements into image and submit buttons', async () => {
+    // An unknown `type` makes a text field, while images load, and both may run a `formaction`
+    const marker = '<!-- htmlmin:ignore -->';
+    const pair = marker + marker;
+    for (const input of [
+      `<input type="i${pair}mage" src="x" onerror="alert(1)">`,
+      `<input type="${marker}image${marker}" src="x" onerror="alert(1)">`,
+      `<input type="&#105;m${pair}age" src="x" onerror="alert(1)">`,
+      `<INPUT type="SUB${pair}MIT" formaction="javascript:alert(1)">`,
+      `<button type="sub${pair}mit" command="a" commandfor="b" formaction="javascript:alert(1)">c</button>`,
+      '<input type=" image" src="x" onerror="alert(1)">',
+      '<input type="submit " formaction="javascript:alert(1)">',
+      '<button type="submit " command="a" commandfor="b" formaction="javascript:alert(1)">c</button>'
+    ]) {
+      assert.strictEqual(await minify(input, { caseSensitive: true }), input);
+      assert.strictEqual(await minify(input, { caseSensitive: true, collapseAttributeWhitespace: true }), input);
+    }
+  });
+
   test('Removes `htmlmin:ignore` comments in values that stay harmless', async () => {
     const marker = '<!-- htmlmin:ignore -->';
     for (const [before, value, after] of [

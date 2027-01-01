@@ -119,8 +119,12 @@ class OpenElementStack {
 // Characters that the keys and values of a cache may hold in total (one or two bytes each)
 const MAX_CACHE_LENGTH = 32 * 1024 * 1024;
 
-const lengthOfEntry = (/** @type {string} */ key, /** @type {unknown} */ value) =>
-  key.length + (typeof value === 'string' ? value.length : 0);
+const lengthOfEntry = (/** @type {string} */ key, /** @type {unknown} */ value) => {
+  if (typeof value === 'string') return key.length + value.length;
+  // Minified CSS comes with warnings
+  const { css = '', warnings = [] } = /** @type {{css?: string, warnings?: string[]}} */ (value);
+  return warnings.reduce((length, warning) => length + warning.length, key.length + css.length);
+};
 
 // LRU cache for strings and promises
 

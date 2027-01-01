@@ -273,11 +273,12 @@ describe('Caches', () => {
   });
 
   test('Bounds the cache by size, not only by number of entries', async () => {
-    const before = getCacheStats().css.size;
     for (let i = 0; i < 40; i++) {
       await minify(`<style>a{--b:"${i}${'x'.repeat(900000)}"}</style>`, { minifyCSS: true });
     }
-    assert.ok(getCacheStats().css.size < before + 40);
+    // Source and result of each entry, which have displaced all smaller ones
+    const { size } = getCacheStats().css;
+    assert.ok(size > 1 && size * 2 * 900000 <= 32 * 1024 * 1024, `${size} entries`);
   });
 
   test('Minifies oversized CSS input (>1 MB) normally but never caches it', async () => {

@@ -497,6 +497,8 @@ function isExecutableScript(tag, attrs) {
 
 // Attributes that decide whether something runs or applies (or, for `srcdoc`, hold markup)
 const attributesDeciding = new Set(['attributename', 'http-equiv', 'language', 'rel', 'sandbox', 'shadowrootmode', 'srcdoc', 'type']);
+// Elements whose unknown types aren’t those that load images or submit
+const RE_CONTROL = /^(?:button|input)$/i;
 // Within lists, too, as in `values`; browsers drop line breaks and tabs
 const RE_SCRIPT_URL = /(?:^|[;=])[\0-\x20]*javascript:/i;
 const RE_DATA_URL = /^[\0-\x20]*data:/i;
@@ -512,7 +514,9 @@ const RE_DATA_URL = /^[\0-\x20]*data:/i;
  */
 function runsWithoutIgnoreComments(tag, name, value, valueOut, decode) {
   const nameLower = name.toLowerCase();
-  if (attributesDeciding.has(nameLower)) return nameLower !== 'type' || !/^(?:button|input)$/i.test(tag);
+  // Other types of buttons and fields are harmless
+  if (nameLower === 'type' && RE_CONTROL.test(tag)) return /image|submit/i.test(decode(valueOut));
+  if (attributesDeciding.has(nameLower)) return true;
   const isScriptURL = (/** @type {string} */ text) => {
     const url = decode(text).replace(/[\t\n\r]+/g, '');
     return RE_SCRIPT_URL.test(url) || (tag.toLowerCase() === 'script' && RE_DATA_URL.test(url));
@@ -913,7 +917,7 @@ function canCollapseAttributeWhitespace(tag, attrName, attrValue, options) {
   return Boolean(options.collapseAttributeWhitespace) && !collapseAttributeWhitespaceExempt.has(attrName) &&
     !(attrName === 'value' && valueWhitespaceExemptElements.has(tag)) &&
     !(attrName.toLowerCase() === 'encoding' && tag.toLowerCase() === 'annotation-xml') &&
-    !(tag === 'style' && attrName === 'type') && !(tag === 'script' && attrName === 'language') &&
+    !(attrName.toLowerCase() === 'type' && (tag === 'style' || RE_CONTROL.test(tag))) && !(tag === 'script' && attrName === 'language') &&
     !(attrName.toLowerCase() === 'style' && isStyleWhitespaceUnclear(attrValue));
 }
 

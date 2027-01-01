@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * Fixed `minifyCSS` applying CSS in `style` and `media` attributes that browsers ignored before, as it’s in or behind braces (e.g., `color:red}*{position:fixed`) (thanks [@prateek-0490](https://github.com/prateek-0490)); such values are now left as written
 * Fixed `minifyCSS` adding a `}` to `style` attributes that end in an unclosed string or URL, or an escape (e.g., `--a:'b` became `--a:"b}"`)
 * Fixed `minifySVG` changing whitespace in `style` attributes that CSS depends on, in strings and after escapes, which could apply declarations that browsers ignored before; such `svg` elements now skip SVGO
+* Fixed `collapseAttributeWhitespace` trimming `type` on `input` and `button` elements, which could turn text fields into buttons (e.g., `<input type=" image">`, which browsers read as a text field)
 * Fixed the caches for minified CSS, JavaScript, SVG, and URLs growing to gigabytes in long-running processes that minify many large style sheets, scripts, or URLs; they’re now limited by size, too
 
 ## [5.8.8] - 2027-01-01

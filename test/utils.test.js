@@ -67,6 +67,19 @@ describe('Utils', () => {
       assert.strictEqual(cache.stats().size, 0);
     });
 
+    test('Counts the strings of minified CSS as well', () => {
+      const cache = new LRU(10, 20);
+      cache.set('a', { css: 'x'.repeat(6), warnings: ['x', 'xx'] });
+      cache.set('b', { css: 'x'.repeat(9), warnings: [] });
+      assert.strictEqual(cache.stats().size, 2);
+      cache.set('c', 'x');
+      assert.strictEqual(cache.get('a'), undefined);
+      assert.strictEqual(cache.stats().size, 2);
+      cache.delete('b');
+      cache.delete('c');
+      assert.strictEqual(cache.length, 0);
+    });
+
     test('Reflects eviction in the `stats()` size once the limit is exceeded', () => {
       const cache = new LRU(2);
       cache.set('a', 1);
