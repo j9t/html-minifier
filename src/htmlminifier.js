@@ -735,7 +735,8 @@ const RE_START_TAG_NAME = /^<([^\s/>]+)/;
 const RE_LEADING_WHITESPACE = /^[ \t\n\r\f]/;
 const RE_END_TAG = /^<\//;
 const RE_WHITESPACE_ONLY = /^\s+$/;
-const RE_TABS = /\t/g;
+const RE_TAB_START = /^\t/;
+const RE_TAB_END = /\t$/;
 const RE_TRAILING_WHITESPACE = /\s$/;
 const RE_LINE_BREAK = /[\n\r]/;
 const RE_LINE_BREAK_BLANKS_END = /(?:\r\n?|\n)[ \t\f]*$/;
@@ -1383,6 +1384,23 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // Custom fragment and `htmlmin:ignore` placeholders hold these
   const markers = [uidAttr, uidIgnore].filter(marker => marker !== undefined);
 
+  // Whitespace after a placeholder without the padding of it, and of a placeholder that follows
+  function unpadSuffix(/** @type {string} */ suffix, /** @type {string} */ str, /** @type {number} */ end) {
+    const rest = suffix.replace(RE_TAB_START, '');
+    return str.startsWith(/** @type {string} */ (uidAttr), end) ? rest.replace(RE_TAB_END, '') : rest;
+  }
+
+  // Put a custom fragment’s own whitespace in place of its placeholder’s padding; where that is
+  // gone, the minifier wrote the whitespace (e.g., by sorting), needed if the fragment has none
+  function restorePrefix(/** @type {string} */ prefix, /** @type {string} */ leading) {
+    return prefix.endsWith('\t') ? prefix.slice(0, -1) + leading : leading || prefix;
+  }
+
+  function restoreSuffix(/** @type {string} */ suffix, /** @type {string} */ trailing, /** @type {string} */ str, /** @type {number} */ end) {
+    const rest = unpadSuffix(suffix, str, end);
+    return suffix.startsWith('\t') ? trailing + rest : trailing || rest;
+  }
+
   // Find the custom fragments (of those with placeholders in the text) that the text extends
   function findExtended(/** @type {string} */ str) {
     const pieces = [''];
@@ -1390,8 +1408,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     let position = 0;
     for (const uidMatch of str.matchAll(/** @type {RegExp} */ (uidPattern))) {
       const [whole, leading, trailing, start] = ignoredCustomMarkupChunks[+(uidMatch[2] ?? 0)] ?? ['', '', '', 0];
-      pieces[pieces.length - 1] += str.slice(position, uidMatch.index) + ((uidMatch[1] ?? '').replace(RE_TABS, '') || leading);
-      pieces.push(whole.slice(leading.length, whole.length - trailing.length), (uidMatch[3] ?? '').replace(RE_TABS, '') || trailing);
+      pieces[pieces.length - 1] += str.slice(position, uidMatch.index) + restorePrefix(uidMatch[1] ?? '', leading);
+      pieces.push(whole.slice(leading.length, whole.length - trailing.length), restoreSuffix(uidMatch[3] ?? '', trailing, str, uidMatch.index + uidMatch[0].length));
       starts.push(start);
       position = uidMatch.index + uidMatch[0].length;
     }
@@ -2320,7 +2338,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
               trimTrailingWhitespace(tagIndex - 1, 'br');
             }
           } else if (inlineSets.withinEither.has(textPrevTag)) {
-            text = collapseWhitespace(text, options, RE_ENDS_COLLAPSIBLE.test(currentChars), false, false, stackNoCollapseWhitespace.length > 0);
+            text = collapseWhitespace(text, options, RE_ENDS_COLLAPSIBLE.test(currentChars) && startsWithWhitespace(text), false, false, stackNoCollapseWhitespace.length > 0);
           }
         }
         if (textPrevTag || textNextTag) {
@@ -2477,11 +2495,13 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       output.mergeRecord.key = null;
     }
     if (uidPattern && options.collapseWhitespace && stackNoTrimWhitespace.length) {
-      text = text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ match, /** @type {string} */ _prefix, /** @type {string} */ index) {
+      text = text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ match, /** @type {string} */ prefix, /** @type {string} */ index, /** @type {string} */ suffix, /** @type {number} */ offset, /** @type {string} */ string) {
         const chunks = ignoredCustomMarkupChunks[+index];
         if (!chunks) return match;
         const [whole, leading, trailing] = chunks;
-        return leading + delimitFragment(+index, whole.slice(leading.length, whole.length - trailing.length)) + trailing;
+        return restorePrefix(prefix, leading) +
+          delimitFragment(+index, whole.slice(leading.length, whole.length - trailing.length)) +
+          restoreSuffix(suffix, trailing, string, offset + match.length);
       });
     }
     currentChars = appendChars(currentChars, String(text));
@@ -3646,25 +3666,26 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         const leading = chunks[1] ?? '';
         const trailing = chunks[2] ?? '';
         const fragment = delimitFragment(+index, chunks[0].slice(leading.length, chunks[0].length - trailing.length));
+        const end = offset + match.length;
         const inCode = customMarkupInCode.has(+index);
         if (inCode || (customMarkupVerbatim.has(+index) && options.collapseWhitespace)) {
           const trim = !inCode && Boolean(options.trimCustomFragments);
-          return restoreVerbatimFragmentSide(prefix, leading, trim, true) + fragment + restoreVerbatimFragmentSide(suffix, trailing, trim, false);
+          return (!inCode && prefix ? restorePrefix(prefix, leading) : restoreVerbatimFragmentSide(prefix, leading, trim, true)) +
+            fragment +
+            (!inCode && suffix ? restoreSuffix(suffix, trailing, string, end) : restoreVerbatimFragmentSide(suffix, trailing, trim, false));
         }
         if (!options.collapseWhitespace) {
-          // The fragment took the whitespace around it along, so other whitespace here was
-          // written by the minifier (e.g., by sorting) and is needed where the fragment has none
-          return (chunks[1] ? '' : prefix.replace(RE_TABS, '')) + leading + fragment + trailing + (chunks[2] ? '' : suffix.replace(RE_TABS, ''));
+          return restorePrefix(prefix, leading) + fragment + restoreSuffix(suffix, trailing, string, end);
         }
         const inTag = customMarkupInTags.has(+index);
         const keep = inTag || !options.trimCustomFragments;
         // The padding tabs are whitespace to the minifier, so where one is gone, the
         // minifier removed the whitespace, which makes it safe to trim
         const trimLeading = !keep && prefix === '';
-        const trimTrailing = inTag ? string.charCodeAt(offset + match.length) === 62 /* > */ : !keep && suffix === '';
-        return restoreFragmentSide(prefix.replace(RE_TABS, '') + leading, trimLeading, true) +
+        const trimTrailing = inTag ? string.charCodeAt(end) === 62 /* > */ : !keep && suffix === '';
+        return restoreFragmentSide(prefix.replace(RE_TAB_END, '') + leading, trimLeading, true) +
           fragment +
-          restoreFragmentSide(suffix.replace(RE_TABS, '') + trailing, trimTrailing, false);
+          restoreFragmentSide(unpadSuffix(suffix, string, end) + trailing, trimTrailing, false);
       });
     }
     : identity, uidIgnore

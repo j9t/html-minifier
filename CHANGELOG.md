@@ -4,6 +4,14 @@ As of version 5.0.0, all notable changes to HTML Minifier (HM) are documented in
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+* Fixed whitespace next to template blocks getting lost where removing or decoding markup puts it there, which could join words
+  - This affected tabs next to removed comments and empty elements, and tabs written as character references (e.g., with `removeComments`, `<%= a %><!--x-->⇥b` became `<%= a %>b`, where `⇥` is a tab)
+  - It also affected other whitespace where the template block had some of its own, and in elements like `pre` and `textarea` with `collapseWhitespace` and `decodeEntities`
+
 ## [5.8.10] - 2027-01-02
 
 ### Fixed

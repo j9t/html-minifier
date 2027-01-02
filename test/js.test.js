@@ -764,6 +764,7 @@ describe('JS', () => {
       ['f("<?= $a ?>"?1:2)', '?1:2'],
       ['if ("<?= $a ?>" === "1") { g() }', 'g()'],
       ['switch ("<?= $a ?>") { case "a": g() }', 'g()'],
+      ['switch ("<?= $a ?>") { case "a": g(); break; case "b": h(); break; default: i() }', 'g()'],
       ['(function () { var a = "<?= $a ?>"; if (a === "b") { g() } f(a) })()', 'g()'],
       ['(function () { const a = "<?= $a ?>"; f(a, a.length) })()', '.length']
     ];
