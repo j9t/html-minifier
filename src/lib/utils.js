@@ -181,12 +181,21 @@ class LRU {
 // minified normally but never stored in a minification cache, as it would displace many others
 const MAX_CACHE_ENTRY_SIZE = 1024 * 1024; // 1 MB
 
-/** @param {string} value */
+/**
+ * Create a random ID that a value doesn’t hold, always of the same characters, as Terser picks
+ * names by how often characters occur
+ * @param {string} value
+ */
 function uniqueId(value) {
   let id;
   do {
-    id = 'u' + crypto.randomUUID().replace(/-/g, '');
-  } while (~value.indexOf(id));
+    const ranks = [...crypto.getRandomValues(new Uint32Array(32))];
+    id = 'u' + [...'0123456789abcdef0123456789abcdef']
+      .map((char, i) => ({ char, rank: ranks[i] ?? 0 }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ char }) => char)
+      .join('');
+  } while (value.includes(id));
   return id;
 }
 

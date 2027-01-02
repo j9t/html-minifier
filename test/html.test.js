@@ -8128,6 +8128,49 @@ describe('HTML', () => {
     }
   });
 
+  // The patterns are those the README recommends, where matches may go on
+  test('Keeps text from extending the template blocks it follows', async () => {
+    const razor = [/@\*[\s\S]*?\*@/, /@\{[^}]*?\}/, /@(?:[a-z_][\w.]*)?(?:\s*\([^)]{0,1000}\))?/i];
+    const velocity = [/\$!?\{?[a-z][\w.]*(?:\([^)]{0,1000}\))?/i];
+    const decode = { decodeEntities: true };
+    const comments = { removeComments: true };
+    const css = { minifyCSS: true };
+    const js = { minifyJS: true };
+    for (const [ignoreCustomFragments, input, options, output = input] of /** @type {Array<[RegExp[], string, object, string?]>} */ ([
+      [razor, '<p>@&#40;40+2)</p>', decode],
+      [razor, '<p>@&#68;ummyMarker</p>', decode],
+      [razor, '<p>@if &#40;a)</p>', decode],
+      [razor, '<p>@if (a&#41;</p>', decode, '<p>@if &#40;a)</p>'],
+      [razor, `<p>@(${'a'.repeat(900)}&#41;</p>`, decode, `<p>@&#40;${'a'.repeat(900)})</p>`],
+      [razor, '<p title="@&#40;40+2)">x</p>', decode],
+      [razor, '<p>@<!-- a -->(40+2)</p>', comments, '<p>@&#40;40+2)</p>'],
+      [razor, '<p>@<!-- htmlmin:ignore --><!-- htmlmin:ignore -->(40+2)</p>', comments, '<p>@&#40;40+2)</p>'],
+      [razor, '<p>@<b></b>(40+2)</p>', { removeEmptyElements: true }, '<p>@&#40;40+2)</p>'],
+      [velocity, '<p>$a&#46;b</p>', decode],
+      [velocity, '<p>$a$b&#46;c $d&#46;e &copy;</p>', decode, '<p>$a$b&#46;c $d&#46;e ©</p>'],
+      [velocity, '<title>$a&#46;b</title>', decode],
+      [velocity, '<textarea>$a&#46;b</textarea>', { ...decode, collapseWhitespace: true }],
+      [velocity, '<svg><text>$a&#46;b</text></svg>', { minifySVG: true }],
+      [velocity, '<p>$a<!-- a -->.b</p>', { ...comments, maxLineLength: 10 }, '<p\n>$a&#46;b</p>'],
+      [velocity, '<p onclick="f( \'$a&#46;b\' )">x</p>', js, '<p onclick="f(\'$a&#46;b\')">x</p>'],
+      [velocity, '<p onclick="f( \'$a\\x2eb\' )">x</p>', js],
+      [velocity, '<p style="--a: \'$a&#46;b\'">x</p>', css],
+      [velocity, '<script>f( "$a\\x2eb" )</script>', js],
+      [velocity, '<style>a::after{content: "$a\\2e b"}</style>', css],
+      // Characters that a numeric reference would change
+      [[/\$[^\s<]+/], '<p>$a<!-- a -->\u0080</p>', comments, '<p>$a\u0080</p>'],
+      [[/\$[^\s<&]+/], '<p title="$a&#129;">x</p>', decode],
+      // Template code and text that don’t touch, or that did before
+      [velocity, '<p>$a<!-- a -->$b</p>', comments, '<p>$a$b</p>'],
+      [velocity, '<p>$a &amp; &#98; $b.c</p>', decode, '<p>$a & b $b.c</p>'],
+      [velocity, '<script>f( "$a.b", b )</script>', js, '<script>f("$a.b",b)</script>']
+    ])) {
+      const result = await minify(input, { ...options, ignoreCustomFragments });
+      assert.strictEqual(result, output);
+      assert.strictEqual(await minify(result, { ...options, ignoreCustomFragments }), output);
+    }
+  });
+
   test('Keeps text from forming closing template delimiters, which EJS removes anywhere', async () => {
     const js = { minifyJS: true };
     const css = { minifyCSS: true };

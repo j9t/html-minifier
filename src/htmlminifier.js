@@ -103,7 +103,7 @@ import { closeTag, decodeAroundSpecial, escapeDelimiters, escapeJunction, escape
 import { declinesMinify, processOptions } from './lib/options.js';
 import { OutputBuffer } from './lib/output.js';
 import { canScriptFollow, canStyleSheetsJoin, getMergeKey, holdsHashbang, isStrictScript, joinScripts, joinStyleSheets } from './lib/merging.js';
-import { guardPlaceholders, replaceCustomFragments, toFragment } from './lib/fragments.js';
+import { findExtendedFragments, guardPlaceholders, replaceCustomFragments, toFragment } from './lib/fragments.js';
 
 /** @import { MergeRecord } from './lib/output.js' */
 /** @import { ProcessedOptions } from './lib/options.js' */
@@ -1162,7 +1162,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // by where in `buffer` it went
   /** @type {Array<string | number>} */
   const ignoredMarkupCollapsing = [];
-  /** @type {Array<[string, string, string]>} */
+  // Custom fragments with the whitespace around them, before them, and after them, and where the
+  // last one of a run starts
+  /** @type {Array<[string, string, string, number]>} */
   const ignoredCustomMarkupChunks = [];
   // Custom fragments whose surrounding whitespace is never trimmed, as it separates attributes
   /** @type {Set<number>} */
@@ -1173,6 +1175,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   const customMarkupVerbatim = new Set();
   /** @type {Set<number>} */
   const customMarkupInCode = new Set();
+  // Custom fragments in text that may hold character references
+  /** @type {Set<number>} */
+  const customMarkupInText = new Set();
   // Attributes joined with the custom fragments they run into, to be written as they are
   /** @type {WeakSet<HTMLAttribute>} */
   const opaqueAttrs = new WeakSet();
@@ -1215,6 +1220,8 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   }
 
   const customFragments = (options.ignoreCustomFragments || []).map(toFragment);
+  // Fragments that end in a literal delimiter can’t match more than they do
+  const checksExtended = options.delimiters.patterns.length > 0;
 
   // Temporarily replace ignored chunks with comments, so whatever they hold needn’t be parsed
   if (value.indexOf('<!-- htmlmin:ignore -->') !== -1) {
@@ -1313,9 +1320,10 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
 
   if (customFragments.length) {
     // Temporarily replace custom ignored fragments with unique attributes
-    const replaceFragment = function (/** @type {string} */ match) {
+    const replaceFragment = function (/** @type {string} */ match, /** @type {number} */ startLast) {
       // Nothing in a fragment is a comment to the template engine, or may be to browsers
-      match = restoreIgnoreComments(match);
+      const partBefore = restoreIgnoreComments(match.slice(0, startLast));
+      match = partBefore + restoreIgnoreComments(match.slice(startLast));
       if (!uidAttr) {
         uidAttr = uniqueId(value);
         uidPattern = new RegExp('((?<!\\s)\\s+|)' + uidAttr + '([0-9]+)' + uidAttr + '(\\s*)', 'g');
@@ -1327,6 +1335,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
           marker: uidAttr,
           subject: 'a custom fragment',
           log: options.log,
+          ...(checksExtended ? { countExtended: (/** @type {string} */ text) => findExtended(text).length } : {}),
           prepare: (/** @type {string} */ text) => ({
             source: text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ _match, /** @type {string} */ prefix, /** @type {string} */ index, /** @type {string} */ suffix) {
               const chunks = ignoredCustomMarkupChunks[+index];
@@ -1344,7 +1353,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
       // backtrack quadratically over inner whitespace runs
       const leading = match.length - match.trimStart().length;
       const trailing = leading === match.length ? 0 : match.length - match.trimEnd().length;
-      ignoredCustomMarkupChunks.push([match, match.slice(0, leading), match.slice(match.length - trailing)]);
+      ignoredCustomMarkupChunks.push([match, match.slice(0, leading), match.slice(match.length - trailing), Math.max(partBefore.length - leading, 0)]);
       return '\t' + token + '\t';
     };
 
@@ -1374,6 +1383,55 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
   // Custom fragment and `htmlmin:ignore` placeholders hold these
   const markers = [uidAttr, uidIgnore].filter(marker => marker !== undefined);
 
+  // Find the custom fragments (of those with placeholders in the text) that the text extends
+  function findExtended(/** @type {string} */ str) {
+    const pieces = [''];
+    const starts = [];
+    let position = 0;
+    for (const uidMatch of str.matchAll(/** @type {RegExp} */ (uidPattern))) {
+      const [whole, leading, trailing, start] = ignoredCustomMarkupChunks[+(uidMatch[2] ?? 0)] ?? ['', '', '', 0];
+      pieces[pieces.length - 1] += str.slice(position, uidMatch.index) + ((uidMatch[1] ?? '').replace(RE_TABS, '') || leading);
+      pieces.push(whole.slice(leading.length, whole.length - trailing.length), (uidMatch[3] ?? '').replace(RE_TABS, '') || trailing);
+      starts.push(start);
+      position = uidMatch.index + uidMatch[0].length;
+    }
+    pieces[pieces.length - 1] += str.slice(position);
+    return findExtendedFragments(pieces, starts, customFragments);
+  }
+
+  // Escape text in a value where it extends the custom fragment before it
+  function escapeExtendingValue(/** @type {string} */ attrValue) {
+    const extended = new Set(findExtended(attrValue));
+    if (!extended.size) return attrValue;
+    let index = -1;
+    return attrValue.split(new RegExp(`(${uidAttr}\\d+${uidAttr})`)).map((part, i) => {
+      if (i % 2) index++;
+      return i % 2 === 0 && extended.has(index) ? escapeStart(part) : part;
+    }).join('');
+  }
+
+  // Mark a custom fragment in the output, to check for text that extends it
+  function delimitFragment(/** @type {number} */ index, /** @type {string} */ fragment) {
+    return checksExtended && customMarkupInText.has(index) ? `${uidAttr}${index};${fragment}${uidAttr};` : fragment;
+  }
+
+  // Escape text in the output where it extends the custom fragment before it
+  function escapeExtendingText(/** @type {string} */ str) {
+    if (!checksExtended || !uidAttr || !str.includes(uidAttr)) return str;
+    const pieces = [];
+    const starts = [];
+    for (const [i, part] of str.split(uidAttr).entries()) {
+      // Markers alternate between `<uid><index>;` and `<uid>;`
+      const head = i === 0 ? 0 : part.indexOf(';') + 1;
+      if (i % 2) starts.push(ignoredCustomMarkupChunks[+part.slice(0, head - 1)]?.[3] ?? 0);
+      pieces.push(part.slice(head));
+    }
+    for (const index of findExtendedFragments(pieces, starts, customFragments)) {
+      pieces[index * 2 + 2] = escapeStart(pieces[index * 2 + 2] ?? '');
+    }
+    return pieces.join('');
+  }
+
   // Record the custom fragments in (part of) a tag
   function markTagFragments(/** @type {string} */ str) {
     for (const uidMatch of str.matchAll(/** @type {RegExp} */ (uidPattern))) {
@@ -1388,10 +1446,12 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     }
   }
 
-  function markAttrFragments(/** @type {string} */ tag, /** @type {{name: string, value: string | undefined}} */ { name, value: attrValue }, /** @type {ProcessedOptions} */ optionsTag) {
+  function prepareAttrFragments(/** @type {string} */ tag, /** @type {{name: string, value: string | undefined}} */ normalizedAttr, /** @type {ProcessedOptions} */ optionsTag) {
+    const { name, value: attrValue } = normalizedAttr;
     const marker = /** @type {string} */ (uidAttr);
     if (name.includes(marker)) markTagFragments(name);
     if (attrValue?.includes(marker) && keepsAttributeWhitespace(tag, name.toLowerCase(), attrValue, optionsTag, name)) markVerbatimFragments(attrValue);
+    if (checksExtended && attrValue?.includes(marker)) normalizedAttr.value = escapeExtendingValue(attrValue);
   }
 
   // Source text of an attribute, as far as it matters
@@ -1443,7 +1503,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     let joinsTag = false;
     let writeIndex = 0;
     // Padding of the previous attribute if that is a fragment without value
-    /** @type {[string, string, string] | null | undefined} */
+    /** @type {[string, string, string, number] | null | undefined} */
     let prevChunks = null;
     for (const attr of attrs) {
       const uidMatch = pattern.exec(attr.name);
@@ -2377,6 +2437,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     if (uidAttr && stackNoCollapseWhitespace.length && text.includes(uidAttr)) markVerbatimFragments(text);
     charsPrevTag = isAllWhitespace(text) ? textPrevTag : 'comment';
     const rawText = Boolean(text) && holdsRawText();
+    if (checksExtended && uidAttr && !rawText && text.includes(uidAttr)) {
+      for (const uidMatch of text.matchAll(/** @type {RegExp} */ (uidPattern))) customMarkupInText.add(+(uidMatch[2] ?? 0));
+    }
     if (text) {
       textVerbatim = rawText || stackNoTrimWhitespace.length > 0;
     }
@@ -2415,7 +2478,10 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
     }
     if (uidPattern && options.collapseWhitespace && stackNoTrimWhitespace.length) {
       text = text.replace(/** @type {RegExp} */ (uidPattern), function (/** @type {string} */ match, /** @type {string} */ _prefix, /** @type {string} */ index) {
-        return ignoredCustomMarkupChunks[+index]?.[0] ?? match;
+        const chunks = ignoredCustomMarkupChunks[+index];
+        if (!chunks) return match;
+        const [whole, leading, trailing] = chunks;
+        return leading + delimitFragment(+index, whole.slice(leading.length, whole.length - trailing.length)) + trailing;
       });
     }
     currentChars = appendChars(currentChars, String(text));
@@ -2596,7 +2662,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         for (let i = 0; i <= lastKeptIndex; i++) {
           const normalizedAttr = normalizedAttrs[i];
           if (normalizedAttr) {
-            if (uidAttr) markAttrFragments(tag, normalizedAttr, optionsTag);
+            if (uidAttr) prepareAttrFragments(tag, normalizedAttr, optionsTag);
             tagText += buildAttr(normalizedAttr, tag, hasUnarySlash, optionsTag, i === lastKeptIndex, uidAttr, markers, toSource);
           }
         }
@@ -2607,7 +2673,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         for (let i = 0; i <= lastKeptIndex; i++) {
           const normalizedAttr = normalizedAttrs[i];
           if (normalizedAttr) {
-            if (uidAttr) markAttrFragments(tag, normalizedAttr, optionsTag);
+            if (uidAttr) prepareAttrFragments(tag, normalizedAttr, optionsTag);
             const builtAttr = buildAttr(normalizedAttr, tag, hasUnarySlash, optionsTag, i === lastKeptIndex, uidAttr, markers, toSource);
             // One entry with the tag name, so that no line break can come between them
             if (i === 0 && fragmentJoinsTag) {
@@ -3579,7 +3645,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         }
         const leading = chunks[1] ?? '';
         const trailing = chunks[2] ?? '';
-        const fragment = chunks[0].slice(leading.length, chunks[0].length - trailing.length);
+        const fragment = delimitFragment(+index, chunks[0].slice(leading.length, chunks[0].length - trailing.length));
         const inCode = customMarkupInCode.has(+index);
         if (inCode || (customMarkupVerbatim.has(+index) && options.collapseWhitespace)) {
           const trim = !inCode && Boolean(options.trimCustomFragments);
@@ -3588,7 +3654,7 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         if (!options.collapseWhitespace) {
           // The fragment took the whitespace around it along, so other whitespace here was
           // written by the minifier (e.g., by sorting) and is needed where the fragment has none
-          return (chunks[1] ? '' : prefix.replace(RE_TABS, '')) + chunks[0] + (chunks[2] ? '' : suffix.replace(RE_TABS, ''));
+          return (chunks[1] ? '' : prefix.replace(RE_TABS, '')) + leading + fragment + trailing + (chunks[2] ? '' : suffix.replace(RE_TABS, ''));
         }
         const inTag = customMarkupInTags.has(+index);
         const keep = inTag || !options.trimCustomFragments;
@@ -3607,7 +3673,17 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
         return ignoredMarkupChunks[+index] ?? '';
       });
     }
-    : identity);
+    : identity, escapeExtendingText);
+}
+
+/**
+ * Escape the first character of text, unless that’s part of markup or a reference,
+ * or a character that a numeric reference would change (NUL, most C1 controls,
+ * and lone surrogates)
+ * @param {string} text
+ */
+function escapeStart(text) {
+  return text.replace(/^(\s*)([^\s<>&"'`\0\x80\x82-\x8c\x8e\x91-\x9c\x9e\x9f\p{Cs}])/u, (_match, space, char) => `${space}&#${char.codePointAt(0)};`);
 }
 
 /**
@@ -3618,8 +3694,9 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
  * @param {boolean} keepsEnd - Whether whitespace at the end stays
  * @param {Function} restoreCustom
  * @param {Function} restoreIgnore
+ * @param {(text: string) => string} escapeExtendingText
  */
-function joinResultSegments(results, resultTags, markers, options, keepsEnd, restoreCustom, restoreIgnore) {
+function joinResultSegments(results, resultTags, markers, options, keepsEnd, restoreCustom, restoreIgnore, escapeExtendingText) {
   let str;
   const maxLineLength = options.maxLineLength;
 
@@ -3636,7 +3713,7 @@ function joinResultSegments(results, resultTags, markers, options, keepsEnd, res
     /** @type {string | null} */
     let separator = null;
     const flush = (/** @type {string | null} */ nextSeparator) => {
-      chunk = restoreIgnore(restoreCustom(chunk));
+      chunk = escapeExtendingText(restoreIgnore(restoreCustom(chunk)));
       const newline = chunk.indexOf('\n');
       const head = newline < 0 ? chunk.length : newline;
       // A line already too long gains nothing from moving a `>` that ends a line of its own
@@ -3682,7 +3759,7 @@ function joinResultSegments(results, resultTags, markers, options, keepsEnd, res
     flush(null);
     str = lines.join('');
   } else {
-    str = restoreIgnore(restoreCustom(results.join('')));
+    str = escapeExtendingText(restoreIgnore(restoreCustom(results.join(''))));
   }
   if (!options.collapseWhitespace) {
     return str;

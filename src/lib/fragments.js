@@ -14,11 +14,14 @@ import { LRU, identity, isThenable } from './utils.js';
 
 const RE_WHITESPACE = /\s/;
 const RE_CSS_NAME_CHAR = /[\w-]/;
-const RE_EXTENDS = /\bextends\b/g;
+// The keyword, or what may be one (e.g., in a comment), but not `"class"`
+const RE_CLASS = /\bclass(?=[\s{/])/g;
 // SWC exhausts the stack from about 2,000 levels on
 const MAX_NESTING_JS = 1000;
-// SWC reads classes that others extend several times, on each level
+// Engines read classes several times where others evaluate them, on each level
 const MAX_NESTING_CLASSES = 8;
+// How much text after a custom fragment is checked, as all of it would take quadratic time
+const REACH_EXTENDED = 5000;
 const RE_URL_OPEN = /url\(\s*/iy;
 // An escape right before a fragment, which the fragment’s output could extend
 // (`\0` before a digit)
@@ -181,7 +184,8 @@ function toFragment(pattern) {
  * @param {string} value - Document to scan
  * @param {(DelimitedFragment | PatternFragment)[]} fragments - In the order the patterns
  *  were given, since the earliest match wins and ties go to the pattern listed first
- * @param {(match: string) => string} replacer - Called with each match, as `replace` would
+ * @param {(match: string, startLast: number) => string} replacer - Called with each run, and where
+ *  the last fragment in it starts
  * @returns {string}
  */
 function replaceCustomFragments(value, fragments, replacer) {
@@ -336,9 +340,11 @@ function replaceCustomFragments(value, fragments, replacer) {
 
     // Fragments running straight into each other are one match
     let end = first.end;
+    let startLast = first.start;
     for (;;) {
       const next = find(end, true);
       if (!next) break;
+      startLast = next.start;
       end = next.end;
     }
 
@@ -347,12 +353,61 @@ function replaceCustomFragments(value, fragments, replacer) {
     while (start > copied && RE_WHITESPACE.test(value[start - 1] ?? '')) start--;
     while (end < value.length && RE_WHITESPACE.test(value[end] ?? '')) end++;
 
-    out += value.slice(copied, start) + replacer(value.slice(start, end));
+    out += value.slice(copied, start) + replacer(value.slice(start, end), startLast - start);
     copied = end;
     search = end;
   }
 
   return copied === 0 ? value : out + value.slice(copied);
+}
+
+/**
+ * Length of the custom fragment that text starts with
+ * @param {string} text
+ * @param {(DelimitedFragment | PatternFragment)[]} fragments
+ * @returns {number} 0 if there is none
+ */
+function measureFragment(text, fragments) {
+  for (const fragment of fragments) {
+    if (!('open' in fragment)) {
+      fragment.anchored.lastIndex = 0;
+      const match = fragment.anchored.exec(text);
+      if (match?.[0]) return match[0].trimEnd().length;
+      continue;
+    }
+    if (!text.startsWith(fragment.open)) continue;
+    const bodyStart = fragment.open.length;
+    const close = text.indexOf(fragment.close, bodyStart + fragment.min);
+    if (close === -1 || close - bodyStart > fragment.max) continue;
+    if (fragment.excluded) {
+      fragment.excluded.lastIndex = bodyStart;
+      const blocked = fragment.excluded.exec(text);
+      if (blocked && blocked.index < close) continue;
+    }
+    return close + fragment.close.length;
+  }
+  return 0;
+}
+
+/**
+ * Find the custom fragments that match more than they did in the source, as the text after them
+ * changed
+ * @param {string[]} pieces - Text and fragments (without whitespace around them), in turn
+ * @param {number[]} starts - Where the last fragment of each run starts
+ * @param {(DelimitedFragment | PatternFragment)[]} fragments
+ * @returns {number[]} Which of the runs, counted from 0
+ */
+function findExtendedFragments(pieces, starts, fragments) {
+  const text = pieces.join('');
+  const extended = [];
+  let position = pieces[0]?.length ?? 0;
+  for (let i = 0; i < starts.length; i++) {
+    const end = position + (pieces[i * 2 + 1]?.length ?? 0);
+    const start = position + (starts[i] ?? 0);
+    if (measureFragment(text.slice(start, end + REACH_EXTENDED), fragments) > end - start) extended.push(i);
+    position = end + (pieces[i * 2 + 2]?.length ?? 0);
+  }
+  return extended;
 }
 
 /**
@@ -767,15 +822,38 @@ function parseJS(acorn, source, inline, isModule) {
 }
 
 /**
- * Throw where JavaScript is nested so deeply that SWC could crash the process or take exponential
- * time, or where a script that’s long enough for that can’t be parsed to tell
+ * Whether a class evaluates what this property of a node holds along with itself, where SWC
+ * (`extends` clauses) or Terser (all of these) take twice as long with each level
+ * @param {any} node
+ * @param {string} key
+ */
+function isEvaluatedByClass(node, key) {
+  switch (node.type) {
+    case 'ClassDeclaration':
+    case 'ClassExpression':
+      return key === 'superClass';
+    case 'MethodDefinition':
+      return key === 'key' && node.computed;
+    case 'PropertyDefinition':
+      return key === 'key' ? node.computed : key === 'value' && node.static;
+    case 'StaticBlock':
+      return key === 'body';
+    default:
+      return false;
+  }
+}
+
+/**
+ * Throw where JavaScript is nested so deeply that an engine could take exponential time or (SWC)
+ * crash the process, or where a script that could be can’t be parsed to tell
  * @param {string} source
  * @param {boolean} inline
  * @param {boolean} isModule
+ * @param {boolean} [limitsDepth] - Whether to limit nesting other than of classes, too
  */
-async function assertNestingJS(source, inline, isModule) {
+async function assertNestingJS(source, inline, isModule, limitsDepth = false) {
   // Each level takes a character at least, so that most scripts need no parsing
-  if (source.length <= MAX_NESTING_JS && (source.match(RE_EXTENDS)?.length ?? 0) <= MAX_NESTING_CLASSES) return;
+  if (!(limitsDepth && source.length > MAX_NESTING_JS) && (source.match(RE_CLASS)?.length ?? 0) <= MAX_NESTING_CLASSES) return;
 
   const message = 'JavaScript is nested too deeply to be minified safely';
   const acorn = await (acornPromise ??= import('acorn'));
@@ -788,11 +866,11 @@ async function assertNestingJS(source, inline, isModule) {
     throw err instanceof RangeError || String(err).includes('stack space') ? new Error(message) : err;
   }
 
-  // Level by level, with the number of classes that each node is extended by
+  // Level by level, with the number of classes that evaluate each node
   let nodes = [program];
   let counts = [0];
   for (let depth = 1; nodes.length; depth++) {
-    if (depth > MAX_NESTING_JS) throw new Error(message);
+    if (limitsDepth && depth > MAX_NESTING_JS) throw new Error(message);
     /** @type {any[]} */
     const nodesNext = [];
     /** @type {number[]} */
@@ -801,7 +879,7 @@ async function assertNestingJS(source, inline, isModule) {
       for (const key in node) {
         const value = node[key];
         if (value === null || typeof value !== 'object') continue;
-        const count = (counts[i] ?? 0) + (key === 'superClass' ? 1 : 0);
+        const count = (counts[i] ?? 0) + (isEvaluatedByClass(node, key) ? 1 : 0);
         if (count > MAX_NESTING_CLASSES) throw new Error(message);
         for (const child of Array.isArray(value) ? value : [value]) {
           if (typeof child?.type !== 'string') continue;
@@ -888,16 +966,18 @@ async function isMinifiedJSSafe(source, output, placeholder, inline = false, isM
  * @param {(text: string) => {source: string, written?: string, contents?: Map<string, string>, restore?: (output: any) => any}} placeholders.prepare
  *  Gives the code to minify and, where that differs, what to keep instead, what placeholders stand
  *  for (if that’s to be checked), and how to change the output back
+ * @param {(text: string) => number} [placeholders.countExtended] - How many of them the text after
+ *  them extends
  * @returns {any}
  */
-function guardPlaceholders(minify, isJS, { marker, subject, log, prepare }) {
+function guardPlaceholders(minify, isJS, { marker, subject, log, prepare, countExtended }) {
   const pattern = new RegExp(marker + '\\d+' + marker, 'g');
   return (/** @type {string} */ text, /** @type {any[]} */ ...args) => {
     if (!text.includes(marker)) return minify(text, ...args);
 
     const { source, written = source, contents, restore = identity } = prepare(text);
     const settle = (/** @type {any} */ output, /** @type {boolean} */ isSafe) => {
-      if (isSafe) return restore(output);
+      if (isSafe && !(countExtended && typeof output === 'string' && countExtended(output) > countExtended(source))) return restore(output);
       log(`Keeping CSS or JavaScript as written, as minifying could break or lose ${subject}`);
       return written;
     };
@@ -936,6 +1016,7 @@ async function findLiteralsJS(source, inline, isModule) {
 
 export {
   assertNestingJS,
+  findExtendedFragments,
   findLiteralsCSS,
   findLiteralsJS,
   guardPlaceholders,
