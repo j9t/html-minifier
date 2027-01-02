@@ -8157,6 +8157,9 @@ describe('HTML', () => {
       [velocity, '<p style="--a: \'$a&#46;b\'">x</p>', css],
       [velocity, '<script>f( "$a\\x2eb" )</script>', js],
       [velocity, '<style>a::after{content: "$a\\2e b"}</style>', css],
+      // Characters that a numeric reference would change
+      [[/\$[^\s<]+/], '<p>$a<!-- a -->\u0080</p>', comments, '<p>$a\u0080</p>'],
+      [[/\$[^\s<&]+/], '<p title="$a&#129;">x</p>', decode],
       // Template code and text that don’t touch, or that did before
       [velocity, '<p>$a<!-- a -->$b</p>', comments, '<p>$a$b</p>'],
       [velocity, '<p>$a &amp; &#98; $b.c</p>', decode, '<p>$a & b $b.c</p>'],

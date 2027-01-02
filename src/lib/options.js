@@ -743,7 +743,8 @@ const processOptions = (inputOptions, { getLightningCSS, getTerser, getSwc, getS
               const terser = await getTerser();
               // @@ Remove check once Terser handles nested classes in linear time (5.51.4 doesn’t)
               if (terserOptions.compress !== false) {
-                await assertNestingJS(code, Boolean(inline), !inline && (isModule || /** @type {any} */ (terserOptions).module === true));
+                const { module, parse } = /** @type {any} */ (terserOptions);
+                await assertNestingJS(code, Boolean(inline), !inline && (isModule || module === true || parse.module === true));
               }
               const result = await terser(code, terserCallOptions);
               return guard(result.code.replace(RE_TRAILING_SEMICOLON, ''));

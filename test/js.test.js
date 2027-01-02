@@ -950,6 +950,14 @@ describe('JS', () => {
         assert.notStrictEqual(await minify(input, { minifyJS: true, continueOnMinifyError: false }), input, script.slice(0, 40));
       }
     });
+
+    test('Parses scripts as modules when Terser does', async () => {
+      const classes = Array.from({ length: 9 }, (_, i) => `class a${i} { }`).join(' ');
+      for (const minifyJS of [{ module: true }, { parse: { module: true } }]) {
+        const result = await minify(`<script>await f( ); ${classes}</script>`, { minifyJS, continueOnMinifyError: false });
+        assert.ok(result.startsWith('<script>await f()'), result);
+      }
+    });
   });
 
   test('Names variables the same each time in scripts with template blocks', async () => {

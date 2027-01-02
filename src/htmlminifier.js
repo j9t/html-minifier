@@ -1401,12 +1401,12 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
 
   // Escape text in a value where it extends the custom fragment before it
   function escapeExtendingValue(/** @type {string} */ attrValue) {
-    const extended = findExtended(attrValue);
-    if (!extended.length) return attrValue;
+    const extended = new Set(findExtended(attrValue));
+    if (!extended.size) return attrValue;
     let index = -1;
     return attrValue.split(new RegExp(`(${uidAttr}\\d+${uidAttr})`)).map((part, i) => {
       if (i % 2) index++;
-      return i % 2 === 0 && extended.includes(index) ? escapeStart(part) : part;
+      return i % 2 === 0 && extended.has(index) ? escapeStart(part) : part;
     }).join('');
   }
 
@@ -3677,11 +3677,13 @@ async function minifyHTMLOnce(value, options, partialMarkup) {
 }
 
 /**
- * Escape the first character of text, unless that’s part of markup or a reference
+ * Escape the first character of text, unless that’s part of markup or a reference,
+ * or a character that a numeric reference would change (NUL, most C1 controls,
+ * and lone surrogates)
  * @param {string} text
  */
 function escapeStart(text) {
-  return text.replace(/^(\s*)([^\s<>&"'`])/u, (_match, space, char) => `${space}&#${char.codePointAt(0)};`);
+  return text.replace(/^(\s*)([^\s<>&"'`\0\x80\x82-\x8c\x8e\x91-\x9c\x9e\x9f\p{Cs}])/u, (_match, space, char) => `${space}&#${char.codePointAt(0)};`);
 }
 
 /**

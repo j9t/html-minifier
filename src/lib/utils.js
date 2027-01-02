@@ -189,13 +189,12 @@ const MAX_CACHE_ENTRY_SIZE = 1024 * 1024; // 1 MB
 function uniqueId(value) {
   let id;
   do {
-    const chars = [...'0123456789abcdef0123456789abcdef'];
-    const randoms = crypto.getRandomValues(new Uint32Array(chars.length));
-    for (let i = chars.length - 1; i > 0; i--) {
-      const j = /** @type {number} */ (randoms[i]) % (i + 1);
-      [chars[i], chars[j]] = [/** @type {string} */ (chars[j]), /** @type {string} */ (chars[i])];
-    }
-    id = 'u' + chars.join('');
+    const ranks = [...crypto.getRandomValues(new Uint32Array(32))];
+    id = 'u' + [...'0123456789abcdef0123456789abcdef']
+      .map((char, i) => ({ char, rank: ranks[i] ?? 0 }))
+      .sort((a, b) => a.rank - b.rank)
+      .map(({ char }) => char)
+      .join('');
   } while (value.includes(id));
   return id;
 }
