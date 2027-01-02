@@ -950,16 +950,15 @@ function collapseAttributeValue(value, markers = [], isStyle = false) {
       ? value.replace(RE_STYLE_WS_COLLAPSE, run => /^["']/.test(run) ? run : ' ')
       : value.replace(RE_ATTR_WS_COLLAPSE, ' ');
   }
-  // Placeholders come padded with a tab on each side, which restoring them drops; as spaces,
-  // they would stay, while other tabs (e.g., decoded ones) must become a space that stays
+  // Placeholders come padded with a tab on each side, which restoring them drops; as a space,
+  // it would stay, as the space that other tabs (e.g., decoded ones) become must
   return value.replace(isStyle ? RE_STYLE_WS_COLLAPSE : RE_ATTR_WS_COLLAPSE, (run, offset) => {
     if (/^["']/.test(run)) return run;
     if (!RE_TABS_ONLY.test(run)) {
       return ' ';
     }
-    const paddingBefore = markers.some(marker => value.endsWith(marker, offset)) ? '\t' : '';
-    const paddingAfter = markers.some(marker => value.startsWith(marker, offset + run.length)) ? '\t' : '';
-    return run.length > paddingBefore.length + paddingAfter.length ? paddingBefore + ' ' + paddingAfter : run;
+    const padding = Number(markers.some(marker => value.endsWith(marker, offset))) + Number(markers.some(marker => value.startsWith(marker, offset + run.length)));
+    return run.length > padding ? ' ' : run;
   });
 }
 

@@ -6898,6 +6898,32 @@ describe('HTML', () => {
     }
   });
 
+  test('Keeps whitespace that removing or decoding markup puts next to custom fragments', async () => {
+    for (const [space, reference] of [['\t', '&#9;'], [' ', '&#32;']]) {
+      for (const [options, separator] of [
+        [{ removeComments: true }, '<!--x-->'],
+        [{ removeEmptyElements: true }, '<span></span>']
+      ]) {
+        assert.strictEqual(await minify(`<p><%= a %>${separator}${space}b</p>`, options), `<p><%= a %>${space}b</p>`);
+        assert.strictEqual(await minify(`<p>a${space}${separator}<%= b %></p>`, options), `<p>a${space}<%= b %></p>`);
+        // Also where the fragment has whitespace of its own
+        assert.strictEqual(await minify(`<pre><%= a %>${space}${separator}${space}b</pre>`, options), `<pre><%= a %>${space}${space}b</pre>`);
+        // The placeholder’s padding doesn’t stand in for whitespace that remains
+        assert.match(await minify(`<p>a${space}${separator}<%= b %></p>`, { ...options, collapseWhitespace: true }), /^<p>a[ \t]<%= b %><\/p>$/);
+      }
+      for (const [start, end] of [['<p>', '</p>'], ['<pre>', '</pre>'], ['<textarea>', '</textarea>'], ['<p title="', '">a</p>']]) {
+        for (const parts of [['<%= a %>', 'b'], ['a', '<%= b %>'], ['<%= a %>', '<%= b %>']]) {
+          const input = start + parts.join(reference) + end;
+          const output = start + parts.join(space) + end;
+          assert.strictEqual(await minify(input, { decodeEntities: true }), output);
+          if (start !== '<p>') {
+            assert.strictEqual(await minify(input, { collapseWhitespace: true, decodeEntities: true }), output);
+          }
+        }
+      }
+    }
+  });
+
   test('Collapses whitespace next to custom fragments where it collapses other whitespace', async () => {
     const options = { collapseWhitespace: true };
     assert.strictEqual(await minify('<p>a\n\t<%= b %>\n\tc</p>', options), '<p>a <%= b %> c</p>');
